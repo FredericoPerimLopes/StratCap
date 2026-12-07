@@ -5,9 +5,10 @@ import {
   CardContent,
   CardHeader,
   CardActions,
-  Typography,
   styled,
   alpha,
+  SxProps,
+  Theme,
 } from '@mui/material';
 
 const StyledCard = styled(MuiCard)(({ theme }) => ({
@@ -42,7 +43,7 @@ const StyledCardContent = styled(CardContent)(({ theme }) => ({
   },
 }));
 
-export interface CardProps extends MuiCardProps {
+export interface CardProps extends Omit<MuiCardProps, 'variant'> {
   title?: string;
   subtitle?: string;
   action?: React.ReactNode;
@@ -63,18 +64,19 @@ export const Card: React.FC<CardProps> = ({
   sx,
   ...props
 }) => {
-  const cardSx = {
-    ...sx,
-    ...(variant === 'glass' && {
+  // MUI's array form of sx: later entries override earlier ones, as the old spread did.
+  const cardSx: SxProps<Theme> = [
+    ...(Array.isArray(sx) ? sx : [sx]),
+    variant === 'glass' && {
       background: 'rgba(255, 255, 255, 0.9)',
       backdropFilter: 'blur(10px)',
       border: '1px solid rgba(255, 255, 255, 0.2)',
-    }),
-    ...(loading && {
+    },
+    loading && {
       opacity: 0.7,
       pointerEvents: 'none',
-    }),
-  };
+    },
+  ];
 
   return (
     <StyledCard {...props} sx={cardSx} variant={variant === 'glass' ? undefined : variant}>

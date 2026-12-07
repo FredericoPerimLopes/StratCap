@@ -1,4 +1,3 @@
-import React from 'react';
 import { BrowserRouter } from 'react-router-dom';
 import { Provider } from 'react-redux';
 import { PersistGate } from 'redux-persist/integration/react';
@@ -14,7 +13,7 @@ import AppRoutes from './routes';
 // Global styles
 const globalStyles = (
   <GlobalStyles
-    styles={(theme) => ({
+    styles={() => ({
       '*': {
         boxSizing: 'border-box',
       },

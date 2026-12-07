@@ -8,7 +8,6 @@ import {
   ListItemText,
   Typography,
   Box,
-  Divider,
   Collapse,
   styled,
   useTheme,
@@ -31,8 +30,6 @@ import {
   AccountBalanceWallet as LedgerIcon,
 } from '@mui/icons-material';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAppSelector, useAppDispatch } from '../../hooks/redux';
-import { toggleSidebar } from '../../store/slices/uiSlice';
 
 const SIDEBAR_WIDTH = 280;
 
@@ -223,7 +220,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const isMobile = useMediaQuery(theme.breakpoints.down('lg'));
   const location = useLocation();
   const navigate = useNavigate();
-  const dispatch = useAppDispatch();
   
   const [expandedItems, setExpandedItems] = React.useState<string[]>([]);
 

@@ -16,6 +16,7 @@ const StyledBreadcrumbs = styled(MuiBreadcrumbs)(({ theme }) => ({
   },
 }));
 
+// Cast keeps Link's `component` prop, which styled() drops from the type.
 const BreadcrumbLink = styled(Link)(({ theme }) => ({
   color: theme.palette.primary.main,
   textDecoration: 'none',
@@ -24,7 +25,7 @@ const BreadcrumbLink = styled(Link)(({ theme }) => ({
   '&:hover': {
     textDecoration: 'underline',
   },
-}));
+})) as typeof Link;
 
 const BreadcrumbText = styled(Typography)(({ theme }) => ({
   fontSize: '0.875rem',
