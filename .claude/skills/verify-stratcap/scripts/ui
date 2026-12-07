@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+'use strict';
+// Drives the run's frontend in a headless Chrome, the way a user would, and logs what happened.
+// Steps run in order inside one browser session; the sign-in survives between calls.
+//   ui "$RUN" login
+//   ui "$RUN" open /funds text shot funds
+//   ui "$RUN" click "button[data-testid=create-fund]" fill "#name" "Aurora III" press Enter report after-save
+//   ui "$RUN" set "#eventDate" 2026-02-01 count "table tr"
+// Steps: login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value>
+//        | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>
+// `open` and `report` print one summary line each. Exit code is 1 when any of those lines is not `ok`.
+// `report` also lists every write the page sent since the last `open`, with the answer. `writes: none` after a
+// submit means the form never reached the API.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const L = require('./lib');
+
+const USAGE = 'usage: ui "$RUN" <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>> …';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CLEAN = /Error loading|Something went wrong|Failed to (load|fetch|save)|Network Error|not authenticated|error occurred/i;
+
+function findChrome(args) {
+  const named = [args.chrome, process.env.STRATCAP_VERIFY_CHROME,
+    '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome']
+    .filter(Boolean);
+  const found = named.find((p) => fs.existsSync(p));
+  if (found) return found;
+  // T3 Code keeps a headless Chrome under ~/.t3/tools/<name>/<platform>/<version>/. Look a few levels down, newest first.
+  const search = (dir, depth) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return undefined; }
+    for (const entry of entries.sort((a, b) => (a.name < b.name ? 1 : -1))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (depth > 0) { const hit = search(full, depth - 1); if (hit) return hit; } } else if (/^(chrome|chrome-headless-shell|chromium|chromium-browser)$/.test(entry.name)) return full;
+    }
+    return undefined;
+  };
+  return search(path.join(os.homedir(), '.t3', 'tools'), 3);
+}
+
+(async () => {
+  const args = L.parseArgs(process.argv.slice(2));
+  const runDir = L.runDir(args._.shift());
+  const steps = args._;
+  if (!steps.length) L.die(USAGE);
+  const problems = L.prerequisites(['puppeteer-core']);
+  if (problems.length) L.die(problems.join('\n'));
+  const chrome = findChrome(args);
+  if (!chrome) L.die('no browser found. Pass --chrome <path to Chrome or chrome-headless-shell>, or set STRATCAP_VERIFY_CHROME. The repo ships none.');
+  const s = L.readState(runDir);
+  const puppeteer = require(path.join(L.WORK, 'node_modules', 'puppeteer-core'));
+  const apiBase = `http://localhost:${s.api.port}/`;
+  const strip = (url) => url.replace(s.ui.url, '');
+  const pageText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').trim());
+
+  const profile = path.join(runDir, 'instance', 'browser-profile');
+  const launch = (extra) => puppeteer.launch({ executablePath: chrome, userDataDir: profile, headless: true, args: ['--disable-gpu', '--window-size=1366,900', ...extra] });
+  let browser;
+  let note = '';
+  try {
+    browser = await launch([]);
+  } catch (e) {
+    if (!/sandbox/i.test(String(e.message))) throw e;
+    browser = await launch(['--no-sandbox']);
+    note = 'the browser ran without its sandbox, because this host blocks it';
+  }
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1366, height: 900 });
+  const events = { js: [], api: new Set(), writes: [] };
+  const reset = () => { events.js = []; events.api = new Set(); events.writes = []; };
+  page.on('pageerror', (e) => events.js.push(String(e.message).slice(0, 200)));
+  page.on('console', (m) => {
+    if (m.type() !== 'error') return;
+    const text = m.text().replace(/\s+/g, ' ');
+    if (!/^Failed to load resource/.test(text)) events.js.push(text.slice(0, 200));
+  });
+  const isApi = (url) => url.startsWith(apiBase);
+  page.on('response', async (r) => {
+    if (!isApi(r.url())) return;
+    const method = r.request().method();
+    const line = `${r.status()} ${method} ${r.url().slice(apiBase.length - 1)}`;
+    if (r.status() >= 400) events.api.add(line);
+    if (method === 'GET' || method === 'OPTIONS') return;
+    const entry = { line };
+    events.writes.push(entry);
+    if (r.status() >= 400) {
+      const body = L.json(await r.text().catch(() => ''));
+      const why = body?.error || body?.message || body?.errors?.[0]?.msg;
+      if (why) entry.line = `${line} (${String(why).slice(0, 160)})`;
+    }
+  });
+  page.on('requestfailed', (r) => { if (isApi(r.url())) events.api.add(`no answer ${r.request().method()} ${r.url().slice(apiBase.length - 1)}`); });
+
+  const lines = [];
+  const say = (line) => { console.log(line); lines.push(line); };
+  const report = async (label) => {
+    const text = await pageText();
+    const url = strip(page.url());
+    const state = url.startsWith('/auth/login') ? 'NOT SIGNED IN' : CLEAN.test(text) ? 'SHOWS ERROR' : events.api.size ? 'API ERROR' : 'ok';
+    const failed = [...events.api];
+    say(`${label} -> ${url} | ${state} | api failures: ${failed.length ? failed.join('; ') : 'none'} | js errors: ${events.js.length}`);
+    events.js.slice(0, 5).forEach((e) => say(`     js: ${e}`));
+    if (!label.startsWith('open ')) say(`     writes: ${events.writes.length ? events.writes.map((w) => w.line).join('; ') : 'none'}`);
+    return text;
+  };
+  let text = '';
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    const next = () => { if (i + 1 >= steps.length) L.die(`"${step}" needs an argument. ${USAGE}`); return steps[++i]; };
+    if (step === 'login') {
+      reset();
+      await page.goto(s.ui.url + '/auth/login', { waitUntil: 'networkidle2', timeout: 60000 });
+      await page.waitForSelector('#email', { timeout: 20000 });
+      await page.type('#email', L.SIGNIN.email);
+      await page.type('#password', L.SIGNIN.password);
+      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {}), page.click('button[type=submit]')]);
+      await sleep(1500);
+      say(`login -> ${strip(page.url())} | ${strip(page.url()).startsWith('/auth/login') ? 'NOT SIGNED IN' : 'signed in'}`);
+    } else if (step === 'open') {
+      const route = next();
+      reset();
+      await page.goto(s.ui.url + route, { waitUntil: 'networkidle2', timeout: 60000 });
+      await sleep(1500);
+      await report(`open ${route}`);
+    } else if (step === 'click') await page.click(next());
+    else if (step === 'type') { const selector = next(); await page.type(selector, next()); }
+    else if (step === 'fill') {
+      // Replaces what a field holds. Several forms pre-fill fields (fund family 1, the current year), and `type` adds to that.
+      const selector = next();
+      const value = next();
+      await page.focus(selector);
+      await page.keyboard.down(process.platform === 'darwin' ? 'Meta' : 'Control');
+      await page.keyboard.press('KeyA');
+      await page.keyboard.up(process.platform === 'darwin' ? 'Meta' : 'Control');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type(value);
+    }
+    else if (step === 'set') {
+      // Puts a value straight into a field, for date inputs and selects where typing is unreliable. React still sees the change.
+      const selector = next();
+      const value = next();
+      await page.$eval(selector, (el, v) => {
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }, value);
+    }
+    else if (step === 'press') await page.keyboard.press(next());
+    else if (step === 'count') { const selector = next(); const n = await page.$$eval(selector, (els) => els.length); say(`count ${selector}: ${n}`); }
+    else if (step === 'text') { text = (await pageText()).slice(0, 1500); say(`text: ${text}`); }
+    else if (step === 'shot') {
+      const file = path.join(runDir, 'shots', `${next().replace(/[^A-Za-z0-9._-]+/g, '-')}.png`);
+      await page.screenshot({ path: file });
+      say(`screenshot ${file}`);
+    } else if (step === 'report') await report(next());
+    else if (step === 'wait') await sleep(Number(next()) || 1000);
+    else L.die(`unknown step "${step}". ${USAGE}`);
+  }
+  await browser.close();
+  if (note) lines.push(note);
+  const bad = lines.some((l) => /-> .*\| (SHOWS ERROR|API ERROR|NOT SIGNED IN) \||login -> .*NOT SIGNED IN/.test(l));
+  L.log(runDir, `ui ${steps.join(' ')}`, `${note ? `${note}\n` : ''}${lines.join('\n')}`, bad ? 1 : 0);
+  process.exit(bad ? 1 : 0);
+})().catch((e) => L.die(`ui failed: ${e.message}`));

@@ -1,0 +1,55 @@
+#!/usr/bin/env node
+'use strict';
+// Stops what this run started and deletes its scratch state (instance/). It never kills by name,
+// and it keeps the evidence in the run folder. Safe to run twice.
+const fs = require('fs');
+const path = require('path');
+const L = require('./lib');
+
+const runDir = path.resolve(process.argv[2] || '');
+if (!process.argv[2] || !fs.existsSync(runDir)) L.die('usage: cleanup "$RUN"');
+const instance = path.join(runDir, 'instance');
+if (!fs.existsSync(instance)) {
+  console.log(`nothing to clean in ${runDir}`);
+  process.exit(0);
+}
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const done = [];
+let state = {};
+try { state = L.readState(runDir); } catch { /* instance/state.json unreadable: only the folder can be removed */ }
+
+for (const name of ['frontend', 'backend']) {
+  const proc = state.pids && state.pids[name];
+  if (!proc) continue;
+  if (!L.isAlive(proc)) { done.push(`${name} (pid ${proc.pid}) had already exited`); continue; }
+  try { process.kill(proc.pid, 'SIGTERM'); } catch { /* gone in between */ }
+  const end = Date.now() + 10000;
+  while (L.isAlive(proc) && Date.now() < end) sleep(200);
+  if (L.isAlive(proc)) { try { process.kill(proc.pid, 'SIGKILL'); } catch { /* gone in between */ } }
+  done.push(`${name} (pid ${proc.pid}) stopped`);
+}
+
+(async () => {
+  const pg = state.pg || {};
+  if (pg.mode === 'docker' && pg.container) {
+    const r = L.run('docker', ['rm', '-f', '-v', pg.container]);
+    done.push(r.status === 0 ? `database container ${pg.container} removed` : `could not remove container ${pg.container}: ${r.stderr.trim()}`);
+  } else if (pg.mode === 'external' && pg.database) {
+    const { Client } = require(path.join(L.WORK, 'node_modules', 'pg'));
+    const client = new Client({ host: pg.host, port: pg.port, user: pg.user, password: pg.password, database: pg.adminDatabase });
+    try {
+      await client.connect();
+      await client.query(`DROP DATABASE IF EXISTS "${pg.database}" WITH (FORCE)`);
+      done.push(`database ${pg.database} dropped`);
+    } catch (e) {
+      done.push(`could not drop database ${pg.database}: ${e.message}`);
+    } finally {
+      await client.end().catch(() => {});
+    }
+  }
+  fs.rmSync(instance, { recursive: true, force: true });
+  console.log(done.join('\n'));
+  console.log(`removed ${instance}`);
+  fs.appendFileSync(path.join(runDir, 'transcript.txt'), `[${new Date().toISOString()}] $ cleanup\n${done.join('\n')}\nremoved instance/; evidence kept in ${runDir}\n[exit 0]\n\n`);
+})().catch((e) => L.die(`cleanup failed: ${e.message}`));
