@@ -90,7 +90,9 @@ const fundSlice = createSlice({
         state.isLoading = false;
         // Handle nested backend response structure
         console.log('📝 Redux payload:', action.payload);
-        const funds = (action.payload as any).data?.funds || (action.payload as any).funds || [];
+        // GET /api/funds answers { success, data: Fund[] }; older shapes nested the list under `funds`.
+        const payload = action.payload as any;
+        const funds = Array.isArray(payload?.data) ? payload.data : payload?.data?.funds || payload?.funds || [];
         console.log('📊 Extracted funds:', funds);
         state.funds = funds;
         state.pagination = (action.payload as any).data?.pagination || (action.payload as any).pagination || null;

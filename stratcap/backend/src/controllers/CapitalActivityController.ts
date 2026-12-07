@@ -30,18 +30,22 @@ class CapitalActivityController {
    */
   async getCapitalActivities(req: Request, res: Response) {
     try {
-      const { fundId } = req.params;
+      // Served at /funds/:fundId/capital-activities and at /capital-activities,
+      // where the fund is optional (?fundId=) and omitting it lists every fund's activities.
+      const fundId = req.params.fundId ?? req.query.fundId;
       const { eventType, status, page = 1, limit = 20 } = req.query;
 
-      const parsedFundId = parseInt(fundId);
-      if (isNaN(parsedFundId)) {
-        return res.status(400).json({ 
-          success: false,
-          error: 'Invalid fund ID provided' 
-        });
+      const whereClause: any = {};
+      if (fundId !== undefined) {
+        const parsedFundId = parseInt(String(fundId));
+        if (isNaN(parsedFundId)) {
+          return res.status(400).json({
+            success: false,
+            error: 'Invalid fund ID provided'
+          });
+        }
+        whereClause.fundId = parsedFundId;
       }
-
-      const whereClause: any = { fundId: parsedFundId };
       
       if (eventType) {
         whereClause.eventType = eventType;
@@ -67,6 +71,8 @@ class CapitalActivityController {
       });
 
       return res.json({
+        success: true,
+        data: activities,
         activities,
         pagination: {
           total: count,

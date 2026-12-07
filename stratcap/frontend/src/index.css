@@ -1,6 +1,11 @@
 /* StratCap Global Styles */
 @import url('https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;500;600;700&display=swap');
 
+/* Tailwind utilities for the components written with Tailwind classes.
+   No `@tailwind base`: its global reset would restyle the MUI components. */
+@tailwind components;
+@tailwind utilities;
+
 /* Reset and base styles */
 * {
   margin: 0;

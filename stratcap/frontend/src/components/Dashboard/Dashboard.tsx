@@ -65,9 +65,12 @@ const Dashboard: React.FC = () => {
       const feesRes = { data: { data: { fees: [] } } }; // Mock empty response
 
       // Extract data from nested backend response structure with proper typing
-      const funds: any[] = (fundsRes.data as any)?.data?.funds || (fundsRes.data as any)?.funds || [];
-      const investors: any[] = (investorsRes.data as any)?.data?.investors || (investorsRes.data as any)?.investors || [];
-      const activities: any[] = (activitiesRes.data as any)?.activities || (activitiesRes.data as any) || [];
+      // List endpoints answer { success, data: T[] }; older shapes nested the list under a key.
+      const listOf = (body: any, key: string): any[] =>
+        Array.isArray(body?.data) ? body.data : body?.data?.[key] || body?.[key] || [];
+      const funds: any[] = listOf(fundsRes.data, 'funds');
+      const investors: any[] = listOf(investorsRes.data, 'investors');
+      const activities: any[] = listOf(activitiesRes.data, 'activities');
       const fees: any[] = (feesRes.data as any)?.data?.fees || (feesRes.data as any)?.fees || [];
 
       const totalAUM = funds.reduce((sum: number, fund: any) => sum + (fund.currentNAV || 0), 0);
@@ -82,12 +85,14 @@ const Dashboard: React.FC = () => {
 
       const currentYear = new Date().getFullYear();
       const ytdActivities = activities.filter((a: any) => new Date(a.eventDate).getFullYear() === currentYear);
+      // The API names the type `eventType` and sends amounts as decimal strings.
+      const activityType = (a: any) => a.eventType ?? a.activityType;
       const ytdCapitalCalls = ytdActivities
-        .filter((a: any) => a.activityType === 'capital_call')
-        .reduce((sum: number, a: any) => sum + (a.totalAmount || 0), 0);
+        .filter((a: any) => activityType(a) === 'capital_call')
+        .reduce((sum: number, a: any) => sum + Number(a.totalAmount || 0), 0);
       const ytdDistributions = ytdActivities
-        .filter((a: any) => a.activityType === 'distribution')
-        .reduce((sum: number, a: any) => sum + (a.totalAmount || 0), 0);
+        .filter((a: any) => activityType(a) === 'distribution')
+        .reduce((sum: number, a: any) => sum + Number(a.totalAmount || 0), 0);
 
       const pendingActivities = activities.filter((a: any) => a.status === 'pending' || a.status === 'draft').length;
       const upcomingFees = fees.filter((f: any) => f.status === 'pending').length;
