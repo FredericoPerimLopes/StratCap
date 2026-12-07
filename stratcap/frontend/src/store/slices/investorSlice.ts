@@ -86,9 +86,10 @@ const investorSlice = createSlice({
       })
       .addCase(fetchInvestors.fulfilled, (state, action) => {
         state.isLoading = false;
-        // action.payload is the APIResponse from response.data
-        state.investors = Array.isArray(action.payload.data) ? action.payload.data : [];
-        state.pagination = action.payload.pagination || null;
+        // GET /api/investors answers { success, data: { investors, pagination } }; accept a bare list too.
+        const payload = action.payload as any;
+        state.investors = Array.isArray(payload?.data) ? payload.data : payload?.data?.investors || [];
+        state.pagination = payload?.pagination || payload?.data?.pagination || null;
       })
       .addCase(fetchInvestors.rejected, (state, action) => {
         state.isLoading = false;
