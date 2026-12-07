@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+'use strict';
+// Calls the run's API as the signed-in test user and logs the call to the transcript.
+//   api "$RUN" GET /api/funds
+//   api "$RUN" POST /api/funds '{"name": "…"}'
+//   api "$RUN" POST /api/funds --body @funds/new.json
+// Exit code 0 for a 2xx answer, 1 for anything else.
+const fs = require('fs');
+const L = require('./lib');
+
+const USAGE = 'usage: api "$RUN" <GET|POST|PUT|PATCH|DELETE> </api/…> [json-body | --body @file.json]';
+
+(async () => {
+  const argv = process.argv.slice(2);
+  const runDir = L.runDir(argv.shift());
+  const method = (argv.shift() || '').toUpperCase();
+  const apiPath = argv.shift();
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method) || !apiPath || !apiPath.startsWith('/api/')) L.die(USAGE);
+  let body = argv[0];
+  if (body === '--body') {
+    const file = (argv[1] || '').replace(/^@/, '');
+    try { body = fs.readFileSync(file, 'utf8'); } catch (e) { L.die(`cannot read ${file}: ${e.message}`); }
+  }
+  if (body !== undefined && !/^[[{]/.test(body)) L.die(`the body must be JSON that starts with { or [, or --body @file.json\n${USAGE}`);
+
+  const state = L.readState(runDir);
+  const shown = `api ${method} ${apiPath}${body === undefined ? '' : ` ${body.replace(/\s+/g, ' ').slice(0, 400)}`}`;
+  try {
+    const r = await L.apiCall(runDir, state, method, apiPath, body === undefined ? undefined : body);
+    const out = L.show(r);
+    const code = r.status >= 200 && r.status < 300 ? 0 : 1;
+    console.log(out);
+    L.log(runDir, shown, out, code);
+    process.exit(code);
+  } catch (e) {
+    console.error(e.message);
+    L.log(runDir, shown, e.message, 1);
+    process.exit(1);
+  }
+})();

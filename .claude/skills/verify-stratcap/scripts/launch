@@ -1,0 +1,115 @@
+#!/usr/bin/env node
+'use strict';
+// Starts a private StratCap for one verification run: its own database, API and frontend.
+// Prints "run folder: <path>" as its last line. Run `cleanup` on that folder when done.
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
+const L = require('./lib');
+
+const random = (bytes) => crypto.randomBytes(bytes).toString('hex');
+const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
+const slug = (text) => text.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 40);
+
+// Starts a detached process whose output goes to logPath, and remembers how to recognise it later.
+function start(command, args, options, logPath) {
+  const out = fs.openSync(logPath, 'a');
+  const child = spawn(command, args, { detached: true, stdio: ['ignore', out, out], ...options });
+  child.unref();
+  return { pid: child.pid, start: L.procStart(child.pid) };
+}
+
+(async () => {
+  const args = L.parseArgs(process.argv.slice(2));
+  let pgUrl = null;
+  if (args['pg-url']) {
+    try { pgUrl = new URL(args['pg-url']); } catch { L.die('--pg-url must look like postgresql://user:password@host:5432/postgres'); }
+  }
+  const problems = L.prerequisites(['ts-node', 'vite', 'pg']);
+  if (!pgUrl && L.run('docker', ['info']).status !== 0) {
+    problems.push('Docker is not running. Start it, or pass --pg-url postgresql://user:password@host:5432/postgres to use a Postgres server you already have.');
+  }
+  if (problems.length) L.die(problems.join('\n'));
+
+  const id = `${slug(args.name || 'run')}-${stamp()}-${random(2)}`;
+  const root = process.env.STRATCAP_VERIFY_ROOT || path.join(os.tmpdir(), 'stratcap-verify');
+  const runDir = path.join(root, id);
+  fs.mkdirSync(path.join(runDir, 'instance', 'logs', 'uploads'), { recursive: true });
+  fs.mkdirSync(path.join(runDir, 'shots'), { recursive: true });
+
+  const state = { app: 'stratcap', id, createdAt: new Date().toISOString(), pg: {}, api: {}, ui: {}, pids: {} };
+  const fail = async (message) => {
+    L.writeState(runDir, state);
+    console.error(message);
+    spawnSync(process.execPath, [path.join(__dirname, 'cleanup'), runDir], { stdio: 'ignore' });
+    process.exit(1);
+  };
+
+  // 1. A database only this run uses.
+  if (pgUrl) {
+    state.pg = {
+      mode: 'external', host: pgUrl.hostname, port: Number(pgUrl.port || 5432),
+      user: decodeURIComponent(pgUrl.username), password: decodeURIComponent(pgUrl.password),
+      database: `stratcap_verify_${random(4)}`, adminDatabase: pgUrl.pathname.replace('/', '') || 'postgres',
+    };
+    const { Client } = require(path.join(L.WORK, 'node_modules', 'pg'));
+    const client = new Client({ host: state.pg.host, port: state.pg.port, user: state.pg.user, password: state.pg.password, database: state.pg.adminDatabase });
+    await client.connect().catch((e) => fail(`cannot reach that Postgres server: ${e.message}`));
+    await client.query(`CREATE DATABASE "${state.pg.database}"`).catch((e) => fail(`cannot create a database there: ${e.message}`));
+    await client.end();
+  } else {
+    const port = await L.freePort();
+    const container = `stratcap-verify-${id.toLowerCase()}`;
+    const image = args['pg-image'] || 'postgres:15-alpine';
+    state.pg = { mode: 'docker', container, image, host: '127.0.0.1', port, user: 'stratcap_verify', password: random(12), database: 'stratcap_verify' };
+    L.writeState(runDir, state);
+    const started = L.run('docker', ['run', '-d', '--name', container, '-p', `127.0.0.1:${port}:5432`,
+      '-e', `POSTGRES_USER=${state.pg.user}`, '-e', `POSTGRES_PASSWORD=${state.pg.password}`, '-e', `POSTGRES_DB=${state.pg.database}`, image]);
+    if (started.status !== 0) await fail(`could not start Postgres (${image}): ${started.stderr.trim()}`);
+    await L.until(() => L.sql(runDir, state, 'select 1'), 90000, 'Postgres').catch((e) => fail(e.message));
+  }
+
+  // 2. The API. Only development mode creates the schema, so every launch begins with empty tables.
+  //    bind-loopback.cjs keeps it off the network interfaces; MASTER_ENCRYPTION_KEY stops it writing stratcap/.master.key.
+  const apiPort = await L.freePort();
+  const uiPort = await L.freePort();
+  state.api = { port: apiPort, url: `http://127.0.0.1:${apiPort}` };
+  state.ui = { port: uiPort, url: `http://localhost:${uiPort}`, local: `http://127.0.0.1:${uiPort}` };
+  const instance = (name) => path.join(runDir, 'instance', name);
+  const env = {
+    NODE_ENV: 'development', PORT: String(apiPort),
+    DB_HOST: state.pg.host, DB_PORT: String(state.pg.port), DB_NAME: state.pg.database, DB_USER: state.pg.user, DB_PASSWORD: state.pg.password,
+    MASTER_ENCRYPTION_KEY: random(32), JWT_SECRET: `verify-${random(16)}`, JWT_REFRESH_SECRET: `verify-${random(16)}`, SESSION_SECRET: `verify-${random(16)}`,
+    FRONTEND_URL: state.ui.url, RATE_LIMIT_MAX_REQUESTS: '5000',
+    LOG_DIR: instance('logs'), UPLOAD_DIR: instance('uploads'), TS_NODE_TRANSPILE_ONLY: '1',
+  };
+  state.pids.backend = start(process.execPath, ['-r', path.join(__dirname, 'bind-loopback.cjs'), '-r', 'ts-node/register', 'src/index.ts'],
+    { cwd: L.BACKEND, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }, instance('backend.log'));
+  L.writeState(runDir, state);
+  await L.until(async () => (await L.request(state.api.url + '/api/funds').catch(() => null))?.status === 200, 180000, 'the API')
+    .catch((e) => fail(`${e.message}. See ${instance('backend.log')}`));
+
+  // 3. The frontend, told where this run's API is. The browser must load it from `localhost` for the API's CORS rule.
+  state.pids.frontend = start(process.execPath, [path.join(__dirname, 'serve-frontend.cjs'), runDir],
+    { cwd: L.FRONTEND, env: { PATH: process.env.PATH, HOME: process.env.HOME, VITE_API_URL: `http://localhost:${apiPort}/api` } }, instance('frontend.log'));
+  L.writeState(runDir, state);
+  await L.until(async () => {
+    const page = await L.request(state.ui.local + '/').catch(() => null);
+    const entry = await L.request(state.ui.local + '/src/main.tsx').catch(() => null);
+    return page?.status === 200 && entry?.status === 200;
+  }, 120000, 'the frontend').catch((e) => fail(`${e.message}. See ${instance('frontend.log')}`));
+
+  // 4. An env file for shells, then the health check.
+  fs.writeFileSync(path.join(runDir, 'env'), ['#!/bin/sh',
+    `export RUN='${runDir}'`, `export STRATCAP_API_URL='${state.api.url}'`, `export STRATCAP_UI_URL='${state.ui.url}'`, ''].join('\n'));
+  fs.writeFileSync(instance('launched'), `${new Date().toISOString()}\n`);
+  console.log(`started StratCap ${id}`);
+  console.log(`  API       ${state.api.url}   (pages call it as http://localhost:${apiPort}/api)`);
+  console.log(`  frontend  ${state.ui.url}`);
+  console.log(`  database  ${state.pg.mode === 'docker' ? `container ${state.pg.container}` : `database ${state.pg.database}`}`);
+  const doctor = spawnSync(process.execPath, [path.join(__dirname, 'doctor'), runDir], { stdio: 'inherit' });
+  if (doctor.status !== 0) await fail('doctor failed just after launch');
+  console.log(`run folder: ${runDir}`);
+})().catch((e) => L.die(`launch failed: ${e.message}`));

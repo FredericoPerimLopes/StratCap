@@ -1,0 +1,69 @@
+#!/usr/bin/env node
+'use strict';
+// Read-only: is this instance worth driving? Prints one `ok` or `FAIL` line per check and exits 1 on any FAIL.
+const fs = require('fs');
+const path = require('path');
+const L = require('./lib');
+
+function changedSince(dir, time) {
+  const found = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (fs.statSync(full).mtimeMs > time) found.push(path.relative(L.REPO, full));
+    }
+  };
+  walk(dir);
+  return found;
+}
+
+(async () => {
+  const runDir = L.runDir(process.argv[2]);
+  const s = L.readState(runDir);
+  const lines = [];
+  const check = async (label, fn) => {
+    try {
+      const detail = await fn();
+      lines.push(`ok    ${label}${detail ? `  (${detail})` : ''}`);
+    } catch (e) {
+      lines.push(`FAIL  ${label}: ${e.message}`);
+    }
+  };
+
+  await check(`API process ${s.pids.backend?.pid} is alive and is the one launch started`, async () => {
+    if (!L.isAlive(s.pids.backend)) throw new Error('it exited; see instance/backend.log');
+  });
+  await check('API answers GET /api/funds', async () => {
+    const r = await L.request(s.api.url + '/api/funds');
+    if (r.status !== 200 || L.json(r.body)?.success !== true) throw new Error(`HTTP ${r.status} ${r.body.slice(0, 120)}`);
+    return 'HTTP 200';
+  });
+  await check('sign-in works (outside production the backend accepts any credentials)', async () => {
+    const r = await L.signIn(s);
+    if (r.status !== 200 || L.json(r.body)?.success !== true) throw new Error(`HTTP ${r.status} ${r.body.slice(0, 120)}`);
+  });
+  await check('frontend answers / and /src/main.tsx', async () => {
+    const page = await L.request(s.ui.local + '/').catch(() => null);
+    const entry = await L.request(s.ui.local + '/src/main.tsx').catch(() => null);
+    if (page?.status !== 200 || entry?.status !== 200) throw new Error(`HTTP ${page?.status} and ${entry?.status}; see instance/frontend.log`);
+  });
+  await check('ports are this run\'s own, not the ones a normal `npm run dev` uses', async () => {
+    const clash = [s.api.port, s.ui.port, s.pg.port].filter((p) => L.DEV_PORTS.includes(p));
+    if (clash.length) throw new Error(`uses ${clash.join(', ')}. Run cleanup and launch again`);
+  });
+  await check('database schema exists', async () => {
+    const rows = await L.sql(runDir, s, "select count(*)::int as n from information_schema.tables where table_schema = 'public'");
+    if (rows[0].n < 30) throw new Error(`only ${rows[0].n} tables`);
+    return `${rows[0].n} tables`;
+  });
+  await check('no file under stratcap/backend/src changed since launch', async () => {
+    const launched = new Date(fs.readFileSync(path.join(runDir, 'instance', 'launched'), 'utf8').trim()).getTime();
+    const changed = changedSince(path.join(L.BACKEND, 'src'), launched);
+    if (changed.length) throw new Error(`${changed.length} changed, for example ${changed[0]}. ts-node does not reload: run cleanup, then launch again`);
+  });
+
+  console.log(lines.join('\n'));
+  L.log(runDir, 'doctor', lines.join('\n'), lines.some((l) => l.startsWith('FAIL')) ? 1 : 0);
+  process.exit(lines.some((l) => l.startsWith('FAIL')) ? 1 : 0);
+})().catch((e) => L.die(`doctor failed: ${e.message}`));

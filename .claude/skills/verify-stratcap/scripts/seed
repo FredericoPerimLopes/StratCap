@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+'use strict';
+// Loads the baseline data the feature map starts from, through the API only, as a user would.
+// Idempotent: records that already exist (matched by code or legal name) are left alone.
+// Anything the API refuses is reported as `blocked` with the API's own answer, never worked around.
+//   seed "$RUN"
+// Exit code 0 when the whole baseline exists afterwards, 1 when some of it could not be created.
+const L = require('./lib');
+
+const FAMILY = { name: 'Aurora Capital Partners', code: 'ACP', managementCompany: 'Aurora GP LLC', description: 'Growth equity fund family' };
+const FUNDS = [
+  { name: 'Aurora Growth Fund I', code: 'AGF1', type: 'master', vintage: 2024, targetSize: '250000000', managementFeeRate: '0.02', carriedInterestRate: '0.2', preferredReturnRate: '0.08' },
+  { name: 'Aurora Growth Fund II', code: 'AGF2', type: 'master', vintage: 2026, targetSize: '400000000', managementFeeRate: '0.0175', carriedInterestRate: '0.2', preferredReturnRate: '0.08' },
+];
+const INVESTORS = [
+  { legalName: 'Northwind Pension Plan', type: 'institution', domicile: 'US' },
+  { legalName: 'Helios Endowment', type: 'institution', domicile: 'US' },
+  { legalName: 'Maple Family Office', type: 'trust', domicile: 'CA' },
+  { legalName: 'Lindqvist Holdings AB', type: 'fund', domicile: 'SE' },
+];
+// Sent once each, to record why the baseline stops there.
+const TRIALS = [
+  { label: 'commitment', path: '/api/commitments', body: { fundId: 1, investorEntityId: 1, investorClassId: 1, commitmentAmount: '60000000', commitmentDate: '2024-01-15' } },
+  { label: 'capital call', path: '/api/capital-activities/capital-calls', body: { fundId: 1, eventNumber: 'CC-2026-001', eventDate: '2026-02-01', dueDate: '2026-02-15', description: 'Initial capital call', totalAmount: '25000000.00', baseAmount: '24500000.00', feeAmount: '500000.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' } },
+];
+// Items of a list answer: `data` is the list for funds and families, and `{ investors, pagination }` for investors.
+const list = (body) => {
+  const data = L.json(body).data;
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') return Object.values(data).find(Array.isArray) || [];
+  return [];
+};
+
+(async () => {
+  const runDir = L.runDir(process.argv[2]);
+  const s = L.readState(runDir);
+  const lines = [];
+  let blocked = 0;
+  const show = (line) => { console.log(line); lines.push(line); };
+
+  const families = list((await L.apiCall(runDir, s, 'GET', '/api/fund-families')).body);
+  let family = families.find((f) => f.code === FAMILY.code);
+  if (family) show(`exists  fund family      ${family.id}  ${family.name}`);
+  else {
+    const r = await L.apiCall(runDir, s, 'POST', '/api/fund-families', FAMILY);
+    family = L.json(r.body).data;
+    if (r.status >= 400 || !family) { blocked++; show(`blocked fund family      HTTP ${r.status} ${r.body.slice(0, 160)}`); }
+    else show(`created fund family      ${family.id}  ${family.name}`);
+  }
+
+  for (const fund of FUNDS) {
+    const funds = list((await L.apiCall(runDir, s, 'GET', '/api/funds')).body);
+    const existing = funds.find((f) => f.code === fund.code);
+    if (existing) { show(`exists  fund             ${existing.id}  ${existing.name}`); continue; }
+    if (!family) { blocked++; show(`skipped fund             ${fund.code}  (no fund family to put it in)`); continue; }
+    const r = await L.apiCall(runDir, s, 'POST', '/api/funds', { ...fund, fundFamilyId: family.id, currency: 'USD' });
+    // The API answers 201 with `data: null` here, so the new fund is found in the list instead.
+    const created = list((await L.apiCall(runDir, s, 'GET', '/api/funds')).body).find((f) => f.code === fund.code);
+    if (r.status >= 400 || !created) { blocked++; show(`blocked fund             ${fund.code}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
+    else show(`created fund             ${created.id}  ${created.name}   (POST answered ${r.status} with data: ${L.json(r.body).data === null ? 'null' : 'object'})`);
+  }
+
+  for (const investor of INVESTORS) {
+    const investors = list((await L.apiCall(runDir, s, 'GET', '/api/investors')).body);
+    const existing = investors.find((i) => i.legalName === investor.legalName);
+    if (existing) { show(`exists  investor         ${existing.id}  ${existing.legalName}`); continue; }
+    const r = await L.apiCall(runDir, s, 'POST', '/api/investors', { ...investor, name: investor.legalName });
+    const created = L.json(r.body).data;
+    if (r.status >= 400 || !created) { blocked++; show(`blocked investor         ${investor.legalName}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
+    else show(`created investor         ${created.id}  ${created.legalName}`);
+  }
+
+  // Commitments need an investor class, and capital calls need a signed-in user. There is no endpoint for the first,
+  // and no route sets one up for the second, so both are tried once to put the API's answer on record.
+  for (const trial of TRIALS) {
+    const r = await L.apiCall(runDir, s, 'POST', trial.path, trial.body);
+    if (r.status >= 400) { blocked++; show(`blocked ${trial.label.padEnd(14)} POST ${trial.path} answers HTTP ${r.status}: ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
+    else show(`created ${trial.label.padEnd(14)} POST ${trial.path} HTTP ${r.status}`);
+  }
+
+  L.log(runDir, 'seed', lines.join('\n'), blocked ? 1 : 0);
+  process.exit(blocked ? 1 : 0);
+})().catch((e) => L.die(`seed failed: ${e.message}`));

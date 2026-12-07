@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+'use strict';
+// Polls the run's API until an answer contains a text, for anything that happens after the request returns.
+//   wait-for "$RUN" GET /api/funds/1 '"status":"active"' [timeout seconds, default 30]
+// Exit code 0 when the text appears, 1 at the timeout. The result goes to the transcript.
+const L = require('./lib');
+
+(async () => {
+  const argv = process.argv.slice(2);
+  const runDir = L.runDir(argv.shift());
+  const [method, apiPath, text, seconds] = argv;
+  if (!method || !apiPath || !text) L.die('usage: wait-for "$RUN" <GET|POST|…> </api/…> <text that must appear in the answer> [timeout seconds]');
+  const s = L.readState(runDir);
+  const limit = (Number(seconds) || 30) * 1000;
+  const end = Date.now() + limit;
+  let last = '';
+  for (;;) {
+    const r = await L.apiCall(runDir, s, method.toUpperCase(), apiPath);
+    last = `HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 200)}`;
+    if (r.body.includes(text)) {
+      console.log(`found "${text}" in ${method} ${apiPath}\n${last}`);
+      L.log(runDir, `wait-for ${method} ${apiPath} ${text}`, `found\n${last}`, 0);
+      process.exit(0);
+    }
+    if (Date.now() > end) {
+      console.log(`gave up after ${Math.round(limit / 1000)} s: "${text}" is not in the answer to ${method} ${apiPath}\n${last}`);
+      L.log(runDir, `wait-for ${method} ${apiPath} ${text}`, `timeout\n${last}`, 1);
+      process.exit(1);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+})().catch((e) => L.die(`wait-for failed: ${e.message}`));

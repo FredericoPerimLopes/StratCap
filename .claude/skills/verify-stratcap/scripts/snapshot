@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+'use strict';
+// Saves two views of the run's state at one moment to "$RUN/<label>.json":
+// what the API reports for each list, and the rows of the tables behind them, read straight from the database.
+//   snapshot "$RUN" after-fund-created
+const fs = require('fs');
+const path = require('path');
+const L = require('./lib');
+
+const LISTS = ['/api/fund-families', '/api/funds', '/api/investors', '/api/commitments', '/api/capital-activities'];
+const TABLES = ['FundFamilies', 'Funds', 'InvestorEntities', 'InvestorClasses', 'Commitments', 'CapitalActivities', 'CapitalAllocations', 'Transactions', 'Users'];
+
+// List endpoints wrap their items differently (`data`, `data.funds`, `data.investors`); find the array.
+function items(body) {
+  const data = body && body.data;
+  if (Array.isArray(data)) return data;
+  if (data && typeof data === 'object') return Object.values(data).find(Array.isArray) || [];
+  return [];
+}
+
+(async () => {
+  const runDir = L.runDir(process.argv[2]);
+  const label = (process.argv[3] || '').replace(/[^A-Za-z0-9._-]+/g, '-');
+  if (!label) L.die('usage: snapshot "$RUN" <label>');
+  const s = L.readState(runDir);
+  const out = { at: new Date().toISOString(), run: s.id, api: {}, database: {}, counts: {} };
+  const summary = [];
+
+  for (const apiPath of LISTS) {
+    try {
+      const r = await L.apiCall(runDir, s, 'GET', apiPath);
+      const body = L.json(r.body);
+      out.api[apiPath] = { status: r.status, body };
+      summary.push(`${apiPath}: HTTP ${r.status}, ${items(body).length} items`);
+    } catch (e) {
+      out.api[apiPath] = { error: e.message };
+      summary.push(`${apiPath}: ${e.message}`);
+    }
+  }
+  for (const table of TABLES) {
+    try {
+      const rows = await L.sql(runDir, s, `select * from "${table}" limit 50`);
+      const count = await L.sql(runDir, s, `select count(*)::int as n from "${table}"`);
+      out.database[table] = rows;
+      out.counts[table] = count[0].n;
+      summary.push(`${table}: ${count[0].n} rows`);
+    } catch (e) {
+      out.counts[table] = `not readable: ${e.message.split('\n')[0]}`;
+    }
+  }
+  const file = path.join(runDir, `${label}.json`);
+  fs.writeFileSync(file, JSON.stringify(out, null, 2));
+  console.log(summary.join('\n'));
+  console.log(`saved ${file}`);
+  L.log(runDir, `snapshot ${label}`, summary.join('\n') + `\nsaved ${file}`, 0);
+})().catch((e) => L.die(`snapshot failed: ${e.message}`));
