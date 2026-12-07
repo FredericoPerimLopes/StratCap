@@ -402,9 +402,9 @@ const CapitalActivityModule: React.FC<CapitalActivityModuleProps> = ({
         onClose={handleModalClose}
         maxWidth="xl"
         fullWidth
-        PaperProps={
+        PaperProps={{
           sx: { minHeight: '90vh' }
-        }
+        }}
       >
         {modal.data && (
           <Box sx={{ p: 2 }}>

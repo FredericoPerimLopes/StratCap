@@ -1,3 +1,1098 @@
 import React, { useState, useEffect } from 'react';
 import { feeAPI, fundAPI } from '../../services/api';
-import {\n  PlusIcon,\n  TrashIcon,\n  TrendingUpIcon,\n  CalculatorIcon,\n  CurrencyDollarIcon,\n  ChartBarIcon,\n  ExclamationTriangleIcon,\n  CheckCircleIcon,\n  InformationCircleIcon,\n  Cog6ToothIcon\n} from '@heroicons/react/24/outline';\n\ninterface CarriedInterestStructure {\n  id: number;\n  fundId: number;\n  fundName: string;\n  name: string;\n  description: string;\n  carryRate: number; // As decimal (e.g., 0.20 for 20%)\n  hurdleRate: number; // As decimal (e.g., 0.08 for 8%)\n  preferredReturn: number; // As decimal (e.g., 0.08 for 8%)\n  catchupProvisions: {\n    enabled: boolean;\n    catchupRate: number; // As decimal\n    catchupCap?: number; // As decimal or percentage of total carry\n  };\n  distributionWaterfall: Array<{\n    id: string;\n    priority: number;\n    name: string;\n    description: string;\n    allocationType: 'return_of_capital' | 'preferred_return' | 'catchup' | 'carried_interest' | 'remaining_profit';\n    rate?: number; // As decimal when applicable\n    cap?: number; // As decimal or amount\n    recipients: Array<{\n      type: 'lp' | 'gp';\n      allocation: number; // As decimal\n    }>;\n  }>;\n  vestingSchedule: {\n    enabled: boolean;\n    vestingPeriod: number; // In months\n    cliffPeriod: number; // In months\n    vestingType: 'time_based' | 'performance_based' | 'hybrid';\n    performanceTriggers?: Array<{\n      metric: 'irr' | 'multiple' | 'fund_size' | 'custom';\n      threshold: number;\n      vestingPercentage: number;\n    }>;\n  };\n  clawbackProvisions: {\n    enabled: boolean;\n    clawbackPeriod: number; // In months after fund termination\n    interestRate: number; // As decimal\n    escrowPercentage: number; // As decimal\n  };\n  taxConsiderations: {\n    section83b: boolean;\n    deferredCompensation: boolean;\n    internationalTaxTreaty: boolean;\n    customProvisions: string;\n  };\n  applicableFrom: string;\n  isActive: boolean;\n}\n\ninterface CarriedInterestCalculation {\n  totalFundValue: number;\n  totalDistributed: number;\n  totalReturned: number;\n  preferredReturnAccrued: number;\n  hurdleRateAchieved: number;\n  carriedInterestEarned: number;\n  carriedInterestDistributed: number;\n  carriedInterestAccrued: number;\n  clawbackLiability: number;\n  projectedCarry: Array<{\n    scenario: 'conservative' | 'base' | 'upside';\n    finalFundValue: number;\n    totalCarry: number;\n    gpDistribution: number;\n    clawbackRisk: number;\n  }>;\n}\n\nconst CarriedInterestConfiguration: React.FC = () => {\n  const [carryStructures, setCarryStructures] = useState<CarriedInterestStructure[]>([]);\n  const [funds, setFunds] = useState<any[]>([]);\n  const [selectedStructure, setSelectedStructure] = useState<CarriedInterestStructure | null>(null);\n  const [carryCalculation, setCarryCalculation] = useState<CarriedInterestCalculation | null>(null);\n  const [loading, setLoading] = useState(true);\n  const [error, setError] = useState<string | null>(null);\n  const [showNewStructure, setShowNewStructure] = useState(false);\n  const [showCalculator, setShowCalculator] = useState(false);\n  const [activeTab, setActiveTab] = useState<'structure' | 'waterfall' | 'vesting' | 'tax'>('structure');\n  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});\n\n  useEffect(() => {\n    fetchData();\n  }, []);\n\n  const fetchData = async () => {\n    setLoading(true);\n    try {\n      const [structuresResponse, fundsResponse] = await Promise.all([\n        feeAPI.getCarriedInterestStructures(),\n        fundAPI.getAll()\n      ]);\n      \n      setCarryStructures(structuresResponse.data.data || []);\n      setFunds(fundsResponse.data.data || []);\n    } catch (err: any) {\n      setError(err.response?.data?.message || 'Failed to load carried interest structures');\n    } finally {\n      setLoading(false);\n    }\n  };\n\n  const createNewStructure = (): CarriedInterestStructure => ({\n    id: 0,\n    fundId: 0,\n    fundName: '',\n    name: '',\n    description: '',\n    carryRate: 0.20,\n    hurdleRate: 0.08,\n    preferredReturn: 0.08,\n    catchupProvisions: {\n      enabled: true,\n      catchupRate: 1.0\n    },\n    distributionWaterfall: [\n      {\n        id: '1',\n        priority: 1,\n        name: 'Return of Capital',\n        description: 'Return of LP capital contributions',\n        allocationType: 'return_of_capital',\n        recipients: [{ type: 'lp', allocation: 1.0 }]\n      },\n      {\n        id: '2',\n        priority: 2,\n        name: 'Preferred Return',\n        description: 'Preferred return to LPs',\n        allocationType: 'preferred_return',\n        rate: 0.08,\n        recipients: [{ type: 'lp', allocation: 1.0 }]\n      },\n      {\n        id: '3',\n        priority: 3,\n        name: 'GP Catchup',\n        description: 'GP catchup to achieve overall carry rate',\n        allocationType: 'catchup',\n        recipients: [{ type: 'gp', allocation: 1.0 }]\n      },\n      {\n        id: '4',\n        priority: 4,\n        name: 'Remaining Profits',\n        description: 'Remaining profits split per carry rate',\n        allocationType: 'carried_interest',\n        recipients: [\n          { type: 'lp', allocation: 0.80 },\n          { type: 'gp', allocation: 0.20 }\n        ]\n      }\n    ],\n    vestingSchedule: {\n      enabled: true,\n      vestingPeriod: 60, // 5 years\n      cliffPeriod: 12, // 1 year\n      vestingType: 'time_based'\n    },\n    clawbackProvisions: {\n      enabled: true,\n      clawbackPeriod: 12,\n      interestRate: 0.05,\n      escrowPercentage: 0.20\n    },\n    taxConsiderations: {\n      section83b: false,\n      deferredCompensation: true,\n      internationalTaxTreaty: false,\n      customProvisions: ''\n    },\n    applicableFrom: new Date().toISOString().split('T')[0],\n    isActive: true\n  });\n\n  const validateStructure = (structure: CarriedInterestStructure): boolean => {\n    const errors: Record<string, string> = {};\n    \n    if (!structure.name?.trim()) {\n      errors.name = 'Structure name is required';\n    }\n    \n    if (!structure.fundId || structure.fundId === 0) {\n      errors.fundId = 'Please select a fund';\n    }\n    \n    if (structure.carryRate <= 0 || structure.carryRate > 1) {\n      errors.carryRate = 'Carry rate must be between 0 and 100%';\n    }\n    \n    if (structure.hurdleRate < 0 || structure.hurdleRate > 1) {\n      errors.hurdleRate = 'Hurdle rate must be between 0 and 100%';\n    }\n    \n    if (structure.preferredReturn < 0 || structure.preferredReturn > 1) {\n      errors.preferredReturn = 'Preferred return must be between 0 and 100%';\n    }\n    \n    // Validate waterfall allocations\n    structure.distributionWaterfall.forEach((tier, index) => {\n      const totalAllocation = tier.recipients.reduce((sum, recipient) => sum + recipient.allocation, 0);\n      if (Math.abs(totalAllocation - 1.0) > 0.001) {\n        errors[`waterfall_${index}`] = `Tier ${index + 1} allocations must sum to 100%`;\n      }\n    });\n    \n    setValidationErrors(errors);\n    return Object.keys(errors).length === 0;\n  };\n\n  const handleSaveStructure = async () => {\n    if (!selectedStructure || !validateStructure(selectedStructure)) return;\n    \n    setLoading(true);\n    try {\n      let response;\n      if (showNewStructure) {\n        response = await feeAPI.createCarriedInterestStructure(selectedStructure);\n      } else {\n        response = await feeAPI.updateCarriedInterestStructure(selectedStructure.id, selectedStructure);\n      }\n      \n      if (response.data.success) {\n        await fetchData();\n        setSelectedStructure(null);\n        setShowNewStructure(false);\n      }\n    } catch (err: any) {\n      setError(err.response?.data?.message || 'Failed to save carried interest structure');\n    } finally {\n      setLoading(false);\n    }\n  };\n\n  const calculateCarriedInterest = async (structureId: number, scenarioInputs: any) => {\n    try {\n      const response = await feeAPI.calculateCarriedInterest(structureId, scenarioInputs);\n      if (response.data.success) {\n        setCarryCalculation(response.data.data);\n      }\n    } catch (err: any) {\n      setError(err.response?.data?.message || 'Failed to calculate carried interest');\n    }\n  };\n\n  const handleAddWaterfallTier = () => {\n    if (!selectedStructure) return;\n    \n    const newTier = {\n      id: Date.now().toString(),\n      priority: selectedStructure.distributionWaterfall.length + 1,\n      name: `Tier ${selectedStructure.distributionWaterfall.length + 1}`,\n      description: '',\n      allocationType: 'remaining_profit' as const,\n      recipients: [{ type: 'lp' as const, allocation: 1.0 }]\n    };\n    \n    setSelectedStructure({\n      ...selectedStructure,\n      distributionWaterfall: [...selectedStructure.distributionWaterfall, newTier]\n    });\n  };\n\n  const formatPercentage = (value: number) => {\n    return `${(value * 100).toFixed(2)}%`;\n  };\n\n  const formatCurrency = (amount: number) => {\n    return new Intl.NumberFormat('en-US', {\n      style: 'currency',\n      currency: 'USD',\n      minimumFractionDigits: 0,\n      maximumFractionDigits: 0,\n      notation: amount >= 1000000 ? 'compact' : 'standard'\n    }).format(amount);\n  };\n\n  const renderStructureEditor = () => {\n    if (!selectedStructure) return null;\n\n    return (\n      <div className=\"bg-white border border-gray-200 rounded-lg\">\n        <div className=\"px-6 py-4 border-b border-gray-200\">\n          <div className=\"flex justify-between items-center\">\n            <h3 className=\"text-lg font-medium text-gray-900\">\n              {showNewStructure ? 'New Carried Interest Structure' : 'Edit Carried Interest Structure'}\n            </h3>\n            <div className=\"flex space-x-2\">\n              <button\n                onClick={() => setShowCalculator(true)}\n                className=\"px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50\"\n              >\n                <CalculatorIcon className=\"h-4 w-4 mr-2 inline\" />\n                Calculator\n              </button>\n              <button\n                onClick={() => {\n                  setSelectedStructure(null);\n                  setShowNewStructure(false);\n                }}\n                className=\"px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50\"\n              >\n                Cancel\n              </button>\n              <button\n                onClick={handleSaveStructure}\n                disabled={loading}\n                className=\"px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 disabled:opacity-50\"\n              >\n                {loading ? 'Saving...' : 'Save'}\n              </button>\n            </div>\n          </div>\n        </div>\n\n        {/* Tabs */}\n        <div className=\"border-b border-gray-200\">\n          <nav className=\"-mb-px flex space-x-8 px-6\">\n            {[\n              { key: 'structure', label: 'Structure', icon: Cog6ToothIcon },\n              { key: 'waterfall', label: 'Waterfall', icon: ChartBarIcon },\n              { key: 'vesting', label: 'Vesting & Clawback', icon: TrendingUpIcon },\n              { key: 'tax', label: 'Tax Considerations', icon: CurrencyDollarIcon }\n            ].map((tab) => (\n              <button\n                key={tab.key}\n                onClick={() => setActiveTab(tab.key as any)}\n                className={`group inline-flex items-center py-4 px-1 border-b-2 font-medium text-sm ${\n                  activeTab === tab.key\n                    ? 'border-indigo-500 text-indigo-600'\n                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'\n                }`}\n              >\n                <tab.icon className=\"h-5 w-5 mr-2\" />\n                {tab.label}\n              </button>\n            ))}\n          </nav>\n        </div>\n\n        <div className=\"p-6\">\n          {activeTab === 'structure' && (\n            <div className=\"space-y-6\">\n              {/* Basic Information */}\n              <div className=\"grid grid-cols-1 md:grid-cols-2 gap-6\">\n                <div>\n                  <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                    Structure Name *\n                  </label>\n                  <input\n                    type=\"text\"\n                    value={selectedStructure.name}\n                    onChange={(e) => setSelectedStructure({ ...selectedStructure, name: e.target.value })}\n                    className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                    placeholder=\"e.g., Standard 20% Carry\"\n                  />\n                  {validationErrors.name && (\n                    <p className=\"mt-1 text-sm text-red-600\">{validationErrors.name}</p>\n                  )}\n                </div>\n                <div>\n                  <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                    Fund *\n                  </label>\n                  <select\n                    value={selectedStructure.fundId}\n                    onChange={(e) => {\n                      const fundId = Number(e.target.value);\n                      const fund = funds.find(f => f.id === fundId);\n                      setSelectedStructure({\n                        ...selectedStructure,\n                        fundId,\n                        fundName: fund?.name || ''\n                      });\n                    }}\n                    className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                  >\n                    <option value={0}>Select a fund...</option>\n                    {funds.map(fund => (\n                      <option key={fund.id} value={fund.id}>{fund.name}</option>\n                    ))}\n                  </select>\n                  {validationErrors.fundId && (\n                    <p className=\"mt-1 text-sm text-red-600\">{validationErrors.fundId}</p>\n                  )}\n                </div>\n              </div>\n\n              <div>\n                <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                  Description\n                </label>\n                <textarea\n                  rows={3}\n                  value={selectedStructure.description}\n                  onChange={(e) => setSelectedStructure({ ...selectedStructure, description: e.target.value })}\n                  className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                  placeholder=\"Describe this carried interest structure...\"\n                />\n              </div>\n\n              {/* Core Rates */}\n              <div className=\"bg-gray-50 rounded-lg p-4\">\n                <h4 className=\"text-sm font-medium text-gray-900 mb-4\">Core Rates</h4>\n                <div className=\"grid grid-cols-1 md:grid-cols-3 gap-6\">\n                  <div>\n                    <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                      Carried Interest Rate (%)\n                    </label>\n                    <input\n                      type=\"number\"\n                      value={selectedStructure.carryRate * 100}\n                      onChange={(e) => setSelectedStructure({ \n                        ...selectedStructure, \n                        carryRate: Number(e.target.value) / 100 \n                      })}\n                      className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                      min=\"0\"\n                      max=\"100\"\n                      step=\"0.1\"\n                    />\n                    {validationErrors.carryRate && (\n                      <p className=\"mt-1 text-sm text-red-600\">{validationErrors.carryRate}</p>\n                    )}\n                  </div>\n                  <div>\n                    <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                      Hurdle Rate (%)\n                    </label>\n                    <input\n                      type=\"number\"\n                      value={selectedStructure.hurdleRate * 100}\n                      onChange={(e) => setSelectedStructure({ \n                        ...selectedStructure, \n                        hurdleRate: Number(e.target.value) / 100 \n                      })}\n                      className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                      min=\"0\"\n                      max=\"100\"\n                      step=\"0.1\"\n                    />\n                    {validationErrors.hurdleRate && (\n                      <p className=\"mt-1 text-sm text-red-600\">{validationErrors.hurdleRate}</p>\n                    )}\n                  </div>\n                  <div>\n                    <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                      Preferred Return (%)\n                    </label>\n                    <input\n                      type=\"number\"\n                      value={selectedStructure.preferredReturn * 100}\n                      onChange={(e) => setSelectedStructure({ \n                        ...selectedStructure, \n                        preferredReturn: Number(e.target.value) / 100 \n                      })}\n                      className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                      min=\"0\"\n                      max=\"100\"\n                      step=\"0.1\"\n                    />\n                    {validationErrors.preferredReturn && (\n                      <p className=\"mt-1 text-sm text-red-600\">{validationErrors.preferredReturn}</p>\n                    )}\n                  </div>\n                </div>\n              </div>\n\n              {/* Catchup Provisions */}\n              <div className=\"bg-gray-50 rounded-lg p-4\">\n                <div className=\"flex items-center justify-between mb-4\">\n                  <h4 className=\"text-sm font-medium text-gray-900\">Catchup Provisions</h4>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.catchupProvisions.enabled}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        catchupProvisions: {\n                          ...selectedStructure.catchupProvisions,\n                          enabled: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable Catchup</span>\n                  </label>\n                </div>\n                {selectedStructure.catchupProvisions.enabled && (\n                  <div className=\"grid grid-cols-1 md:grid-cols-2 gap-6\">\n                    <div>\n                      <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                        Catchup Rate (%)\n                      </label>\n                      <input\n                        type=\"number\"\n                        value={selectedStructure.catchupProvisions.catchupRate * 100}\n                        onChange={(e) => setSelectedStructure({\n                          ...selectedStructure,\n                          catchupProvisions: {\n                            ...selectedStructure.catchupProvisions,\n                            catchupRate: Number(e.target.value) / 100\n                          }\n                        })}\n                        className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        min=\"0\"\n                        max=\"100\"\n                        step=\"1\"\n                      />\n                    </div>\n                    <div>\n                      <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                        Catchup Cap (%)\n                      </label>\n                      <input\n                        type=\"number\"\n                        value={(selectedStructure.catchupProvisions.catchupCap || 0) * 100}\n                        onChange={(e) => setSelectedStructure({\n                          ...selectedStructure,\n                          catchupProvisions: {\n                            ...selectedStructure.catchupProvisions,\n                            catchupCap: Number(e.target.value) / 100\n                          }\n                        })}\n                        className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        min=\"0\"\n                        max=\"100\"\n                        step=\"1\"\n                        placeholder=\"No cap\"\n                      />\n                    </div>\n                  </div>\n                )}\n              </div>\n            </div>\n          )}\n\n          {activeTab === 'waterfall' && (\n            <div className=\"space-y-6\">\n              <div className=\"flex justify-between items-center\">\n                <div>\n                  <h4 className=\"text-lg font-medium text-gray-900\">Distribution Waterfall</h4>\n                  <p className=\"text-sm text-gray-600 mt-1\">\n                    Configure the order and allocation of distributions between LPs and GPs.\n                  </p>\n                </div>\n                <button\n                  onClick={handleAddWaterfallTier}\n                  className=\"inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50\"\n                >\n                  <PlusIcon className=\"h-4 w-4 mr-2\" />\n                  Add Tier\n                </button>\n              </div>\n\n              <div className=\"space-y-4\">\n                {selectedStructure.distributionWaterfall\n                  .sort((a, b) => a.priority - b.priority)\n                  .map((tier, index) => (\n                  <div key={tier.id} className=\"border border-gray-200 rounded-lg p-4\">\n                    <div className=\"flex justify-between items-start mb-4\">\n                      <div className=\"flex items-center\">\n                        <div className=\"bg-indigo-100 text-indigo-800 rounded-full w-8 h-8 flex items-center justify-center text-sm font-medium mr-3\">\n                          {tier.priority}\n                        </div>\n                        <div>\n                          <h5 className=\"text-sm font-medium text-gray-900\">{tier.name}</h5>\n                          <p className=\"text-sm text-gray-500\">{tier.description}</p>\n                        </div>\n                      </div>\n                      <button\n                        onClick={() => setSelectedStructure({\n                          ...selectedStructure,\n                          distributionWaterfall: selectedStructure.distributionWaterfall.filter(t => t.id !== tier.id)\n                        })}\n                        className=\"text-red-600 hover:text-red-700\"\n                      >\n                        <TrashIcon className=\"h-4 w-4\" />\n                      </button>\n                    </div>\n                    \n                    <div className=\"grid grid-cols-1 md:grid-cols-2 gap-4\">\n                      <div>\n                        <label className=\"block text-sm font-medium text-gray-700 mb-1\">Name</label>\n                        <input\n                          type=\"text\"\n                          value={tier.name}\n                          onChange={(e) => {\n                            const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>\n                              t.id === tier.id ? { ...t, name: e.target.value } : t\n                            );\n                            setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });\n                          }}\n                          className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        />\n                      </div>\n                      <div>\n                        <label className=\"block text-sm font-medium text-gray-700 mb-1\">Type</label>\n                        <select\n                          value={tier.allocationType}\n                          onChange={(e) => {\n                            const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>\n                              t.id === tier.id ? { ...t, allocationType: e.target.value as any } : t\n                            );\n                            setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });\n                          }}\n                          className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        >\n                          <option value=\"return_of_capital\">Return of Capital</option>\n                          <option value=\"preferred_return\">Preferred Return</option>\n                          <option value=\"catchup\">Catchup</option>\n                          <option value=\"carried_interest\">Carried Interest</option>\n                          <option value=\"remaining_profit\">Remaining Profit</option>\n                        </select>\n                      </div>\n                    </div>\n                    \n                    <div className=\"mt-4\">\n                      <label className=\"block text-sm font-medium text-gray-700 mb-2\">Recipients</label>\n                      <div className=\"space-y-2\">\n                        {tier.recipients.map((recipient, recipientIndex) => (\n                          <div key={recipientIndex} className=\"flex items-center space-x-4\">\n                            <select\n                              value={recipient.type}\n                              onChange={(e) => {\n                                const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>\n                                  t.id === tier.id ? {\n                                    ...t,\n                                    recipients: t.recipients.map((r, i) =>\n                                      i === recipientIndex ? { ...r, type: e.target.value as any } : r\n                                    )\n                                  } : t\n                                );\n                                setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });\n                              }}\n                              className=\"block w-24 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                            >\n                              <option value=\"lp\">LP</option>\n                              <option value=\"gp\">GP</option>\n                            </select>\n                            <input\n                              type=\"number\"\n                              value={recipient.allocation * 100}\n                              onChange={(e) => {\n                                const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>\n                                  t.id === tier.id ? {\n                                    ...t,\n                                    recipients: t.recipients.map((r, i) =>\n                                      i === recipientIndex ? { ...r, allocation: Number(e.target.value) / 100 } : r\n                                    )\n                                  } : t\n                                );\n                                setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });\n                              }}\n                              className=\"block w-24 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                              min=\"0\"\n                              max=\"100\"\n                              step=\"0.1\"\n                            />\n                            <span className=\"text-sm text-gray-500\">%</span>\n                          </div>\n                        ))}\n                      </div>\n                      {validationErrors[`waterfall_${index}`] && (\n                        <p className=\"mt-1 text-sm text-red-600\">{validationErrors[`waterfall_${index}`]}</p>\n                      )}\n                    </div>\n                  </div>\n                ))}\n              </div>\n            </div>\n          )}\n\n          {activeTab === 'vesting' && (\n            <div className=\"space-y-6\">\n              {/* Vesting Schedule */}\n              <div className=\"bg-gray-50 rounded-lg p-4\">\n                <div className=\"flex items-center justify-between mb-4\">\n                  <h4 className=\"text-sm font-medium text-gray-900\">Vesting Schedule</h4>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.vestingSchedule.enabled}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        vestingSchedule: {\n                          ...selectedStructure.vestingSchedule,\n                          enabled: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable Vesting</span>\n                  </label>\n                </div>\n                {selectedStructure.vestingSchedule.enabled && (\n                  <div className=\"space-y-4\">\n                    <div className=\"grid grid-cols-1 md:grid-cols-3 gap-4\">\n                      <div>\n                        <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                          Vesting Period (months)\n                        </label>\n                        <input\n                          type=\"number\"\n                          value={selectedStructure.vestingSchedule.vestingPeriod}\n                          onChange={(e) => setSelectedStructure({\n                            ...selectedStructure,\n                            vestingSchedule: {\n                              ...selectedStructure.vestingSchedule,\n                              vestingPeriod: Number(e.target.value)\n                            }\n                          })}\n                          className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                          min=\"0\"\n                        />\n                      </div>\n                      <div>\n                        <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                          Cliff Period (months)\n                        </label>\n                        <input\n                          type=\"number\"\n                          value={selectedStructure.vestingSchedule.cliffPeriod}\n                          onChange={(e) => setSelectedStructure({\n                            ...selectedStructure,\n                            vestingSchedule: {\n                              ...selectedStructure.vestingSchedule,\n                              cliffPeriod: Number(e.target.value)\n                            }\n                          })}\n                          className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                          min=\"0\"\n                        />\n                      </div>\n                      <div>\n                        <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                          Vesting Type\n                        </label>\n                        <select\n                          value={selectedStructure.vestingSchedule.vestingType}\n                          onChange={(e) => setSelectedStructure({\n                            ...selectedStructure,\n                            vestingSchedule: {\n                              ...selectedStructure.vestingSchedule,\n                              vestingType: e.target.value as any\n                            }\n                          })}\n                          className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        >\n                          <option value=\"time_based\">Time-Based</option>\n                          <option value=\"performance_based\">Performance-Based</option>\n                          <option value=\"hybrid\">Hybrid</option>\n                        </select>\n                      </div>\n                    </div>\n                  </div>\n                )}\n              </div>\n\n              {/* Clawback Provisions */}\n              <div className=\"bg-gray-50 rounded-lg p-4\">\n                <div className=\"flex items-center justify-between mb-4\">\n                  <h4 className=\"text-sm font-medium text-gray-900\">Clawback Provisions</h4>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.clawbackProvisions.enabled}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        clawbackProvisions: {\n                          ...selectedStructure.clawbackProvisions,\n                          enabled: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable Clawback</span>\n                  </label>\n                </div>\n                {selectedStructure.clawbackProvisions.enabled && (\n                  <div className=\"grid grid-cols-1 md:grid-cols-3 gap-4\">\n                    <div>\n                      <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                        Clawback Period (months)\n                      </label>\n                      <input\n                        type=\"number\"\n                        value={selectedStructure.clawbackProvisions.clawbackPeriod}\n                        onChange={(e) => setSelectedStructure({\n                          ...selectedStructure,\n                          clawbackProvisions: {\n                            ...selectedStructure.clawbackProvisions,\n                            clawbackPeriod: Number(e.target.value)\n                          }\n                        })}\n                        className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        min=\"0\"\n                      />\n                    </div>\n                    <div>\n                      <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                        Interest Rate (%)\n                      </label>\n                      <input\n                        type=\"number\"\n                        value={selectedStructure.clawbackProvisions.interestRate * 100}\n                        onChange={(e) => setSelectedStructure({\n                          ...selectedStructure,\n                          clawbackProvisions: {\n                            ...selectedStructure.clawbackProvisions,\n                            interestRate: Number(e.target.value) / 100\n                          }\n                        })}\n                        className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        min=\"0\"\n                        max=\"100\"\n                        step=\"0.1\"\n                      />\n                    </div>\n                    <div>\n                      <label className=\"block text-sm font-medium text-gray-700 mb-1\">\n                        Escrow Percentage (%)\n                      </label>\n                      <input\n                        type=\"number\"\n                        value={selectedStructure.clawbackProvisions.escrowPercentage * 100}\n                        onChange={(e) => setSelectedStructure({\n                          ...selectedStructure,\n                          clawbackProvisions: {\n                            ...selectedStructure.clawbackProvisions,\n                            escrowPercentage: Number(e.target.value) / 100\n                          }\n                        })}\n                        className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                        min=\"0\"\n                        max=\"100\"\n                        step=\"1\"\n                      />\n                    </div>\n                  </div>\n                )}\n              </div>\n            </div>\n          )}\n\n          {activeTab === 'tax' && (\n            <div className=\"space-y-6\">\n              <div>\n                <h4 className=\"text-lg font-medium text-gray-900 mb-4\">Tax Considerations</h4>\n                <p className=\"text-sm text-gray-600 mb-6\">\n                  Configure tax-related provisions and elections for carried interest treatment.\n                </p>\n              </div>\n\n              <div className=\"space-y-4\">\n                <div className=\"flex items-center justify-between p-4 bg-gray-50 rounded-lg\">\n                  <div>\n                    <h5 className=\"text-sm font-medium text-gray-900\">Section 83(b) Election</h5>\n                    <p className=\"text-sm text-gray-600\">Early income recognition election</p>\n                  </div>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.taxConsiderations.section83b}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        taxConsiderations: {\n                          ...selectedStructure.taxConsiderations,\n                          section83b: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable</span>\n                  </label>\n                </div>\n\n                <div className=\"flex items-center justify-between p-4 bg-gray-50 rounded-lg\">\n                  <div>\n                    <h5 className=\"text-sm font-medium text-gray-900\">Deferred Compensation</h5>\n                    <p className=\"text-sm text-gray-600\">409A deferred compensation treatment</p>\n                  </div>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.taxConsiderations.deferredCompensation}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        taxConsiderations: {\n                          ...selectedStructure.taxConsiderations,\n                          deferredCompensation: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable</span>\n                  </label>\n                </div>\n\n                <div className=\"flex items-center justify-between p-4 bg-gray-50 rounded-lg\">\n                  <div>\n                    <h5 className=\"text-sm font-medium text-gray-900\">International Tax Treaty</h5>\n                    <p className=\"text-sm text-gray-600\">Treaty benefits for international investors</p>\n                  </div>\n                  <label className=\"inline-flex items-center\">\n                    <input\n                      type=\"checkbox\"\n                      checked={selectedStructure.taxConsiderations.internationalTaxTreaty}\n                      onChange={(e) => setSelectedStructure({\n                        ...selectedStructure,\n                        taxConsiderations: {\n                          ...selectedStructure.taxConsiderations,\n                          internationalTaxTreaty: e.target.checked\n                        }\n                      })}\n                      className=\"rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50\"\n                    />\n                    <span className=\"ml-2 text-sm text-gray-700\">Enable</span>\n                  </label>\n                </div>\n\n                <div>\n                  <label className=\"block text-sm font-medium text-gray-700 mb-2\">\n                    Custom Tax Provisions\n                  </label>\n                  <textarea\n                    rows={4}\n                    value={selectedStructure.taxConsiderations.customProvisions}\n                    onChange={(e) => setSelectedStructure({\n                      ...selectedStructure,\n                      taxConsiderations: {\n                        ...selectedStructure.taxConsiderations,\n                        customProvisions: e.target.value\n                      }\n                    })}\n                    className=\"block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm\"\n                    placeholder=\"Enter any custom tax provisions or special considerations...\"\n                  />\n                </div>\n              </div>\n\n              <div className=\"bg-yellow-50 border border-yellow-200 rounded-md p-4\">\n                <div className=\"flex\">\n                  <ExclamationTriangleIcon className=\"h-5 w-5 text-yellow-400\" />\n                  <div className=\"ml-3\">\n                    <h6 className=\"text-sm font-medium text-yellow-800\">Tax Advice Required</h6>\n                    <p className=\"text-sm text-yellow-700 mt-1\">\n                      Tax elections and provisions should be reviewed by qualified tax advisors. \n                      These settings affect how carried interest is reported and taxed.\n                    </p>\n                  </div>\n                </div>\n              </div>\n            </div>\n          )}\n        </div>\n      </div>\n    );\n  };\n\n  if (loading) {\n    return (\n      <div className=\"flex justify-center items-center h-64\">\n        <div className=\"animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600\"></div>\n      </div>\n    );\n  }\n\n  return (\n    <div className=\"space-y-6\">\n      {error && (\n        <div className=\"bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded\">\n          {error}\n        </div>\n      )}\n\n      <div className=\"flex justify-between items-center\">\n        <div>\n          <h2 className=\"text-xl font-semibold text-gray-900\">Carried Interest Configuration</h2>\n          <p className=\"text-sm text-gray-600 mt-1\">\n            Configure carried interest structures, waterfall distributions, vesting schedules, and tax provisions.\n          </p>\n        </div>\n        <button\n          onClick={() => {\n            setSelectedStructure(createNewStructure());\n            setShowNewStructure(true);\n          }}\n          className=\"inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700\"\n        >\n          <PlusIcon className=\"h-4 w-4 mr-2\" />\n          New Structure\n        </button>\n      </div>\n\n      <div className=\"grid grid-cols-1 lg:grid-cols-3 gap-6\">\n        {/* Structure List */}\n        <div className=\"lg:col-span-1\">\n          <div className=\"bg-white border border-gray-200 rounded-lg\">\n            <div className=\"px-4 py-3 border-b border-gray-200\">\n              <h3 className=\"text-sm font-medium text-gray-900\">Carried Interest Structures</h3>\n            </div>\n            <div className=\"divide-y divide-gray-200 max-h-96 overflow-y-auto\">\n              {carryStructures.map((structure) => (\n                <div\n                  key={structure.id}\n                  onClick={() => {\n                    setSelectedStructure(structure);\n                    setShowNewStructure(false);\n                  }}\n                  className={`p-4 cursor-pointer hover:bg-gray-50 ${\n                    selectedStructure?.id === structure.id ? 'bg-indigo-50 border-r-2 border-indigo-500' : ''\n                  }`}\n                >\n                  <div className=\"flex justify-between items-start\">\n                    <div className=\"flex-1 min-w-0\">\n                      <p className=\"text-sm font-medium text-gray-900 truncate\">{structure.name}</p>\n                      <p className=\"text-sm text-gray-500 truncate\">{structure.fundName}</p>\n                      <div className=\"flex items-center mt-2 space-x-4\">\n                        <div className=\"flex items-center\">\n                          <TrendingUpIcon className=\"h-4 w-4 text-green-500 mr-1\" />\n                          <span className=\"text-xs text-gray-600\">{formatPercentage(structure.carryRate)}</span>\n                        </div>\n                        <div className=\"flex items-center\">\n                          <ChartBarIcon className=\"h-4 w-4 text-blue-500 mr-1\" />\n                          <span className=\"text-xs text-gray-600\">{formatPercentage(structure.hurdleRate)}</span>\n                        </div>\n                      </div>\n                      <div className=\"flex items-center mt-1\">\n                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${\n                          structure.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'\n                        }`}>\n                          {structure.isActive ? 'Active' : 'Inactive'}\n                        </span>\n                      </div>\n                    </div>\n                  </div>\n                </div>\n              ))}\n              {carryStructures.length === 0 && (\n                <div className=\"p-4 text-center text-gray-500\">\n                  <TrendingUpIcon className=\"h-8 w-8 mx-auto mb-2 text-gray-400\" />\n                  <p className=\"text-sm\">No carry structures configured</p>\n                </div>\n              )}\n            </div>\n          </div>\n        </div>\n\n        {/* Structure Editor */}\n        <div className=\"lg:col-span-2\">\n          {selectedStructure ? (\n            renderStructureEditor()\n          ) : (\n            <div className=\"bg-white border border-gray-200 rounded-lg p-12 text-center\">\n              <TrendingUpIcon className=\"h-12 w-12 text-gray-400 mx-auto mb-4\" />\n              <h3 className=\"text-lg font-medium text-gray-900 mb-2\">Carried Interest Configuration</h3>\n              <p className=\"text-gray-600 mb-6\">\n                Select a carried interest structure to edit or create a new one to get started.\n              </p>\n              <button\n                onClick={() => {\n                  setSelectedStructure(createNewStructure());\n                  setShowNewStructure(true);\n                }}\n                className=\"inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700\"\n              >\n                <PlusIcon className=\"h-4 w-4 mr-2\" />\n                Create New Structure\n              </button>\n            </div>\n          )}\n        </div>\n      </div>\n    </div>\n  );\n};\n\nexport default CarriedInterestConfiguration;
+import {
+  PlusIcon,
+  TrashIcon,
+  TrendingUpIcon,
+  CalculatorIcon,
+  CurrencyDollarIcon,
+  ChartBarIcon,
+  ExclamationTriangleIcon,
+  CheckCircleIcon,
+  InformationCircleIcon,
+  Cog6ToothIcon
+} from '@heroicons/react/24/outline';
+
+interface CarriedInterestStructure {
+  id: number;
+  fundId: number;
+  fundName: string;
+  name: string;
+  description: string;
+  carryRate: number; // As decimal (e.g., 0.20 for 20%)
+  hurdleRate: number; // As decimal (e.g., 0.08 for 8%)
+  preferredReturn: number; // As decimal (e.g., 0.08 for 8%)
+  catchupProvisions: {
+    enabled: boolean;
+    catchupRate: number; // As decimal
+    catchupCap?: number; // As decimal or percentage of total carry
+  };
+  distributionWaterfall: Array<{
+    id: string;
+    priority: number;
+    name: string;
+    description: string;
+    allocationType: 'return_of_capital' | 'preferred_return' | 'catchup' | 'carried_interest' | 'remaining_profit';
+    rate?: number; // As decimal when applicable
+    cap?: number; // As decimal or amount
+    recipients: Array<{
+      type: 'lp' | 'gp';
+      allocation: number; // As decimal
+    }>;
+  }>;
+  vestingSchedule: {
+    enabled: boolean;
+    vestingPeriod: number; // In months
+    cliffPeriod: number; // In months
+    vestingType: 'time_based' | 'performance_based' | 'hybrid';
+    performanceTriggers?: Array<{
+      metric: 'irr' | 'multiple' | 'fund_size' | 'custom';
+      threshold: number;
+      vestingPercentage: number;
+    }>;
+  };
+  clawbackProvisions: {
+    enabled: boolean;
+    clawbackPeriod: number; // In months after fund termination
+    interestRate: number; // As decimal
+    escrowPercentage: number; // As decimal
+  };
+  taxConsiderations: {
+    section83b: boolean;
+    deferredCompensation: boolean;
+    internationalTaxTreaty: boolean;
+    customProvisions: string;
+  };
+  applicableFrom: string;
+  isActive: boolean;
+}
+
+interface CarriedInterestCalculation {
+  totalFundValue: number;
+  totalDistributed: number;
+  totalReturned: number;
+  preferredReturnAccrued: number;
+  hurdleRateAchieved: number;
+  carriedInterestEarned: number;
+  carriedInterestDistributed: number;
+  carriedInterestAccrued: number;
+  clawbackLiability: number;
+  projectedCarry: Array<{
+    scenario: 'conservative' | 'base' | 'upside';
+    finalFundValue: number;
+    totalCarry: number;
+    gpDistribution: number;
+    clawbackRisk: number;
+  }>;
+}
+
+const CarriedInterestConfiguration: React.FC = () => {
+  const [carryStructures, setCarryStructures] = useState<CarriedInterestStructure[]>([]);
+  const [funds, setFunds] = useState<any[]>([]);
+  const [selectedStructure, setSelectedStructure] = useState<CarriedInterestStructure | null>(null);
+  const [carryCalculation, setCarryCalculation] = useState<CarriedInterestCalculation | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showNewStructure, setShowNewStructure] = useState(false);
+  const [showCalculator, setShowCalculator] = useState(false);
+  const [activeTab, setActiveTab] = useState<'structure' | 'waterfall' | 'vesting' | 'tax'>('structure');
+  const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    fetchData();
+  }, []);
+
+  const fetchData = async () => {
+    setLoading(true);
+    try {
+      const [structuresResponse, fundsResponse] = await Promise.all([
+        feeAPI.getCarriedInterestStructures(),
+        fundAPI.getAll()
+      ]);
+      
+      setCarryStructures(structuresResponse.data.data || []);
+      setFunds(fundsResponse.data.data || []);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to load carried interest structures');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const createNewStructure = (): CarriedInterestStructure => ({
+    id: 0,
+    fundId: 0,
+    fundName: '',
+    name: '',
+    description: '',
+    carryRate: 0.20,
+    hurdleRate: 0.08,
+    preferredReturn: 0.08,
+    catchupProvisions: {
+      enabled: true,
+      catchupRate: 1.0
+    },
+    distributionWaterfall: [
+      {
+        id: '1',
+        priority: 1,
+        name: 'Return of Capital',
+        description: 'Return of LP capital contributions',
+        allocationType: 'return_of_capital',
+        recipients: [{ type: 'lp', allocation: 1.0 }]
+      },
+      {
+        id: '2',
+        priority: 2,
+        name: 'Preferred Return',
+        description: 'Preferred return to LPs',
+        allocationType: 'preferred_return',
+        rate: 0.08,
+        recipients: [{ type: 'lp', allocation: 1.0 }]
+      },
+      {
+        id: '3',
+        priority: 3,
+        name: 'GP Catchup',
+        description: 'GP catchup to achieve overall carry rate',
+        allocationType: 'catchup',
+        recipients: [{ type: 'gp', allocation: 1.0 }]
+      },
+      {
+        id: '4',
+        priority: 4,
+        name: 'Remaining Profits',
+        description: 'Remaining profits split per carry rate',
+        allocationType: 'carried_interest',
+        recipients: [
+          { type: 'lp', allocation: 0.80 },
+          { type: 'gp', allocation: 0.20 }
+        ]
+      }
+    ],
+    vestingSchedule: {
+      enabled: true,
+      vestingPeriod: 60, // 5 years
+      cliffPeriod: 12, // 1 year
+      vestingType: 'time_based'
+    },
+    clawbackProvisions: {
+      enabled: true,
+      clawbackPeriod: 12,
+      interestRate: 0.05,
+      escrowPercentage: 0.20
+    },
+    taxConsiderations: {
+      section83b: false,
+      deferredCompensation: true,
+      internationalTaxTreaty: false,
+      customProvisions: ''
+    },
+    applicableFrom: new Date().toISOString().split('T')[0],
+    isActive: true
+  });
+
+  const validateStructure = (structure: CarriedInterestStructure): boolean => {
+    const errors: Record<string, string> = {};
+    
+    if (!structure.name?.trim()) {
+      errors.name = 'Structure name is required';
+    }
+    
+    if (!structure.fundId || structure.fundId === 0) {
+      errors.fundId = 'Please select a fund';
+    }
+    
+    if (structure.carryRate <= 0 || structure.carryRate > 1) {
+      errors.carryRate = 'Carry rate must be between 0 and 100%';
+    }
+    
+    if (structure.hurdleRate < 0 || structure.hurdleRate > 1) {
+      errors.hurdleRate = 'Hurdle rate must be between 0 and 100%';
+    }
+    
+    if (structure.preferredReturn < 0 || structure.preferredReturn > 1) {
+      errors.preferredReturn = 'Preferred return must be between 0 and 100%';
+    }
+    
+    // Validate waterfall allocations
+    structure.distributionWaterfall.forEach((tier, index) => {
+      const totalAllocation = tier.recipients.reduce((sum, recipient) => sum + recipient.allocation, 0);
+      if (Math.abs(totalAllocation - 1.0) > 0.001) {
+        errors[`waterfall_${index}`] = `Tier ${index + 1} allocations must sum to 100%`;
+      }
+    });
+    
+    setValidationErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleSaveStructure = async () => {
+    if (!selectedStructure || !validateStructure(selectedStructure)) return;
+    
+    setLoading(true);
+    try {
+      let response;
+      if (showNewStructure) {
+        response = await feeAPI.createCarriedInterestStructure(selectedStructure);
+      } else {
+        response = await feeAPI.updateCarriedInterestStructure(selectedStructure.id, selectedStructure);
+      }
+      
+      if (response.data.success) {
+        await fetchData();
+        setSelectedStructure(null);
+        setShowNewStructure(false);
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to save carried interest structure');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const calculateCarriedInterest = async (structureId: number, scenarioInputs: any) => {
+    try {
+      const response = await feeAPI.calculateCarriedInterest(structureId, scenarioInputs);
+      if (response.data.success) {
+        setCarryCalculation(response.data.data);
+      }
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Failed to calculate carried interest');
+    }
+  };
+
+  const handleAddWaterfallTier = () => {
+    if (!selectedStructure) return;
+    
+    const newTier = {
+      id: Date.now().toString(),
+      priority: selectedStructure.distributionWaterfall.length + 1,
+      name: `Tier ${selectedStructure.distributionWaterfall.length + 1}`,
+      description: '',
+      allocationType: 'remaining_profit' as const,
+      recipients: [{ type: 'lp' as const, allocation: 1.0 }]
+    };
+    
+    setSelectedStructure({
+      ...selectedStructure,
+      distributionWaterfall: [...selectedStructure.distributionWaterfall, newTier]
+    });
+  };
+
+  const formatPercentage = (value: number) => {
+    return `${(value * 100).toFixed(2)}%`;
+  };
+
+  const formatCurrency = (amount: number) => {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+      notation: amount >= 1000000 ? 'compact' : 'standard'
+    }).format(amount);
+  };
+
+  const renderStructureEditor = () => {
+    if (!selectedStructure) return null;
+
+    return (
+      <div className="bg-white border border-gray-200 rounded-lg">
+        <div className="px-6 py-4 border-b border-gray-200">
+          <div className="flex justify-between items-center">
+            <h3 className="text-lg font-medium text-gray-900">
+              {showNewStructure ? 'New Carried Interest Structure' : 'Edit Carried Interest Structure'}
+            </h3>
+            <div className="flex space-x-2">
+              <button
+                onClick={() => setShowCalculator(true)}
+                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                <CalculatorIcon className="h-4 w-4 mr-2 inline" />
+                Calculator
+              </button>
+              <button
+                onClick={() => {
+                  setSelectedStructure(null);
+                  setShowNewStructure(false);
+                }}
+                className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveStructure}
+                disabled={loading}
+                className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {loading ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="border-b border-gray-200">
+          <nav className="-mb-px flex space-x-8 px-6">
+            {[
+              { key: 'structure', label: 'Structure', icon: Cog6ToothIcon },
+              { key: 'waterfall', label: 'Waterfall', icon: ChartBarIcon },
+              { key: 'vesting', label: 'Vesting & Clawback', icon: TrendingUpIcon },
+              { key: 'tax', label: 'Tax Considerations', icon: CurrencyDollarIcon }
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setActiveTab(tab.key as any)}
+                className={`group inline-flex items-center py-4 px-1 border-b-2 font-medium text-sm ${
+                  activeTab === tab.key
+                    ? 'border-indigo-500 text-indigo-600'
+                    : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                }`}
+              >
+                <tab.icon className="h-5 w-5 mr-2" />
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        <div className="p-6">
+          {activeTab === 'structure' && (
+            <div className="space-y-6">
+              {/* Basic Information */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Structure Name *
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedStructure.name}
+                    onChange={(e) => setSelectedStructure({ ...selectedStructure, name: e.target.value })}
+                    className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    placeholder="e.g., Standard 20% Carry"
+                  />
+                  {validationErrors.name && (
+                    <p className="mt-1 text-sm text-red-600">{validationErrors.name}</p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Fund *
+                  </label>
+                  <select
+                    value={selectedStructure.fundId}
+                    onChange={(e) => {
+                      const fundId = Number(e.target.value);
+                      const fund = funds.find(f => f.id === fundId);
+                      setSelectedStructure({
+                        ...selectedStructure,
+                        fundId,
+                        fundName: fund?.name || ''
+                      });
+                    }}
+                    className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                  >
+                    <option value={0}>Select a fund...</option>
+                    {funds.map(fund => (
+                      <option key={fund.id} value={fund.id}>{fund.name}</option>
+                    ))}
+                  </select>
+                  {validationErrors.fundId && (
+                    <p className="mt-1 text-sm text-red-600">{validationErrors.fundId}</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Description
+                </label>
+                <textarea
+                  rows={3}
+                  value={selectedStructure.description}
+                  onChange={(e) => setSelectedStructure({ ...selectedStructure, description: e.target.value })}
+                  className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                  placeholder="Describe this carried interest structure..."
+                />
+              </div>
+
+              {/* Core Rates */}
+              <div className="bg-gray-50 rounded-lg p-4">
+                <h4 className="text-sm font-medium text-gray-900 mb-4">Core Rates</h4>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Carried Interest Rate (%)
+                    </label>
+                    <input
+                      type="number"
+                      value={selectedStructure.carryRate * 100}
+                      onChange={(e) => setSelectedStructure({ 
+                        ...selectedStructure, 
+                        carryRate: Number(e.target.value) / 100 
+                      })}
+                      className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                    />
+                    {validationErrors.carryRate && (
+                      <p className="mt-1 text-sm text-red-600">{validationErrors.carryRate}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Hurdle Rate (%)
+                    </label>
+                    <input
+                      type="number"
+                      value={selectedStructure.hurdleRate * 100}
+                      onChange={(e) => setSelectedStructure({ 
+                        ...selectedStructure, 
+                        hurdleRate: Number(e.target.value) / 100 
+                      })}
+                      className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                    />
+                    {validationErrors.hurdleRate && (
+                      <p className="mt-1 text-sm text-red-600">{validationErrors.hurdleRate}</p>
+                    )}
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Preferred Return (%)
+                    </label>
+                    <input
+                      type="number"
+                      value={selectedStructure.preferredReturn * 100}
+                      onChange={(e) => setSelectedStructure({ 
+                        ...selectedStructure, 
+                        preferredReturn: Number(e.target.value) / 100 
+                      })}
+                      className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      min="0"
+                      max="100"
+                      step="0.1"
+                    />
+                    {validationErrors.preferredReturn && (
+                      <p className="mt-1 text-sm text-red-600">{validationErrors.preferredReturn}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Catchup Provisions */}
+              <div className="bg-gray-50 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="text-sm font-medium text-gray-900">Catchup Provisions</h4>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.catchupProvisions.enabled}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        catchupProvisions: {
+                          ...selectedStructure.catchupProvisions,
+                          enabled: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable Catchup</span>
+                  </label>
+                </div>
+                {selectedStructure.catchupProvisions.enabled && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Catchup Rate (%)
+                      </label>
+                      <input
+                        type="number"
+                        value={selectedStructure.catchupProvisions.catchupRate * 100}
+                        onChange={(e) => setSelectedStructure({
+                          ...selectedStructure,
+                          catchupProvisions: {
+                            ...selectedStructure.catchupProvisions,
+                            catchupRate: Number(e.target.value) / 100
+                          }
+                        })}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        min="0"
+                        max="100"
+                        step="1"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Catchup Cap (%)
+                      </label>
+                      <input
+                        type="number"
+                        value={(selectedStructure.catchupProvisions.catchupCap || 0) * 100}
+                        onChange={(e) => setSelectedStructure({
+                          ...selectedStructure,
+                          catchupProvisions: {
+                            ...selectedStructure.catchupProvisions,
+                            catchupCap: Number(e.target.value) / 100
+                          }
+                        })}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        min="0"
+                        max="100"
+                        step="1"
+                        placeholder="No cap"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'waterfall' && (
+            <div className="space-y-6">
+              <div className="flex justify-between items-center">
+                <div>
+                  <h4 className="text-lg font-medium text-gray-900">Distribution Waterfall</h4>
+                  <p className="text-sm text-gray-600 mt-1">
+                    Configure the order and allocation of distributions between LPs and GPs.
+                  </p>
+                </div>
+                <button
+                  onClick={handleAddWaterfallTier}
+                  className="inline-flex items-center px-4 py-2 border border-gray-300 shadow-sm text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+                >
+                  <PlusIcon className="h-4 w-4 mr-2" />
+                  Add Tier
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {selectedStructure.distributionWaterfall
+                  .sort((a, b) => a.priority - b.priority)
+                  .map((tier, index) => (
+                  <div key={tier.id} className="border border-gray-200 rounded-lg p-4">
+                    <div className="flex justify-between items-start mb-4">
+                      <div className="flex items-center">
+                        <div className="bg-indigo-100 text-indigo-800 rounded-full w-8 h-8 flex items-center justify-center text-sm font-medium mr-3">
+                          {tier.priority}
+                        </div>
+                        <div>
+                          <h5 className="text-sm font-medium text-gray-900">{tier.name}</h5>
+                          <p className="text-sm text-gray-500">{tier.description}</p>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => setSelectedStructure({
+                          ...selectedStructure,
+                          distributionWaterfall: selectedStructure.distributionWaterfall.filter(t => t.id !== tier.id)
+                        })}
+                        className="text-red-600 hover:text-red-700"
+                      >
+                        <TrashIcon className="h-4 w-4" />
+                      </button>
+                    </div>
+                    
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                        <input
+                          type="text"
+                          value={tier.name}
+                          onChange={(e) => {
+                            const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>
+                              t.id === tier.id ? { ...t, name: e.target.value } : t
+                            );
+                            setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });
+                          }}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Type</label>
+                        <select
+                          value={tier.allocationType}
+                          onChange={(e) => {
+                            const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>
+                              t.id === tier.id ? { ...t, allocationType: e.target.value as any } : t
+                            );
+                            setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });
+                          }}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        >
+                          <option value="return_of_capital">Return of Capital</option>
+                          <option value="preferred_return">Preferred Return</option>
+                          <option value="catchup">Catchup</option>
+                          <option value="carried_interest">Carried Interest</option>
+                          <option value="remaining_profit">Remaining Profit</option>
+                        </select>
+                      </div>
+                    </div>
+                    
+                    <div className="mt-4">
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Recipients</label>
+                      <div className="space-y-2">
+                        {tier.recipients.map((recipient, recipientIndex) => (
+                          <div key={recipientIndex} className="flex items-center space-x-4">
+                            <select
+                              value={recipient.type}
+                              onChange={(e) => {
+                                const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>
+                                  t.id === tier.id ? {
+                                    ...t,
+                                    recipients: t.recipients.map((r, i) =>
+                                      i === recipientIndex ? { ...r, type: e.target.value as any } : r
+                                    )
+                                  } : t
+                                );
+                                setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });
+                              }}
+                              className="block w-24 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                            >
+                              <option value="lp">LP</option>
+                              <option value="gp">GP</option>
+                            </select>
+                            <input
+                              type="number"
+                              value={recipient.allocation * 100}
+                              onChange={(e) => {
+                                const updatedWaterfall = selectedStructure.distributionWaterfall.map(t =>
+                                  t.id === tier.id ? {
+                                    ...t,
+                                    recipients: t.recipients.map((r, i) =>
+                                      i === recipientIndex ? { ...r, allocation: Number(e.target.value) / 100 } : r
+                                    )
+                                  } : t
+                                );
+                                setSelectedStructure({ ...selectedStructure, distributionWaterfall: updatedWaterfall });
+                              }}
+                              className="block w-24 border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                            />
+                            <span className="text-sm text-gray-500">%</span>
+                          </div>
+                        ))}
+                      </div>
+                      {validationErrors[`waterfall_${index}`] && (
+                        <p className="mt-1 text-sm text-red-600">{validationErrors[`waterfall_${index}`]}</p>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'vesting' && (
+            <div className="space-y-6">
+              {/* Vesting Schedule */}
+              <div className="bg-gray-50 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="text-sm font-medium text-gray-900">Vesting Schedule</h4>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.vestingSchedule.enabled}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        vestingSchedule: {
+                          ...selectedStructure.vestingSchedule,
+                          enabled: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable Vesting</span>
+                  </label>
+                </div>
+                {selectedStructure.vestingSchedule.enabled && (
+                  <div className="space-y-4">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Vesting Period (months)
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedStructure.vestingSchedule.vestingPeriod}
+                          onChange={(e) => setSelectedStructure({
+                            ...selectedStructure,
+                            vestingSchedule: {
+                              ...selectedStructure.vestingSchedule,
+                              vestingPeriod: Number(e.target.value)
+                            }
+                          })}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                          min="0"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Cliff Period (months)
+                        </label>
+                        <input
+                          type="number"
+                          value={selectedStructure.vestingSchedule.cliffPeriod}
+                          onChange={(e) => setSelectedStructure({
+                            ...selectedStructure,
+                            vestingSchedule: {
+                              ...selectedStructure.vestingSchedule,
+                              cliffPeriod: Number(e.target.value)
+                            }
+                          })}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                          min="0"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">
+                          Vesting Type
+                        </label>
+                        <select
+                          value={selectedStructure.vestingSchedule.vestingType}
+                          onChange={(e) => setSelectedStructure({
+                            ...selectedStructure,
+                            vestingSchedule: {
+                              ...selectedStructure.vestingSchedule,
+                              vestingType: e.target.value as any
+                            }
+                          })}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        >
+                          <option value="time_based">Time-Based</option>
+                          <option value="performance_based">Performance-Based</option>
+                          <option value="hybrid">Hybrid</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Clawback Provisions */}
+              <div className="bg-gray-50 rounded-lg p-4">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="text-sm font-medium text-gray-900">Clawback Provisions</h4>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.clawbackProvisions.enabled}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        clawbackProvisions: {
+                          ...selectedStructure.clawbackProvisions,
+                          enabled: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable Clawback</span>
+                  </label>
+                </div>
+                {selectedStructure.clawbackProvisions.enabled && (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Clawback Period (months)
+                      </label>
+                      <input
+                        type="number"
+                        value={selectedStructure.clawbackProvisions.clawbackPeriod}
+                        onChange={(e) => setSelectedStructure({
+                          ...selectedStructure,
+                          clawbackProvisions: {
+                            ...selectedStructure.clawbackProvisions,
+                            clawbackPeriod: Number(e.target.value)
+                          }
+                        })}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        min="0"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Interest Rate (%)
+                      </label>
+                      <input
+                        type="number"
+                        value={selectedStructure.clawbackProvisions.interestRate * 100}
+                        onChange={(e) => setSelectedStructure({
+                          ...selectedStructure,
+                          clawbackProvisions: {
+                            ...selectedStructure.clawbackProvisions,
+                            interestRate: Number(e.target.value) / 100
+                          }
+                        })}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        min="0"
+                        max="100"
+                        step="0.1"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Escrow Percentage (%)
+                      </label>
+                      <input
+                        type="number"
+                        value={selectedStructure.clawbackProvisions.escrowPercentage * 100}
+                        onChange={(e) => setSelectedStructure({
+                          ...selectedStructure,
+                          clawbackProvisions: {
+                            ...selectedStructure.clawbackProvisions,
+                            escrowPercentage: Number(e.target.value) / 100
+                          }
+                        })}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        min="0"
+                        max="100"
+                        step="1"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'tax' && (
+            <div className="space-y-6">
+              <div>
+                <h4 className="text-lg font-medium text-gray-900 mb-4">Tax Considerations</h4>
+                <p className="text-sm text-gray-600 mb-6">
+                  Configure tax-related provisions and elections for carried interest treatment.
+                </p>
+              </div>
+
+              <div className="space-y-4">
+                <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                  <div>
+                    <h5 className="text-sm font-medium text-gray-900">Section 83(b) Election</h5>
+                    <p className="text-sm text-gray-600">Early income recognition election</p>
+                  </div>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.taxConsiderations.section83b}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        taxConsiderations: {
+                          ...selectedStructure.taxConsiderations,
+                          section83b: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                  <div>
+                    <h5 className="text-sm font-medium text-gray-900">Deferred Compensation</h5>
+                    <p className="text-sm text-gray-600">409A deferred compensation treatment</p>
+                  </div>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.taxConsiderations.deferredCompensation}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        taxConsiderations: {
+                          ...selectedStructure.taxConsiderations,
+                          deferredCompensation: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between p-4 bg-gray-50 rounded-lg">
+                  <div>
+                    <h5 className="text-sm font-medium text-gray-900">International Tax Treaty</h5>
+                    <p className="text-sm text-gray-600">Treaty benefits for international investors</p>
+                  </div>
+                  <label className="inline-flex items-center">
+                    <input
+                      type="checkbox"
+                      checked={selectedStructure.taxConsiderations.internationalTaxTreaty}
+                      onChange={(e) => setSelectedStructure({
+                        ...selectedStructure,
+                        taxConsiderations: {
+                          ...selectedStructure.taxConsiderations,
+                          internationalTaxTreaty: e.target.checked
+                        }
+                      })}
+                      className="rounded border-gray-300 text-indigo-600 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+                    />
+                    <span className="ml-2 text-sm text-gray-700">Enable</span>
+                  </label>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Custom Tax Provisions
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={selectedStructure.taxConsiderations.customProvisions}
+                    onChange={(e) => setSelectedStructure({
+                      ...selectedStructure,
+                      taxConsiderations: {
+                        ...selectedStructure.taxConsiderations,
+                        customProvisions: e.target.value
+                      }
+                    })}
+                    className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    placeholder="Enter any custom tax provisions or special considerations..."
+                  />
+                </div>
+              </div>
+
+              <div className="bg-yellow-50 border border-yellow-200 rounded-md p-4">
+                <div className="flex">
+                  <ExclamationTriangleIcon className="h-5 w-5 text-yellow-400" />
+                  <div className="ml-3">
+                    <h6 className="text-sm font-medium text-yellow-800">Tax Advice Required</h6>
+                    <p className="text-sm text-yellow-700 mt-1">
+                      Tax elections and provisions should be reviewed by qualified tax advisors. 
+                      These settings affect how carried interest is reported and taxed.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  if (loading) {
+    return (
+      <div className="flex justify-center items-center h-64">
+        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-indigo-600"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
+          {error}
+        </div>
+      )}
+
+      <div className="flex justify-between items-center">
+        <div>
+          <h2 className="text-xl font-semibold text-gray-900">Carried Interest Configuration</h2>
+          <p className="text-sm text-gray-600 mt-1">
+            Configure carried interest structures, waterfall distributions, vesting schedules, and tax provisions.
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            setSelectedStructure(createNewStructure());
+            setShowNewStructure(true);
+          }}
+          className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
+        >
+          <PlusIcon className="h-4 w-4 mr-2" />
+          New Structure
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Structure List */}
+        <div className="lg:col-span-1">
+          <div className="bg-white border border-gray-200 rounded-lg">
+            <div className="px-4 py-3 border-b border-gray-200">
+              <h3 className="text-sm font-medium text-gray-900">Carried Interest Structures</h3>
+            </div>
+            <div className="divide-y divide-gray-200 max-h-96 overflow-y-auto">
+              {carryStructures.map((structure) => (
+                <div
+                  key={structure.id}
+                  onClick={() => {
+                    setSelectedStructure(structure);
+                    setShowNewStructure(false);
+                  }}
+                  className={`p-4 cursor-pointer hover:bg-gray-50 ${
+                    selectedStructure?.id === structure.id ? 'bg-indigo-50 border-r-2 border-indigo-500' : ''
+                  }`}
+                >
+                  <div className="flex justify-between items-start">
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-gray-900 truncate">{structure.name}</p>
+                      <p className="text-sm text-gray-500 truncate">{structure.fundName}</p>
+                      <div className="flex items-center mt-2 space-x-4">
+                        <div className="flex items-center">
+                          <TrendingUpIcon className="h-4 w-4 text-green-500 mr-1" />
+                          <span className="text-xs text-gray-600">{formatPercentage(structure.carryRate)}</span>
+                        </div>
+                        <div className="flex items-center">
+                          <ChartBarIcon className="h-4 w-4 text-blue-500 mr-1" />
+                          <span className="text-xs text-gray-600">{formatPercentage(structure.hurdleRate)}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center mt-1">
+                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                          structure.isActive ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
+                        }`}>
+                          {structure.isActive ? 'Active' : 'Inactive'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+              {carryStructures.length === 0 && (
+                <div className="p-4 text-center text-gray-500">
+                  <TrendingUpIcon className="h-8 w-8 mx-auto mb-2 text-gray-400" />
+                  <p className="text-sm">No carry structures configured</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Structure Editor */}
+        <div className="lg:col-span-2">
+          {selectedStructure ? (
+            renderStructureEditor()
+          ) : (
+            <div className="bg-white border border-gray-200 rounded-lg p-12 text-center">
+              <TrendingUpIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+              <h3 className="text-lg font-medium text-gray-900 mb-2">Carried Interest Configuration</h3>
+              <p className="text-gray-600 mb-6">
+                Select a carried interest structure to edit or create a new one to get started.
+              </p>
+              <button
+                onClick={() => {
+                  setSelectedStructure(createNewStructure());
+                  setShowNewStructure(true);
+                }}
+                className="inline-flex items-center px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
+              >
+                <PlusIcon className="h-4 w-4 mr-2" />
+                Create New Structure
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default CarriedInterestConfiguration;
