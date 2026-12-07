@@ -152,7 +152,7 @@ const menuItems: MenuItem[] = [
   {
     id: 'waterfall',
     label: 'Waterfall',
-    icon: <TrendingUp />,
+    icon: <CapitalIcon />,
     path: '/waterfall',
   },
   {
