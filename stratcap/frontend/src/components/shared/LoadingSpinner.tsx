@@ -2,7 +2,7 @@ import React from 'react';
 import { Box, CircularProgress, Typography, Backdrop } from '@mui/material';
 import { styled } from '@mui/material/styles';
 
-interface LoadingSpinnerProps {
+export interface LoadingSpinnerProps {
   message?: string;
   size?: 'small' | 'medium' | 'large';
   fullScreen?: boolean;

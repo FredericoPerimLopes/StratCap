@@ -51,7 +51,10 @@ const LogoText = styled(Typography)(({ theme }) => ({
   backgroundClip: 'text',
   WebkitBackgroundClip: 'text',
   WebkitTextFillColor: 'transparent',
-  display: { xs: 'none', sm: 'block' },
+  display: 'none',
+  [theme.breakpoints.up('sm')]: {
+    display: 'block',
+  },
 }));
 
 const UserSection = styled(Box)(({ theme }) => ({

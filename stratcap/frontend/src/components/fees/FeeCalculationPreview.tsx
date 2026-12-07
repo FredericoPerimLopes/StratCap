@@ -264,4 +264,308 @@ const FeeCalculationPreview: React.FC<FeeCalculationPreviewProps> = ({ isOpen, o
                           <input
                             type="checkbox"
                             checked={parameters.feeTypes.includes(feeType.value)}
-                            onChange={() => handleFeeTypeToggle(feeType.value)}\n                            className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"\n                          />\n                          <span className="ml-2 text-sm text-gray-700">{feeType.label}</span>\n                        </label>\n                      ))}\n                    </div>\n                  </div>\n\n                  {/* Period Selection */}\n                  <div className="grid grid-cols-2 gap-3 mb-4">}\n                    <div>\n                      <label className="block text-sm font-medium text-gray-700 mb-1">Period Start</label>\n                      <input\n                        type="date"\n                        value={parameters.periodStart}\n                        onChange={(e) => setParameters(prev => ({ ...prev, periodStart: e.target.value }))}\n                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"\n                      />\n                    </div>\n                    <div>\n                      <label className="block text-sm font-medium text-gray-700 mb-1">Period End</label>\n                      <input\n                        type="date"\n                        value={parameters.periodEnd}\n                        onChange={(e) => setParameters(prev => ({ ...prev, periodEnd: e.target.value }))}\n                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"\n                      />\n                    </div>\n                  </div>\n\n                  {/* Basis Type */}\n                  <div className="mb-4">\n                    <label className="block text-sm font-medium text-gray-700 mb-2">Calculation Basis</label>\n                    <select\n                      value={parameters.basisType}\n                      onChange={(e) => setParameters(prev => ({ ...prev, basisType: e.target.value as any }))}\n                      className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"\n                    >\n                      <option value="nav">Net Asset Value</option>\n                      <option value="commitments">Commitments</option>\n                      <option value="invested_capital">Invested Capital</option>\n                      <option value="cost_basis">Cost Basis</option>\n                    </select>\n                  </div>\n\n                  {/* Advanced Options Toggle */}\n                  <button\n                    onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}\n                    className="flex items-center text-sm text-indigo-600 hover:text-indigo-500 mb-2"\n                  >\n                    <AdjustmentsHorizontalIcon className="h-4 w-4 mr-1" />\n                    Advanced Options\n                  </button>\n\n                  {showAdvancedOptions && (\n                    <div className="bg-gray-50 rounded-lg p-3 space-y-3">\n                      <label className="flex items-center">\n                        <input\n                          type="checkbox"\n                          checked={parameters.includeAccruals}\n                          onChange={(e) => setParameters(prev => ({ ...prev, includeAccruals: e.target.checked }))}\n                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"\n                        />\n                        <span className="ml-2 text-sm text-gray-700">Include Accruals</span>\n                      </label>\n                      <label className="flex items-center">\n                        <input\n                          type="checkbox"\n                          checked={parameters.applyDiscounts}\n                          onChange={(e) => setParameters(prev => ({ ...prev, applyDiscounts: e.target.checked }))}\n                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"\n                        />\n                        <span className="ml-2 text-sm text-gray-700">Apply Discounts</span>\n                      </label>\n                      <label className="flex items-center">\n                        <input\n                          type="checkbox"\n                          checked={parameters.applyWaivers}\n                          onChange={(e) => setParameters(prev => ({ ...prev, applyWaivers: e.target.checked }))}\n                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"\n                        />\n                        <span className="ml-2 text-sm text-gray-700">Apply Waivers</span>\n                      </label>\n                      <div>\n                        <label className="block text-sm font-medium text-gray-700 mb-1">Calculation Date</label>\n                        <input\n                          type="date"\n                          value={parameters.calculationDate}\n                          onChange={(e) => setParameters(prev => ({ ...prev, calculationDate: e.target.value }))}\n                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"\n                        />\n                      </div>\n                    </div>\n                  )}\n                </div>\n              </div>\n\n              {/* Preview Panel */}\n              <div className="lg:col-span-2 space-y-6">\n                {loading ? (\n                  <div className="flex justify-center items-center py-12">\n                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>\n                    <span className="ml-3 text-sm text-gray-600">Generating preview...</span>\n                  </div>\n                ) : error ? (\n                  <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">\n                    {error}\n                  </div>\n                ) : calculationSummary ? (\n                  <>\n                    {/* Summary Cards */}\n                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">\n                      <div className="bg-white border border-gray-200 rounded-lg p-4">\n                        <div className="flex items-center">\n                          <CurrencyDollarIcon className="h-6 w-6 text-green-500" />\n                          <div className="ml-3">\n                            <p className="text-xs font-medium text-gray-500">Gross Amount</p>\n                            <p className="text-lg font-semibold text-gray-900\">\n                              {formatCurrency(calculationSummary.totalGrossAmount)}\n                            </p>\n                          </div>\n                        </div>\n                      </div>\n                      <div className="bg-white border border-gray-200 rounded-lg p-4">\n                        <div className="flex items-center">\n                          <AdjustmentsHorizontalIcon className="h-6 w-6 text-orange-500" />\n                          <div className="ml-3">\n                            <p className="text-xs font-medium text-gray-500">Adjustments</p>\n                            <p className="text-lg font-semibold text-gray-900">\n                              {formatCurrency(Math.abs(calculationSummary.totalAdjustments))}\n                            </p>\n                          </div>\n                        </div>\n                      </div>\n                      <div className="bg-white border border-gray-200 rounded-lg p-4">\n                        <div className="flex items-center">\n                          <CheckCircleIcon className="h-6 w-6 text-blue-500" />\n                          <div className="ml-3">\n                            <p className="text-xs font-medium text-gray-500">Net Amount</p>\n                            <p className="text-lg font-semibold text-gray-900">\n                              {formatCurrency(calculationSummary.totalNetAmount)}\n                            </p>\n                          </div>\n                        </div>\n                      </div>\n                      <div className="bg-white border border-gray-200 rounded-lg p-4">\n                        <div className="flex items-center">\n                          <ClockIcon className="h-6 w-6 text-purple-500" />\n                          <div className="ml-3">\n                            <p className="text-xs font-medium text-gray-500">Est. Time</p>\n                            <p className="text-lg font-semibold text-gray-900">\n                              {calculationSummary.estimatedProcessingTime}s\n                            </p>\n                          </div>\n                        </div>\n                      </div>\n                    </div>\n\n                    {/* Chart */}\n                    <div className="bg-white border border-gray-200 rounded-lg p-6">\n                      <h4 className="text-lg font-medium text-gray-900 mb-4">Fee Preview by Fund</h4>\n                      <ResponsiveContainer width="100%" height={200}>\n                        <LineChart data={getPreviewChart()}>\n                          <CartesianGrid strokeDasharray="3 3" />\n                          <XAxis dataKey="fundName" />\n                          <YAxis />\n                          <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />\n                          <Line type="monotone" dataKey="grossAmount" stroke="#10B981" strokeWidth={2} name="Gross" />\n                          <Line type="monotone" dataKey="netAmount" stroke="#3B82F6" strokeWidth={2} name="Net" />\n                        </LineChart>\n                      </ResponsiveContainer>\n                    </div>\n\n                    {/* Detailed Preview */}\n                    <div className="space-y-4">\n                      {calculationSummary.previews.map((preview) => (\n                        <div key={preview.fundId} className="bg-white border border-gray-200 rounded-lg overflow-hidden">\n                          <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">\n                            <div className="flex justify-between items-center">\n                              <h5 className="text-sm font-medium text-gray-900">{preview.fundName}</h5>\n                              <div className="text-right">\n                                <p className="text-sm font-semibold text-gray-900\">\n                                  {formatCurrency(preview.totalNet)}\n                                </p>\n                                <p className="text-xs text-gray-500\">Net Total</p>\n                              </div>\n                            </div>\n                          </div>\n                          <div className="px-4 py-3">\n                            <div className="space-y-2">\n                              {preview.calculations.map((calc, index) => (\n                                <div key={index} className="flex justify-between items-center">\n                                  <div>\n                                    <p className="text-sm font-medium text-gray-900\">\n                                      {calc.feeType.replace('_', ' ').toUpperCase()}\n                                    </p>\n                                    <p className="text-xs text-gray-500">\n                                      {formatCurrency(calc.basisAmount)} @ {formatPercentage(calc.feeRate)}\n                                    </p>\n                                  </div>\n                                  <div className="text-right">\n                                    <p className="text-sm font-medium text-gray-900\">\n                                      {formatCurrency(calc.netAmount)}\n                                    </p>\n                                    {calc.adjustments.length > 0 && (\n                                      <p className="text-xs text-orange-600\">\n                                        {calc.adjustments.length} adjustments\n                                      </p>\n                                    )}\n                                  </div>\n                                </div>\n                              ))}\n                            </div>\n                            \n                            {/* Warnings and Errors */}\n                            {preview.warnings.length > 0 && (\n                              <div className="mt-3 bg-yellow-50 border border-yellow-200 rounded-md p-3">\n                                <div className="flex">\n                                  <ExclamationTriangleIcon className="h-5 w-5 text-yellow-400" />\n                                  <div className="ml-3">\n                                    <h6 className="text-sm font-medium text-yellow-800\">Warnings</h6>\n                                    <ul className="text-sm text-yellow-700 mt-1\">\n                                      {preview.warnings.map((warning, index) => (\n                                        <li key={index}>• {warning}</li>\n                                      ))}\n                                    </ul>\n                                  </div>\n                                </div>\n                              </div>\n                            )}\n                            \n                            {preview.errors.length > 0 && (\n                              <div className="mt-3 bg-red-50 border border-red-200 rounded-md p-3">\n                                <div className="flex">\n                                  <ExclamationTriangleIcon className="h-5 w-5 text-red-400" />\n                                  <div className="ml-3">\n                                    <h6 className="text-sm font-medium text-red-800\">Errors</h6>\n                                    <ul className="text-sm text-red-700 mt-1\">\n                                      {preview.errors.map((error, index) => (\n                                        <li key={index}>• {error}</li>\n                                      ))}\n                                    </ul>\n                                  </div>\n                                </div>\n                              </div>\n                            )}\n                          </div>\n                        </div>\n                      ))}\n                    </div>\n                  </>\n                ) : (\n                  <div className="flex justify-center items-center py-12">\n                    <div className="text-center">\n                      <CalculatorIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />\n                      <p className="text-sm text-gray-500\">\n                        Select funds and fee types to generate preview\n                      </p>\n                    </div>\n                  </div>\n                )}\n              </div>\n            </div>\n          </div>\n\n          {/* Footer */}\n          <div className="bg-gray-50 px-6 py-3 flex justify-between items-center\">\n            <div className="flex items-center text-sm text-gray-500">\n              <InformationCircleIcon className="h-5 w-5 mr-2" />\n              Preview calculations are estimates and may differ from actual results\n            </div>\n            <div className="flex space-x-3">\n              <button\n                onClick={onClose}\n                className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50\"\n              >\n                Cancel\n              </button>\n              <button\n                onClick={handleExecuteCalculation}\n                disabled={!calculationSummary || calculationSummary.previews.some(p => p.errors.length > 0) || loading}\n                className="px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed\"\n              >\n                {loading ? (\n                  <>\n                    <ClockIcon className="h-4 w-4 mr-2 inline animate-spin" />\n                    Calculating...\n                  </>\n                ) : (\n                  <>\n                    <CalculatorIcon className="h-4 w-4 mr-2 inline" />\n                    Execute Calculations\n                  </>\n                )}\n              </button>\n            </div>\n          </div>\n        </div>\n      </div>\n    </div>\n  );\n};\n\nexport default FeeCalculationPreview;
+                            onChange={() => handleFeeTypeToggle(feeType.value)}
+                            className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                          />
+                          <span className="ml-2 text-sm text-gray-700">{feeType.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Period Selection */}
+                  <div className="grid grid-cols-2 gap-3 mb-4">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Period Start</label>
+                      <input
+                        type="date"
+                        value={parameters.periodStart}
+                        onChange={(e) => setParameters(prev => ({ ...prev, periodStart: e.target.value }))}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Period End</label>
+                      <input
+                        type="date"
+                        value={parameters.periodEnd}
+                        onChange={(e) => setParameters(prev => ({ ...prev, periodEnd: e.target.value }))}
+                        className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Basis Type */}
+                  <div className="mb-4">
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Calculation Basis</label>
+                    <select
+                      value={parameters.basisType}
+                      onChange={(e) => setParameters(prev => ({ ...prev, basisType: e.target.value as any }))}
+                      className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                    >
+                      <option value="nav">Net Asset Value</option>
+                      <option value="commitments">Commitments</option>
+                      <option value="invested_capital">Invested Capital</option>
+                      <option value="cost_basis">Cost Basis</option>
+                    </select>
+                  </div>
+
+                  {/* Advanced Options Toggle */}
+                  <button
+                    onClick={() => setShowAdvancedOptions(!showAdvancedOptions)}
+                    className="flex items-center text-sm text-indigo-600 hover:text-indigo-500 mb-2"
+                  >
+                    <AdjustmentsHorizontalIcon className="h-4 w-4 mr-1" />
+                    Advanced Options
+                  </button>
+
+                  {showAdvancedOptions && (
+                    <div className="bg-gray-50 rounded-lg p-3 space-y-3">
+                      <label className="flex items-center">
+                        <input
+                          type="checkbox"
+                          checked={parameters.includeAccruals}
+                          onChange={(e) => setParameters(prev => ({ ...prev, includeAccruals: e.target.checked }))}
+                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Include Accruals</span>
+                      </label>
+                      <label className="flex items-center">
+                        <input
+                          type="checkbox"
+                          checked={parameters.applyDiscounts}
+                          onChange={(e) => setParameters(prev => ({ ...prev, applyDiscounts: e.target.checked }))}
+                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Apply Discounts</span>
+                      </label>
+                      <label className="flex items-center">
+                        <input
+                          type="checkbox"
+                          checked={parameters.applyWaivers}
+                          onChange={(e) => setParameters(prev => ({ ...prev, applyWaivers: e.target.checked }))}
+                          className="h-4 w-4 text-indigo-600 focus:ring-indigo-500 border-gray-300 rounded"
+                        />
+                        <span className="ml-2 text-sm text-gray-700">Apply Waivers</span>
+                      </label>
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-1">Calculation Date</label>
+                        <input
+                          type="date"
+                          value={parameters.calculationDate}
+                          onChange={(e) => setParameters(prev => ({ ...prev, calculationDate: e.target.value }))}
+                          className="block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Preview Panel */}
+              <div className="lg:col-span-2 space-y-6">
+                {loading ? (
+                  <div className="flex justify-center items-center py-12">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-600"></div>
+                    <span className="ml-3 text-sm text-gray-600">Generating preview...</span>
+                  </div>
+                ) : error ? (
+                  <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
+                    {error}
+                  </div>
+                ) : calculationSummary ? (
+                  <>
+                    {/* Summary Cards */}
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                      <div className="bg-white border border-gray-200 rounded-lg p-4">
+                        <div className="flex items-center">
+                          <CurrencyDollarIcon className="h-6 w-6 text-green-500" />
+                          <div className="ml-3">
+                            <p className="text-xs font-medium text-gray-500">Gross Amount</p>
+                            <p className="text-lg font-semibold text-gray-900">
+                              {formatCurrency(calculationSummary.totalGrossAmount)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="bg-white border border-gray-200 rounded-lg p-4">
+                        <div className="flex items-center">
+                          <AdjustmentsHorizontalIcon className="h-6 w-6 text-orange-500" />
+                          <div className="ml-3">
+                            <p className="text-xs font-medium text-gray-500">Adjustments</p>
+                            <p className="text-lg font-semibold text-gray-900">
+                              {formatCurrency(Math.abs(calculationSummary.totalAdjustments))}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="bg-white border border-gray-200 rounded-lg p-4">
+                        <div className="flex items-center">
+                          <CheckCircleIcon className="h-6 w-6 text-blue-500" />
+                          <div className="ml-3">
+                            <p className="text-xs font-medium text-gray-500">Net Amount</p>
+                            <p className="text-lg font-semibold text-gray-900">
+                              {formatCurrency(calculationSummary.totalNetAmount)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="bg-white border border-gray-200 rounded-lg p-4">
+                        <div className="flex items-center">
+                          <ClockIcon className="h-6 w-6 text-purple-500" />
+                          <div className="ml-3">
+                            <p className="text-xs font-medium text-gray-500">Est. Time</p>
+                            <p className="text-lg font-semibold text-gray-900">
+                              {calculationSummary.estimatedProcessingTime}s
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Chart */}
+                    <div className="bg-white border border-gray-200 rounded-lg p-6">
+                      <h4 className="text-lg font-medium text-gray-900 mb-4">Fee Preview by Fund</h4>
+                      <ResponsiveContainer width="100%" height={200}>
+                        <LineChart data={getPreviewChart()}>
+                          <CartesianGrid strokeDasharray="3 3" />
+                          <XAxis dataKey="fundName" />
+                          <YAxis />
+                          <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
+                          <Line type="monotone" dataKey="grossAmount" stroke="#10B981" strokeWidth={2} name="Gross" />
+                          <Line type="monotone" dataKey="netAmount" stroke="#3B82F6" strokeWidth={2} name="Net" />
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+
+                    {/* Detailed Preview */}
+                    <div className="space-y-4">
+                      {calculationSummary.previews.map((preview) => (
+                        <div key={preview.fundId} className="bg-white border border-gray-200 rounded-lg overflow-hidden">
+                          <div className="px-4 py-3 bg-gray-50 border-b border-gray-200">
+                            <div className="flex justify-between items-center">
+                              <h5 className="text-sm font-medium text-gray-900">{preview.fundName}</h5>
+                              <div className="text-right">
+                                <p className="text-sm font-semibold text-gray-900">
+                                  {formatCurrency(preview.totalNet)}
+                                </p>
+                                <p className="text-xs text-gray-500">Net Total</p>
+                              </div>
+                            </div>
+                          </div>
+                          <div className="px-4 py-3">
+                            <div className="space-y-2">
+                              {preview.calculations.map((calc, index) => (
+                                <div key={index} className="flex justify-between items-center">
+                                  <div>
+                                    <p className="text-sm font-medium text-gray-900">
+                                      {calc.feeType.replace('_', ' ').toUpperCase()}
+                                    </p>
+                                    <p className="text-xs text-gray-500">
+                                      {formatCurrency(calc.basisAmount)} @ {formatPercentage(calc.feeRate)}
+                                    </p>
+                                  </div>
+                                  <div className="text-right">
+                                    <p className="text-sm font-medium text-gray-900">
+                                      {formatCurrency(calc.netAmount)}
+                                    </p>
+                                    {calc.adjustments.length > 0 && (
+                                      <p className="text-xs text-orange-600">
+                                        {calc.adjustments.length} adjustments
+                                      </p>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                            
+                            {/* Warnings and Errors */}
+                            {preview.warnings.length > 0 && (
+                              <div className="mt-3 bg-yellow-50 border border-yellow-200 rounded-md p-3">
+                                <div className="flex">
+                                  <ExclamationTriangleIcon className="h-5 w-5 text-yellow-400" />
+                                  <div className="ml-3">
+                                    <h6 className="text-sm font-medium text-yellow-800">Warnings</h6>
+                                    <ul className="text-sm text-yellow-700 mt-1">
+                                      {preview.warnings.map((warning, index) => (
+                                        <li key={index}>• {warning}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                            
+                            {preview.errors.length > 0 && (
+                              <div className="mt-3 bg-red-50 border border-red-200 rounded-md p-3">
+                                <div className="flex">
+                                  <ExclamationTriangleIcon className="h-5 w-5 text-red-400" />
+                                  <div className="ml-3">
+                                    <h6 className="text-sm font-medium text-red-800">Errors</h6>
+                                    <ul className="text-sm text-red-700 mt-1">
+                                      {preview.errors.map((error, index) => (
+                                        <li key={index}>• {error}</li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-center items-center py-12">
+                    <div className="text-center">
+                      <CalculatorIcon className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+                      <p className="text-sm text-gray-500">
+                        Select funds and fee types to generate preview
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="bg-gray-50 px-6 py-3 flex justify-between items-center">
+            <div className="flex items-center text-sm text-gray-500">
+              <InformationCircleIcon className="h-5 w-5 mr-2" />
+              Preview calculations are estimates and may differ from actual results
+            </div>
+            <div className="flex space-x-3">
+              <button
+                onClick={onClose}
+                className="px-4 py-2 border border-gray-300 text-sm font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleExecuteCalculation}
+                disabled={!calculationSummary || calculationSummary.previews.some(p => p.errors.length > 0) || loading}
+                className="px-4 py-2 border border-transparent text-sm font-medium rounded-md text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loading ? (
+                  <>
+                    <ClockIcon className="h-4 w-4 mr-2 inline animate-spin" />
+                    Calculating...
+                  </>
+                ) : (
+                  <>
+                    <CalculatorIcon className="h-4 w-4 mr-2 inline" />
+                    Execute Calculations
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default FeeCalculationPreview;

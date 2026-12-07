@@ -9,7 +9,7 @@ export interface LazyRouteProps {
 
 export const LazyRoute: React.FC<LazyRouteProps> = ({ 
   children, 
-  fallback = <LoadingSpinner message="Loading page..." variant="skeleton" rows={5} />
+  fallback = <LoadingSpinner message="Loading page..." />
 }) => {
   return (
     <ErrorBoundary>
