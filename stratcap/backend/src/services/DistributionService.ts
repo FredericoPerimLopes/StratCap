@@ -7,6 +7,7 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
 import { AppError } from '../middleware/errorHandler';
+import sequelize from '../db/database';
 
 export interface DistributionRequest {
   fundId: number;
@@ -330,45 +331,36 @@ class DistributionService {
   }
 
   /**
-   * Approve a distribution and send notifications
+   * Approve a distribution and send notifications.
+   * Returns a warning for each reason a notice could not be sent.
    */
-  async approveDistribution(capitalActivityId: number, approvedBy: number): Promise<void> {
-    const capitalActivity = await CapitalActivity.findByPk(capitalActivityId);
-    if (!capitalActivity) {
-      throw new AppError('Capital activity not found', 404);
-    }
+  async approveDistribution(capitalActivityId: number, approvedBy: number): Promise<string[]> {
+    const capitalActivity = await sequelize.transaction(async (transaction) => {
+      const activity = await CapitalActivity.findByPk(capitalActivityId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
 
-    if (capitalActivity.status !== 'draft') {
-      throw new AppError('Distribution must be in draft status to approve', 400);
-    }
+      if (!activity) {
+        throw new AppError('Capital activity not found', 404);
+      }
 
-    // Update capital activity status
-    await capitalActivity.update({
-      status: 'approved',
-      approvedBy,
-      approvedAt: new Date(),
-    });
+      if (activity.status !== 'draft') {
+        throw new AppError('Distribution must be in draft status to approve', 400);
+      }
 
-    // Update all allocations to approved status and send notifications
-    const allocations = await DistributionAllocation.findAll({
-      where: { capitalActivityId },
-      include: [
-        {
-          model: InvestorEntity,
-          as: 'investorEntity',
-        },
-      ],
-    });
-
-    for (const allocation of allocations) {
-      await allocation.update({ status: 'approved' });
-      
-      // Send notification
-      await this.notificationService.sendDistributionNotification(
-        allocation,
-        capitalActivity
+      await activity.update({ status: 'approved', approvedBy, approvedAt: new Date() }, { transaction });
+      await DistributionAllocation.update(
+        { status: 'approved' },
+        { where: { capitalActivityId, status: 'pending' }, transaction }
       );
-    }
+      return activity;
+    });
+
+    const allocations = await DistributionAllocation.findAll({ where: { capitalActivityId } });
+    return this.notificationService.sendEach(allocations, (allocation) =>
+      this.notificationService.sendDistributionNotification(allocation, capitalActivity)
+    );
   }
 
   /**

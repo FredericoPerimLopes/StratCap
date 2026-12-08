@@ -66,6 +66,7 @@ const CapitalActivityList: React.FC = () => {
   const [activities, setActivities] = useState<CapitalActivity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
@@ -308,13 +309,17 @@ const CapitalActivityList: React.FC = () => {
   };
 
   const handleApprove = async (id: number) => {
+    setNotice(null);
     try {
-      await capitalActivityAPI.approve(id);
+      const response = await capitalActivityAPI.approve(id);
       setActivities(activities.map(a => 
         a.id === id ? { ...a, status: 'approved' as const } : a
       ));
-    } catch (error) {
+      const { warnings = [] } = response.data as { warnings?: string[] };
+      if (warnings.length) setNotice(`Approved. ${warnings.join('. ')}`);
+    } catch (error: any) {
       console.error('Failed to approve capital activity:', error);
+      setNotice(error.response?.data?.error ?? 'Failed to approve capital activity');
     }
   };
 
@@ -425,6 +430,12 @@ const CapitalActivityList: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {notice && (
+        <div role="alert" className="flex justify-between gap-4 rounded-md border border-yellow-300 bg-yellow-50 p-3 text-sm text-yellow-800">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)}>Dismiss</button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Capital Activity Management</h1>
@@ -782,7 +793,7 @@ const CapitalActivityList: React.FC = () => {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex justify-end space-x-2">
-                        {activity.status === 'pending' && (
+                        {activity.status === 'draft' && (
                           <button
                             onClick={() => handleApprove(activity.id)}
                             className="text-green-600 hover:text-green-900"

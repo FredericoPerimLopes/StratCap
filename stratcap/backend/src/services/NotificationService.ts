@@ -59,6 +59,26 @@ export interface TemplateVariables {
 
 class NotificationService {
   /**
+   * Send a notice per allocation. A failed notice is reported, never thrown:
+   * the approval it announces has already been saved.
+   */
+  async sendEach<T>(allocations: T[], send: (allocation: T) => Promise<void>): Promise<string[]> {
+    const failures = new Map<string, number>();
+    for (const allocation of allocations) {
+      try {
+        await send(allocation);
+      } catch (error) {
+        console.error('Notice not sent:', error);
+        const reason = error instanceof Error ? error.message : 'Unknown error';
+        failures.set(reason, (failures.get(reason) ?? 0) + 1);
+      }
+    }
+    return Array.from(failures, ([reason, count]) =>
+      `${count} investor notice${count === 1 ? '' : 's'} not sent: ${reason}`
+    );
+  }
+
+  /**
    * Send capital call notification to investor
    */
   async sendCapitalCallNotification(

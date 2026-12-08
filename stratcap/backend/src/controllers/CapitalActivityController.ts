@@ -240,15 +240,16 @@ class CapitalActivityController {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
 
+      let warnings: string[];
       if (activity.eventType === 'capital_call') {
-        await this.capitalCallService.approveCapitalCall(activity.id, userId);
+        warnings = await this.capitalCallService.approveCapitalCall(activity.id, userId);
       } else if (activity.eventType === 'distribution') {
-        await this.distributionService.approveDistribution(activity.id, userId);
+        warnings = await this.distributionService.approveDistribution(activity.id, userId);
       } else {
         return res.status(400).json({ error: 'Invalid activity type for approval' });
       }
 
-      return res.json({ message: 'Capital activity approved successfully' });
+      return res.json({ message: 'Capital activity approved successfully', warnings });
     } catch (error) {
       console.error('Error approving capital activity:', error);
       return res.status(statusOf(error)).json({ 

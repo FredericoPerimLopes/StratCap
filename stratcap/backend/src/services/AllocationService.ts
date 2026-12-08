@@ -4,6 +4,8 @@ import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
+import sequelize from '../db/database';
+import { AppError } from '../middleware/errorHandler';
 
 export interface AllocationSummary {
   totalAllocated: string;
@@ -204,7 +206,9 @@ class AllocationService {
   }
 
   /**
-   * Update capital allocation payment status
+   * Record money received on a capital call allocation.
+   * `paidAmount` is the total paid on the allocation to date, not an instalment,
+   * so only the increase counts toward the commitment's paid-in capital.
    */
   async updateCapitalAllocationPayment(
     allocationId: number,
@@ -212,44 +216,57 @@ class AllocationService {
     paidDate: Date,
     notes?: string
   ): Promise<void> {
-    const allocation = await CapitalAllocation.findByPk(allocationId);
-    if (!allocation) {
-      throw new Error('Capital allocation not found');
+    if (!/^\d+(\.\d{1,2})?$/.test(String(paidAmount))) {
+      throw new AppError('Paid amount must be a number with at most two decimals', 400);
     }
-
-    const paidAmountDecimal = new Decimal(paidAmount);
-    const allocationAmountDecimal = new Decimal(allocation.allocationAmount);
-
-    if (paidAmountDecimal.greaterThan(allocationAmountDecimal)) {
-      throw new Error('Paid amount cannot exceed allocation amount');
+    if (Number.isNaN(paidDate.getTime())) {
+      throw new AppError('A valid paid date is required', 400);
     }
+    const paid = new Decimal(paidAmount);
 
-    let status: 'paid' | 'partial' = 'paid';
-    if (paidAmountDecimal.lessThan(allocationAmountDecimal)) {
-      status = 'partial';
-    }
+    await sequelize.transaction(async (transaction) => {
+      const lock = transaction.LOCK.UPDATE;
+      const allocation = await CapitalAllocation.findByPk(allocationId, { transaction, lock });
+      if (!allocation) {
+        throw new AppError('Capital allocation not found', 404);
+      }
 
-    await allocation.update({
-      paidAmount: paidAmount,
-      paidDate: paidDate,
-      status: status as any, // TypeScript workaround for enum
-      notes: notes || allocation.notes,
+      const due = new Decimal(allocation.allocationAmount);
+      const alreadyPaid = new Decimal(allocation.paidAmount || 0);
+      if (paid.greaterThan(due)) {
+        throw new AppError('Paid amount cannot exceed allocation amount', 400);
+      }
+      if (paid.lessThanOrEqualTo(alreadyPaid)) {
+        throw new AppError(
+          `${alreadyPaid.toFixed(2)} is already recorded as paid on this allocation. ` +
+            'paidAmount is the total paid to date, so it must be larger than that.',
+          400
+        );
+      }
+
+      await allocation.update(
+        {
+          paidAmount: paid.toFixed(2),
+          paidDate,
+          status: paid.lessThan(due) ? 'partial' : 'paid',
+          notes: notes || allocation.notes,
+        },
+        { transaction }
+      );
+
+      const commitment = await Commitment.findByPk(allocation.commitmentId, { transaction, lock });
+      if (commitment) {
+        const capitalCalled = new Decimal(commitment.capitalCalled).add(paid.sub(alreadyPaid));
+        await commitment.update(
+          {
+            capitalCalled: capitalCalled.toString(),
+            unfundedCommitment: new Decimal(commitment.commitmentAmount).sub(capitalCalled).toString(),
+            lastUpdated: new Date(),
+          },
+          { transaction }
+        );
+      }
     });
-
-    // Update commitment capital called balance
-    const commitment = await Commitment.findByPk(allocation.commitmentId);
-    if (commitment) {
-      const currentCapitalCalled = new Decimal(commitment.capitalCalled);
-      const newCapitalCalled = currentCapitalCalled.add(paidAmountDecimal);
-      const commitmentAmount = new Decimal(commitment.commitmentAmount);
-      const newUnfundedCommitment = commitmentAmount.sub(newCapitalCalled);
-
-      await commitment.update({
-        capitalCalled: newCapitalCalled.toString(),
-        unfundedCommitment: newUnfundedCommitment.toString(),
-        lastUpdated: new Date(),
-      });
-    }
   }
 
   /**
@@ -260,29 +277,38 @@ class AllocationService {
     paymentDate: Date,
     notes?: string
   ): Promise<void> {
-    const allocation = await DistributionAllocation.findByPk(allocationId);
-    if (!allocation) {
-      throw new Error('Distribution allocation not found');
+    if (Number.isNaN(paymentDate.getTime())) {
+      throw new AppError('A valid payment date is required', 400);
     }
 
-    await allocation.update({
-      paymentDate: paymentDate,
-      status: 'paid',
-      notes: notes || allocation.notes,
+    await sequelize.transaction(async (transaction) => {
+      const lock = transaction.LOCK.UPDATE;
+      const allocation = await DistributionAllocation.findByPk(allocationId, { transaction, lock });
+      if (!allocation) {
+        throw new AppError('Distribution allocation not found', 404);
+      }
+      if (allocation.status === 'paid') {
+        throw new AppError('This distribution allocation is already paid', 400);
+      }
+
+      await allocation.update(
+        { paymentDate, status: 'paid', notes: notes || allocation.notes },
+        { transaction }
+      );
+
+      const commitment = await Commitment.findByPk(allocation.commitmentId, { transaction, lock });
+      if (commitment) {
+        await commitment.update(
+          {
+            capitalReturned: new Decimal(commitment.capitalReturned)
+              .add(new Decimal(allocation.returnOfCapital))
+              .toString(),
+            lastUpdated: new Date(),
+          },
+          { transaction }
+        );
+      }
     });
-
-    // Update commitment capital returned balance
-    const commitment = await Commitment.findByPk(allocation.commitmentId);
-    if (commitment) {
-      const currentCapitalReturned = new Decimal(commitment.capitalReturned);
-      const returnOfCapital = new Decimal(allocation.returnOfCapital);
-      const newCapitalReturned = currentCapitalReturned.add(returnOfCapital);
-
-      await commitment.update({
-        capitalReturned: newCapitalReturned.toString(),
-        lastUpdated: new Date(),
-      });
-    }
   }
 
   /**
@@ -327,7 +353,7 @@ class AllocationService {
     const pendingCapitalAllocations = await CapitalAllocation.count({
       where: { 
         fundId,
-        status: ['pending', 'notified'],
+        status: ['pending', 'notified', 'partial'],
       },
     });
 

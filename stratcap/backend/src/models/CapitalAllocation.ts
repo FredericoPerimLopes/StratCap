@@ -13,7 +13,7 @@ interface CapitalAllocationAttributes {
   percentageOfTotal: string;
   allocationDate: Date;
   dueDate?: Date;
-  status: 'pending' | 'notified' | 'paid' | 'defaulted' | 'waived';
+  status: 'pending' | 'notified' | 'partial' | 'paid' | 'defaulted' | 'waived';
   paidAmount?: string;
   paidDate?: Date;
   fees?: Record<string, any>;
@@ -40,7 +40,7 @@ class CapitalAllocation extends Model<CapitalAllocationAttributes, CapitalAlloca
   public declare percentageOfTotal: string;
   public declare allocationDate: Date;
   public declare dueDate?: Date;
-  public declare status: 'pending' | 'notified' | 'paid' | 'defaulted' | 'waived';
+  public declare status: 'pending' | 'notified' | 'partial' | 'paid' | 'defaulted' | 'waived';
   public declare paidAmount?: string;
   public declare paidDate?: Date;
   public declare fees?: Record<string, any>;
@@ -157,7 +157,7 @@ CapitalAllocation.init(
       allowNull: true,
     },
     status: {
-      type: DataTypes.ENUM('pending', 'notified', 'paid', 'defaulted', 'waived'),
+      type: DataTypes.ENUM('pending', 'notified', 'partial', 'paid', 'defaulted', 'waived'),
       defaultValue: 'pending',
     },
     paidAmount: {

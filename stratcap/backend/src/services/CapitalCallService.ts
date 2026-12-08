@@ -7,6 +7,7 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
 import { AppError } from '../middleware/errorHandler';
+import sequelize from '../db/database';
 
 export interface CapitalCallRequest {
   fundId: number;
@@ -417,53 +418,36 @@ class CapitalCallService {
   }
 
   /**
-   * Approve a capital call and send notifications
+   * Approve a capital call and send notifications.
+   * Returns a warning for each reason a notice could not be sent.
    */
-  async approveCapitalCall(capitalActivityId: number, approvedBy: number): Promise<void> {
-    const capitalActivity = await CapitalActivity.findByPk(capitalActivityId, {
-      include: [
-        {
-          model: CapitalAllocation,
-          as: 'capitalAllocations',
-        },
-      ],
-    });
+  async approveCapitalCall(capitalActivityId: number, approvedBy: number): Promise<string[]> {
+    const capitalActivity = await sequelize.transaction(async (transaction) => {
+      const activity = await CapitalActivity.findByPk(capitalActivityId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
 
-    if (!capitalActivity) {
-      throw new AppError('Capital activity not found', 404);
-    }
+      if (!activity) {
+        throw new AppError('Capital activity not found', 404);
+      }
 
-    if (capitalActivity.status !== 'draft') {
-      throw new AppError('Capital call must be in draft status to approve', 400);
-    }
+      if (activity.status !== 'draft') {
+        throw new AppError('Capital call must be in draft status to approve', 400);
+      }
 
-    // Update capital activity status
-    await capitalActivity.update({
-      status: 'approved',
-      approvedBy,
-      approvedAt: new Date(),
-    });
-
-    // Update all allocations to notified status and send notifications
-    const allocations = await CapitalAllocation.findAll({
-      where: { capitalActivityId },
-      include: [
-        {
-          model: InvestorEntity,
-          as: 'investorEntity',
-        },
-      ],
-    });
-
-    for (const allocation of allocations) {
-      await allocation.update({ status: 'notified' });
-      
-      // Send notification
-      await this.notificationService.sendCapitalCallNotification(
-        allocation,
-        capitalActivity
+      await activity.update({ status: 'approved', approvedBy, approvedAt: new Date() }, { transaction });
+      await CapitalAllocation.update(
+        { status: 'notified' },
+        { where: { capitalActivityId, status: 'pending' }, transaction }
       );
-    }
+      return activity;
+    });
+
+    const allocations = await CapitalAllocation.findAll({ where: { capitalActivityId } });
+    return this.notificationService.sendEach(allocations, (allocation) =>
+      this.notificationService.sendCapitalCallNotification(allocation, capitalActivity)
+    );
   }
 
   /**
