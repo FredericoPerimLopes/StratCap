@@ -31,7 +31,7 @@ export class CreditFacilityController {
     
     try {
       const request: CreditFacilityCreateRequest = {
-        fundId: req.body.fundId,
+        fundId: Number(req.body.fundId),
         facilityName: req.body.facilityName,
         lender: req.body.lender,
         facilityType: req.body.facilityType,
@@ -42,6 +42,7 @@ export class CreditFacilityController {
         margin: req.body.margin,
         commitmentFeeRate: req.body.commitmentFeeRate,
         utilizationFeeRate: req.body.utilizationFeeRate,
+        upfrontFeeRate: req.body.upfrontFeeRate,
         maturityDate: new Date(req.body.maturityDate),
         effectiveDate: new Date(req.body.effectiveDate),
         borrowingBaseRequired: req.body.borrowingBaseRequired || false,
@@ -77,7 +78,7 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const updates: CreditFacilityUpdateRequest = req.body;
 
       const facility = await this.creditFacilityService.updateFacility(facilityId, updates, transaction);
@@ -104,7 +105,7 @@ export class CreditFacilityController {
    */
   getFacility = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const facility = await this.creditFacilityService.getFacilityById(facilityId);
       
       res.json({
@@ -120,11 +121,25 @@ export class CreditFacilityController {
   };
 
   /**
+   * List facilities, optionally filtered by ?fundId
+   */
+  listFacilities = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const fundId = req.query.fundId ? Number(req.query.fundId) : undefined;
+      const facilities = await this.creditFacilityService.listFacilities(fundId);
+      res.json({ success: true, data: facilities });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'An error occurred';
+      res.status(500).json({ success: false, message });
+    }
+  };
+
+  /**
    * Get facilities by fund
    */
   getFacilitiesByFund = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.params.fundId;
+      const fundId = Number(req.params.fundId);
       const facilities = await this.creditFacilityService.getFacilitiesByFund(fundId);
       
       res.json({
@@ -144,7 +159,7 @@ export class CreditFacilityController {
    */
   getFacilityUtilization = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const utilization = await this.creditFacilityService.getFacilityUtilization(facilityId);
       
       res.json({
@@ -164,7 +179,7 @@ export class CreditFacilityController {
    */
   getCreditMetrics = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.params.fundId;
+      const fundId = Number(req.params.fundId);
       const metrics = await this.creditFacilityService.getCreditMetrics(fundId);
       
       res.json({
@@ -186,7 +201,7 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const { terminationDate, reason } = req.body;
 
       const facility = await this.creditFacilityService.terminateFacility(
@@ -223,8 +238,8 @@ export class CreditFacilityController {
     
     try {
       const request: DrawdownRequest = {
-        facilityId: req.body.facilityId,
-        requestedBy: req.user?.id?.toString() || '',
+        facilityId: Number(req.body.facilityId),
+        requestedBy: req.user!.id,
         drawdownAmount: req.body.drawdownAmount,
         purpose: req.body.purpose,
         priority: req.body.priority,
@@ -261,10 +276,10 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const drawdownId = req.params.id;
+      const drawdownId = Number(req.params.id);
       const approval = {
         drawdownId,
-        approvedBy: req.user?.id?.toString() || '',
+        approvedBy: req.user!.id,
         approvalNotes: req.body.approvalNotes,
         approvedAmount: req.body.approvedAmount,
         conditions: req.body.conditions,
@@ -296,10 +311,10 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const drawdownId = req.params.id;
+      const drawdownId = Number(req.params.id);
       const funding = {
         drawdownId,
-        fundedBy: req.user?.id?.toString() || '',
+        fundedBy: req.user!.id,
         fundingReference: req.body.fundingReference,
         actualFundingDate: req.body.actualFundingDate ? new Date(req.body.actualFundingDate) : undefined,
         actualAmount: req.body.actualAmount,
@@ -329,7 +344,7 @@ export class CreditFacilityController {
    */
   getDrawdowns = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.facilityId;
+      const facilityId = Number(req.params.facilityId);
       const status = req.query.status as string;
       const limit = parseInt(req.query.limit as string) || 50;
 
@@ -357,8 +372,8 @@ export class CreditFacilityController {
     
     try {
       const request: PaydownRequest = {
-        facilityId: req.body.facilityId,
-        initiatedBy: req.user?.id?.toString() || '',
+        facilityId: Number(req.body.facilityId),
+        initiatedBy: req.user!.id,
         paydownAmount: req.body.paydownAmount,
         paymentDate: new Date(req.body.paymentDate),
         paydownType: req.body.paydownType,
@@ -396,10 +411,10 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const paydownId = req.params.id;
+      const paydownId = Number(req.params.id);
       const processing = {
         paydownId,
-        processedBy: req.user?.id?.toString() || '',
+        processedBy: req.user!.id,
         paymentReference: req.body.paymentReference,
         actualPaymentDate: req.body.actualPaymentDate ? new Date(req.body.actualPaymentDate) : undefined,
         actualAmount: req.body.actualAmount,
@@ -429,7 +444,7 @@ export class CreditFacilityController {
    */
   getPaydowns = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.facilityId;
+      const facilityId = Number(req.params.facilityId);
       const status = req.query.status as string;
       const limit = parseInt(req.query.limit as string) || 50;
 
@@ -457,8 +472,8 @@ export class CreditFacilityController {
     
     try {
       const request: BorrowingBaseRequest = {
-        facilityId: req.body.facilityId,
-        calculatedBy: req.user?.id?.toString() || '',
+        facilityId: Number(req.body.facilityId),
+        calculatedBy: req.user!.id,
         reportingDate: new Date(req.body.reportingDate),
         eligibleAssets: req.body.eligibleAssets,
         ineligibleAssets: req.body.ineligibleAssets,
@@ -495,10 +510,10 @@ export class CreditFacilityController {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
-      const borrowingBaseId = req.params.id;
+      const borrowingBaseId = Number(req.params.id);
       const borrowingBase = await this.borrowingBaseService.submitBorrowingBase(
         borrowingBaseId,
-        req.user?.id?.toString() || '',
+        req.user!.id,
         transaction
       );
       
@@ -524,7 +539,7 @@ export class CreditFacilityController {
    */
   getBorrowingBaseSummary = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const borrowingBaseId = req.params.id;
+      const borrowingBaseId = Number(req.params.id);
       const summary = await this.borrowingBaseService.getBorrowingBaseSummary(borrowingBaseId);
       
       res.json({
@@ -546,7 +561,7 @@ export class CreditFacilityController {
    */
   calculateFees = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const periodStart = new Date(req.query.periodStart as string);
       const periodEnd = new Date(req.query.periodEnd as string);
 
@@ -569,7 +584,7 @@ export class CreditFacilityController {
    */
   getDailyAccruals = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const accrualDate = req.query.date ? new Date(req.query.date as string) : new Date();
 
       const accruals = await this.feeService.calculateDailyAccruals(facilityId, accrualDate);
@@ -591,7 +606,7 @@ export class CreditFacilityController {
    */
   generateFeeSchedule = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const scheduleType = req.query.scheduleType as 'monthly' | 'quarterly' | 'annual' || 'quarterly';
       const periodsAhead = parseInt(req.query.periodsAhead as string) || 4;
 
@@ -614,7 +629,7 @@ export class CreditFacilityController {
    */
   calculateEffectiveRate = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const facilityId = req.params.id;
+      const facilityId = Number(req.params.id);
       const periodStart = new Date(req.query.periodStart as string);
       const periodEnd = new Date(req.query.periodEnd as string);
 
@@ -637,7 +652,7 @@ export class CreditFacilityController {
    */
   getFacilitiesRequiringAttention = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.query.fundId as string;
+      const fundId = req.query.fundId ? Number(req.query.fundId) : undefined;
       const attention = await this.creditFacilityService.getFacilitiesRequiringAttention(fundId);
       
       res.json({

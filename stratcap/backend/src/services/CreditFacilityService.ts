@@ -1,12 +1,13 @@
-import { Transaction } from 'sequelize';
+import { Transaction, Op } from 'sequelize';
 import { CreditFacility, CreditFacilityCreationAttributes } from '../models/CreditFacility';
 import { CreditDrawdown } from '../models/CreditDrawdown';
 import { CreditPaydown } from '../models/CreditPaydown';
 import { Decimal } from 'decimal.js';
 import NotificationService from './NotificationService';
+import Fund from '../models/Fund';
 
 export interface CreditFacilityCreateRequest {
-  fundId: string;
+  fundId: number;
   facilityName: string;
   lender: string;
   facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -17,6 +18,7 @@ export interface CreditFacilityCreateRequest {
   margin?: string;
   commitmentFeeRate?: string;
   utilizationFeeRate?: string;
+  upfrontFeeRate?: string;
   maturityDate: Date;
   effectiveDate: Date;
   borrowingBaseRequired: boolean;
@@ -37,6 +39,8 @@ export interface CreditFacilityUpdateRequest {
   margin?: string;
   commitmentFeeRate?: string;
   utilizationFeeRate?: string;
+  upfrontFeeRate?: string;
+  effectiveDate?: Date;
   maturityDate?: Date;
   terminationDate?: Date;
   facilityStatus?: 'active' | 'terminated' | 'matured' | 'suspended';
@@ -49,7 +53,7 @@ export interface CreditFacilityUpdateRequest {
 }
 
 export interface FacilityUtilizationSummary {
-  facilityId: string;
+  facilityId: number;
   facilityName: string;
   totalCommitment: Decimal;
   outstandingBalance: Decimal;
@@ -104,7 +108,11 @@ export class CreditFacilityService {
       availableAmount: availableAmount.toString(),
       facilityStatus: 'active',
       covenants: request.covenants || {},
-      securityInterest: request.securityInterest || {},
+      // A subscription line is secured by the investors' unfunded commitments unless stated otherwise.
+      securityInterest: {
+        ...(request.facilityType === 'subscription_line' ? { type: 'subscription_commitments' } : {}),
+        ...(request.securityInterest || {}),
+      },
       guarantors: request.guarantors || [],
       keyTerms: request.keyTerms || {},
     };
@@ -132,7 +140,7 @@ export class CreditFacilityService {
    * Update an existing credit facility
    */
   async updateFacility(
-    facilityId: string,
+    facilityId: number,
     updates: CreditFacilityUpdateRequest,
     transaction?: Transaction
   ): Promise<CreditFacility> {
@@ -148,7 +156,8 @@ export class CreditFacilityService {
     }
 
     await facility.update(updates, { transaction });
-    await facility.reload();
+    // Read inside the caller's transaction; it has not committed yet.
+    await facility.reload({ transaction });
 
     // Send notification for significant changes
     if (updates.facilityStatus || updates.totalCommitment || updates.maturityDate) {
@@ -170,7 +179,7 @@ export class CreditFacilityService {
   /**
    * Get facility by ID with related data
    */
-  async getFacilityById(facilityId: string): Promise<CreditFacility> {
+  async getFacilityById(facilityId: number): Promise<CreditFacility> {
     const facility = await CreditFacility.findByPk(facilityId);
     if (!facility) {
       throw new Error(`Credit facility with ID ${facilityId} not found`);
@@ -181,7 +190,18 @@ export class CreditFacilityService {
   /**
    * Get all facilities for a fund
    */
-  async getFacilitiesByFund(fundId: string): Promise<CreditFacility[]> {
+  /**
+   * List facilities, optionally for one fund, with the fund's name and code.
+   */
+  async listFacilities(fundId?: number): Promise<CreditFacility[]> {
+    return await CreditFacility.findAll({
+      where: fundId ? { fundId } : {},
+      include: [{ model: Fund, as: 'fund', attributes: ['id', 'name', 'code'] }],
+      order: [['createdAt', 'DESC']],
+    });
+  }
+
+  async getFacilitiesByFund(fundId: number): Promise<CreditFacility[]> {
     return await CreditFacility.findAll({
       where: { fundId },
       order: [['createdAt', 'DESC']],
@@ -191,7 +211,7 @@ export class CreditFacilityService {
   /**
    * Get facility utilization summary
    */
-  async getFacilityUtilization(facilityId: string): Promise<FacilityUtilizationSummary> {
+  async getFacilityUtilization(facilityId: number): Promise<FacilityUtilizationSummary> {
     const facility = await this.getFacilityById(facilityId);
     
     const totalCommitment = facility.getTotalCommitmentDecimal();
@@ -234,7 +254,7 @@ export class CreditFacilityService {
   /**
    * Calculate current interest and fees for a facility
    */
-  async calculateCurrentInterestAndFees(facilityId: string, asOfDate: Date = new Date()): Promise<{
+  async calculateCurrentInterestAndFees(facilityId: number, asOfDate: Date = new Date()): Promise<{
     dailyInterest: Decimal;
     commitmentFee: Decimal;
     utilizationFee: Decimal;
@@ -249,7 +269,7 @@ export class CreditFacilityService {
     let utilizationFee = new Decimal(0);
     if (facility.utilizationFeeRate) {
       const outstanding = facility.getOutstandingBalanceDecimal();
-      const annualRate = facility.getUtilizationFeeRateDecimal().dividedBy(100);
+      const annualRate = facility.getUtilizationFeeRateDecimal();
       const dailyRate = annualRate.dividedBy(365);
       utilizationFee = outstanding.times(dailyRate);
     }
@@ -268,7 +288,7 @@ export class CreditFacilityService {
    * Update facility balances after drawdown
    */
   async updateBalancesAfterDrawdown(
-    facilityId: string,
+    facilityId: number,
     drawdownAmount: Decimal,
     transaction?: Transaction
   ): Promise<void> {
@@ -290,7 +310,7 @@ export class CreditFacilityService {
    * Update facility balances after paydown
    */
   async updateBalancesAfterPaydown(
-    facilityId: string,
+    facilityId: number,
     principalAmount: Decimal,
     transaction?: Transaction
   ): Promise<void> {
@@ -312,7 +332,7 @@ export class CreditFacilityService {
    * Update borrowing base limit
    */
   async updateBorrowingBaseLimit(
-    facilityId: string,
+    facilityId: number,
     newLimit: Decimal,
     transaction?: Transaction
   ): Promise<void> {
@@ -343,7 +363,7 @@ export class CreditFacilityService {
   /**
    * Get credit metrics for a fund
    */
-  async getCreditMetrics(fundId: string): Promise<CreditMetrics> {
+  async getCreditMetrics(fundId: number): Promise<CreditMetrics> {
     const facilities = await this.getFacilitiesByFund(fundId);
     
     const totalCommitment = facilities.reduce(
@@ -392,10 +412,11 @@ export class CreditFacilityService {
     const recentDrawdowns = await CreditDrawdown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -404,10 +425,11 @@ export class CreditFacilityService {
     const recentPaydowns = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -418,11 +440,12 @@ export class CreditFacilityService {
     const overduePayments = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
         status: 'pending',
-        paymentDate: { $lt: today }
+        paymentDate: { [Op.lt]: today }
       },
     });
 
@@ -447,7 +470,7 @@ export class CreditFacilityService {
    * Terminate a credit facility
    */
   async terminateFacility(
-    facilityId: string,
+    facilityId: number,
     terminationDate: Date,
     reason?: string,
     transaction?: Transaction
@@ -487,7 +510,7 @@ export class CreditFacilityService {
   /**
    * Get facilities requiring attention (near maturity, covenant violations, etc.)
    */
-  async getFacilitiesRequiringAttention(fundId?: string): Promise<{
+  async getFacilitiesRequiringAttention(fundId?: number): Promise<{
     nearMaturity: CreditFacility[];
     overdue: CreditFacility[];
     covenantViolations: CreditFacility[];

@@ -3,8 +3,8 @@ import { Fund } from './Fund';
 import { Decimal } from 'decimal.js';
 
 export interface CreditFacilityAttributes {
-  id: string;
-  fundId: string;
+  id: number;
+  fundId: number;
   facilityName: string;
   lender: string;
   facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -17,6 +17,7 @@ export interface CreditFacilityAttributes {
   margin?: string; // Spread over benchmark for floating rates
   commitmentFeeRate?: string; // Fee on unused commitment
   utilizationFeeRate?: string; // Fee on utilized amount
+  upfrontFeeRate?: string; // One-time fee on the total commitment at close
   maturityDate: Date;
   effectiveDate: Date;
   terminationDate?: Date;
@@ -34,8 +35,8 @@ export interface CreditFacilityAttributes {
 export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacilityCreationAttributes> implements CreditFacilityAttributes {
-  public declare id: string;
-  public declare fundId: string;
+  public declare id: number;
+  public declare fundId: number;
   public declare facilityName: string;
   public declare lender: string;
   public declare facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -48,6 +49,7 @@ export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacili
   public declare margin?: string;
   public declare commitmentFeeRate?: string;
   public declare utilizationFeeRate?: string;
+  public declare upfrontFeeRate?: string;
   public declare maturityDate: Date;
   public declare effectiveDate: Date;
   public declare terminationDate?: Date;
@@ -123,7 +125,7 @@ export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacili
 
   public calculateDailyInterest(_date: Date = new Date()): Decimal {
     const principal = this.getOutstandingBalanceDecimal();
-    const annualRate = this.getInterestRateDecimal().dividedBy(100);
+    const annualRate = this.getInterestRateDecimal();
     const dailyRate = annualRate.dividedBy(365);
     
     return principal.times(dailyRate);
@@ -135,7 +137,7 @@ export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacili
     }
 
     const unusedCommitment = this.getTotalCommitmentDecimal().minus(this.getOutstandingBalanceDecimal());
-    const annualRate = this.getCommitmentFeeRateDecimal().dividedBy(100);
+    const annualRate = this.getCommitmentFeeRateDecimal();
     const dailyRate = annualRate.dividedBy(365);
     
     return unusedCommitment.times(dailyRate);
@@ -159,12 +161,12 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
   CreditFacility.init(
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.INTEGER,
+        autoIncrement: true,
         primaryKey: true,
       },
       fundId: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Funds',
@@ -209,7 +211,7 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         },
       },
       interestRate: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: false,
         get() {
           const value = this.getDataValue('interestRate');
@@ -225,7 +227,7 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         allowNull: true,
       },
       margin: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: true,
         get() {
           const value = this.getDataValue('margin');
@@ -233,7 +235,7 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         },
       },
       commitmentFeeRate: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: true,
         get() {
           const value = this.getDataValue('commitmentFeeRate');
@@ -241,10 +243,19 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         },
       },
       utilizationFeeRate: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: true,
         get() {
           const value = this.getDataValue('utilizationFeeRate');
+          return value ? value.toString() : null;
+        },
+      },
+      // One-time fee on the total commitment, charged when the facility closes. A fraction.
+      upfrontFeeRate: {
+        type: DataTypes.DECIMAL(9, 6),
+        allowNull: true,
+        get() {
+          const value = this.getDataValue('upfrontFeeRate');
           return value ? value.toString() : null;
         },
       },

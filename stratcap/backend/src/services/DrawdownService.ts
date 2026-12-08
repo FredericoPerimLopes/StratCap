@@ -9,8 +9,8 @@ import NotificationService from './NotificationService';
 import ApprovalWorkflowService from './ApprovalWorkflowService';
 
 export interface DrawdownRequest {
-  facilityId: string;
-  requestedBy: string;
+  facilityId: number;
+  requestedBy: number;
   drawdownAmount: string;
   purpose: string;
   priority?: 'low' | 'medium' | 'high' | 'urgent';
@@ -22,22 +22,22 @@ export interface DrawdownRequest {
 }
 
 export interface DrawdownApproval {
-  drawdownId: string;
-  approvedBy: string;
+  drawdownId: number;
+  approvedBy: number;
   approvalNotes?: string;
   approvedAmount?: string; // If different from requested
   conditions?: string[];
 }
 
 export interface DrawdownRejection {
-  drawdownId: string;
-  rejectedBy: string;
+  drawdownId: number;
+  rejectedBy: number;
   rejectionReason: string;
 }
 
 export interface DrawdownFunding {
-  drawdownId: string;
-  fundedBy: string;
+  drawdownId: number;
+  fundedBy: number;
   fundingReference: string;
   actualFundingDate?: Date;
   actualAmount?: string; // If different from approved
@@ -139,8 +139,8 @@ export class DrawdownService {
     // Start approval workflow
     await this.approvalWorkflowService.startWorkflow({
       workflowType: 'credit_drawdown',
-      entityId: drawdown.id,
-      requestedBy: request.requestedBy,
+      entityId: String(drawdown.id),
+      requestedBy: String(request.requestedBy),
       metadata: {
         facilityId: request.facilityId,
         amount: request.drawdownAmount,
@@ -198,8 +198,8 @@ export class DrawdownService {
     await drawdown.update(approvalData, { transaction });
 
     // Update approval workflow
-    await this.approvalWorkflowService.completeWorkflow(drawdown.id, {
-      approvedBy: approval.approvedBy,
+    await this.approvalWorkflowService.completeWorkflow(String(drawdown.id), {
+      approvedBy: String(approval.approvedBy),
       status: 'approved',
       notes: approval.approvalNotes,
     });
@@ -210,7 +210,7 @@ export class DrawdownService {
       type: 'drawdown_approved',
       title: 'Drawdown Request Approved',
       message: `Drawdown request for ${drawdown.drawdownAmount} approved for facility "${facility.facilityName}"`,
-      recipients: ['credit_team', 'fund_managers', drawdown.requestedBy],
+      recipients: ['credit_team', 'fund_managers', String(drawdown.requestedBy)],
       metadata: {
         drawdownId: drawdown.id,
         facilityId: drawdown.facilityId,
@@ -243,8 +243,8 @@ export class DrawdownService {
     }, { transaction });
 
     // Update approval workflow
-    await this.approvalWorkflowService.completeWorkflow(drawdown.id, {
-      approvedBy: rejection.rejectedBy,
+    await this.approvalWorkflowService.completeWorkflow(String(drawdown.id), {
+      approvedBy: String(rejection.rejectedBy),
       status: 'rejected',
       notes: rejection.rejectionReason,
     });
@@ -255,7 +255,7 @@ export class DrawdownService {
       type: 'drawdown_rejected',
       title: 'Drawdown Request Rejected',
       message: `Drawdown request for ${drawdown.drawdownAmount} rejected for facility "${facility.facilityName}"`,
-      recipients: ['credit_team', drawdown.requestedBy],
+      recipients: ['credit_team', String(drawdown.requestedBy)],
       metadata: {
         drawdownId: drawdown.id,
         facilityId: drawdown.facilityId,
@@ -304,7 +304,7 @@ export class DrawdownService {
       type: 'drawdown_funded',
       title: 'Drawdown Funded',
       message: `Drawdown of ${fundedAmount} has been funded for facility "${facility.facilityName}"`,
-      recipients: ['credit_team', 'fund_managers', drawdown.requestedBy],
+      recipients: ['credit_team', 'fund_managers', String(drawdown.requestedBy)],
       metadata: {
         drawdownId: drawdown.id,
         facilityId: drawdown.facilityId,
@@ -321,8 +321,8 @@ export class DrawdownService {
    * Cancel a drawdown request
    */
   async cancelDrawdown(
-    drawdownId: string,
-    cancelledBy: string,
+    drawdownId: number,
+    cancelledBy: number,
     reason?: string,
     transaction?: Transaction
   ): Promise<CreditDrawdown> {
@@ -343,8 +343,8 @@ export class DrawdownService {
     }, { transaction });
 
     // Cancel approval workflow
-    await this.approvalWorkflowService.cancelWorkflow(drawdownId, {
-      cancelledBy,
+    await this.approvalWorkflowService.cancelWorkflow(String(drawdownId), {
+      cancelledBy: String(cancelledBy),
       reason,
     });
 
@@ -367,7 +367,7 @@ export class DrawdownService {
   /**
    * Get drawdown by ID
    */
-  async getDrawdownById(drawdownId: string): Promise<CreditDrawdown> {
+  async getDrawdownById(drawdownId: number): Promise<CreditDrawdown> {
     const drawdown = await CreditDrawdown.findByPk(drawdownId, {
       include: [
         { model: CreditFacility, as: 'facility' },
@@ -387,7 +387,7 @@ export class DrawdownService {
    * Get drawdowns for a facility
    */
   async getDrawdownsByFacility(
-    facilityId: string,
+    facilityId: number,
     status?: string,
     limit: number = 50
   ): Promise<CreditDrawdown[]> {
@@ -487,14 +487,8 @@ export class DrawdownService {
   /**
    * Calculate drawdown fees
    */
-  private async calculateDrawdownFees(facility: CreditFacility, amount: Decimal): Promise<any> {
+  private async calculateDrawdownFees(facility: CreditFacility, _amount: Decimal): Promise<any> {
     const fees: any = {};
-
-    // Arrangement fee (one-time fee on drawdown)
-    if (facility.keyTerms?.arrangementFeeRate) {
-      const arrangementRate = new Decimal(facility.keyTerms.arrangementFeeRate);
-      fees.arrangementFee = amount.times(arrangementRate.dividedBy(100)).toString();
-    }
 
     // Utilization fee calculation
     if (facility.utilizationFeeRate) {
@@ -514,7 +508,7 @@ export class DrawdownService {
   /**
    * Get current borrowing base for facility
    */
-  private async getCurrentBorrowingBase(facilityId: string): Promise<BorrowingBase | null> {
+  private async getCurrentBorrowingBase(facilityId: number): Promise<BorrowingBase | null> {
     return await BorrowingBase.findOne({
       where: {
         facilityId,
@@ -527,7 +521,7 @@ export class DrawdownService {
   /**
    * Get pending drawdowns requiring attention
    */
-  async getPendingDrawdowns(facilityId?: string): Promise<CreditDrawdown[]> {
+  async getPendingDrawdowns(facilityId?: number): Promise<CreditDrawdown[]> {
     const whereClause: any = { status: 'pending' };
     if (facilityId) {
       whereClause.facilityId = facilityId;

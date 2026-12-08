@@ -8,8 +8,8 @@ import NotificationService from './NotificationService';
 import ApprovalWorkflowService from './ApprovalWorkflowService';
 
 export interface PaydownRequest {
-  facilityId: string;
-  initiatedBy: string;
+  facilityId: number;
+  initiatedBy: number;
   paydownAmount: string;
   paymentDate: Date;
   paydownType: 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
@@ -30,8 +30,8 @@ export interface PaydownAllocation {
 }
 
 export interface PaydownProcessing {
-  paydownId: string;
-  processedBy: string;
+  paydownId: number;
+  processedBy: number;
   paymentReference: string;
   actualPaymentDate?: Date;
   actualAmount?: string;
@@ -149,8 +149,8 @@ export class PaydownService {
     if (approvals.required.length > 0) {
       await this.approvalWorkflowService.startWorkflow({
         workflowType: 'credit_paydown',
-        entityId: paydown.id,
-        requestedBy: request.initiatedBy,
+        entityId: String(paydown.id),
+        requestedBy: String(request.initiatedBy),
         metadata: {
           facilityId: request.facilityId,
           amount: request.paydownAmount,
@@ -214,7 +214,7 @@ export class PaydownService {
       type: 'paydown_processed',
       title: 'Credit Paydown Processed',
       message: `Paydown of ${actualAmount} has been processed for facility "${facility.facilityName}"`,
-      recipients: ['credit_team', 'fund_managers', paydown.initiatedBy],
+      recipients: ['credit_team', 'fund_managers', String(paydown.initiatedBy)],
       metadata: {
         paydownId: paydown.id,
         facilityId: paydown.facilityId,
@@ -231,8 +231,8 @@ export class PaydownService {
    * Cancel a paydown
    */
   async cancelPaydown(
-    paydownId: string,
-    cancelledBy: string,
+    paydownId: number,
+    cancelledBy: number,
     reason?: string,
     transaction?: Transaction
   ): Promise<CreditPaydown> {
@@ -253,8 +253,8 @@ export class PaydownService {
     }, { transaction });
 
     // Cancel approval workflow if exists
-    await this.approvalWorkflowService.cancelWorkflow(paydownId, {
-      cancelledBy,
+    await this.approvalWorkflowService.cancelWorkflow(String(paydownId), {
+      cancelledBy: String(cancelledBy),
       reason,
     });
 
@@ -278,7 +278,7 @@ export class PaydownService {
    * Reverse a completed paydown
    */
   async reversePaydown(
-    paydownId: string,
+    paydownId: number,
     reversedBy: string,
     reason: string,
     transaction?: Transaction
@@ -333,7 +333,7 @@ export class PaydownService {
   /**
    * Get paydown by ID
    */
-  async getPaydownById(paydownId: string): Promise<CreditPaydown> {
+  async getPaydownById(paydownId: number): Promise<CreditPaydown> {
     const paydown = await CreditPaydown.findByPk(paydownId, {
       include: [
         { model: CreditFacility, as: 'facility' },
@@ -353,7 +353,7 @@ export class PaydownService {
    * Get paydowns for a facility
    */
   async getPaydownsByFacility(
-    facilityId: string,
+    facilityId: number,
     status?: string,
     limit: number = 50
   ): Promise<CreditPaydown[]> {
@@ -387,14 +387,14 @@ export class PaydownService {
     const interestRate = facility.getInterestRateDecimal();
     
     // Simple daily interest calculation (in practice, would be more complex)
-    const dailyRate = interestRate.dividedBy(365).dividedBy(100);
+    const dailyRate = interestRate.dividedBy(365);
     const daysAccrued = this.calculateDaysAccrued(facility, paymentDate);
     const accruedInterest = outstanding.times(dailyRate).times(daysAccrued);
 
     // Calculate fees
     let fees = new Decimal(0);
     if (facility.utilizationFeeRate) {
-      const utilizationFee = outstanding.times(facility.getUtilizationFeeRateDecimal().dividedBy(365).dividedBy(100));
+      const utilizationFee = outstanding.times(facility.getUtilizationFeeRateDecimal().dividedBy(365));
       fees = fees.plus(utilizationFee);
     }
 
@@ -449,10 +449,10 @@ export class PaydownService {
     const penaltyType = keyTerms.prepaymentPenalty.type || 'percentage';
 
     if (penaltyType === 'percentage') {
-      return principalAmount.times(penaltyRate.dividedBy(100));
+      return principalAmount.times(penaltyRate);
     } else if (penaltyType === 'months_interest') {
       const interestRate = facility.getInterestRateDecimal();
-      const monthlyRate = interestRate.dividedBy(12).dividedBy(100);
+      const monthlyRate = interestRate.dividedBy(12);
       const months = new Decimal(keyTerms.prepaymentPenalty.months || 1);
       return principalAmount.times(monthlyRate).times(months);
     }
@@ -611,7 +611,7 @@ export class PaydownService {
   /**
    * Get overdue paydowns
    */
-  async getOverduePaydowns(facilityId?: string): Promise<CreditPaydown[]> {
+  async getOverduePaydowns(facilityId?: number): Promise<CreditPaydown[]> {
     const whereClause: any = { status: 'pending' };
     if (facilityId) {
       whereClause.facilityId = facilityId;

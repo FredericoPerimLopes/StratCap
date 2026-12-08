@@ -4,10 +4,10 @@ import { User } from './User';
 import { Decimal } from 'decimal.js';
 
 export interface BorrowingBaseAttributes {
-  id: string;
-  facilityId: string;
-  calculatedBy: string;
-  approvedBy?: string;
+  id: number;
+  facilityId: number;
+  calculatedBy: number;
+  approvedBy?: number;
   reportingDate: Date;
   calculationDate: Date;
   approvalDate?: Date;
@@ -20,7 +20,7 @@ export interface BorrowingBaseAttributes {
   concentrationTests: any; // JSON object for concentration test results
   status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'expired';
   version: number; // Version number for tracking changes
-  previousVersion?: string; // Reference to previous version
+  previousVersion?: number; // Reference to previous version
   nextReviewDate?: Date;
   assetDetails: any; // JSON object with detailed asset breakdown
   exceptions: any; // JSON object for any exceptions or adjustments
@@ -37,10 +37,10 @@ export interface BorrowingBaseAttributes {
 export interface BorrowingBaseCreationAttributes extends Omit<BorrowingBaseAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class BorrowingBase extends Model<BorrowingBaseAttributes, BorrowingBaseCreationAttributes> implements BorrowingBaseAttributes {
-  public declare id: string;
-  public declare facilityId: string;
-  public declare calculatedBy: string;
-  public declare approvedBy?: string;
+  public declare id: number;
+  public declare facilityId: number;
+  public declare calculatedBy: number;
+  public declare approvedBy?: number;
   public declare reportingDate: Date;
   public declare calculationDate: Date;
   public declare approvalDate?: Date;
@@ -53,7 +53,7 @@ export class BorrowingBase extends Model<BorrowingBaseAttributes, BorrowingBaseC
   public declare concentrationTests: any;
   public declare status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'expired';
   public declare version: number;
-  public declare previousVersion?: string;
+  public declare previousVersion?: number;
   public declare nextReviewDate?: Date;
   public declare assetDetails: any;
   public declare exceptions: any;
@@ -263,12 +263,12 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
   BorrowingBase.init(
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.INTEGER,
+        autoIncrement: true,
         primaryKey: true,
       },
       facilityId: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'CreditFacilities',
@@ -276,7 +276,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         },
       },
       calculatedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -284,7 +284,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         },
       },
       approvedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',
@@ -329,7 +329,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         },
       },
       advanceRate: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: false,
         get() {
           const value = this.getDataValue('advanceRate');
@@ -362,7 +362,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         defaultValue: 1,
       },
       previousVersion: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'BorrowingBases',

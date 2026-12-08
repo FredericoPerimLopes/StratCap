@@ -4,10 +4,10 @@ import { User } from './User';
 import { Decimal } from 'decimal.js';
 
 export interface CreditDrawdownAttributes {
-  id: string;
-  facilityId: string;
-  requestedBy: string;
-  approvedBy?: string;
+  id: number;
+  facilityId: number;
+  requestedBy: number;
+  approvedBy?: number;
   drawdownAmount: string; // Decimal as string
   requestDate: Date;
   approvalDate?: Date;
@@ -35,10 +35,10 @@ export interface CreditDrawdownAttributes {
 export interface CreditDrawdownCreationAttributes extends Omit<CreditDrawdownAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditDrawdown extends Model<CreditDrawdownAttributes, CreditDrawdownCreationAttributes> implements CreditDrawdownAttributes {
-  public declare id: string;
-  public declare facilityId: string;
-  public declare requestedBy: string;
-  public declare approvedBy?: string;
+  public declare id: number;
+  public declare facilityId: number;
+  public declare requestedBy: number;
+  public declare approvedBy?: number;
   public declare drawdownAmount: string;
   public declare requestDate: Date;
   public declare approvalDate?: Date;
@@ -172,12 +172,12 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
   CreditDrawdown.init(
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.INTEGER,
+        autoIncrement: true,
         primaryKey: true,
       },
       facilityId: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'CreditFacilities',
@@ -185,7 +185,7 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
         },
       },
       requestedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -193,7 +193,7 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
         },
       },
       approvedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',
@@ -256,7 +256,7 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
         allowNull: true,
       },
       interestRate: {
-        type: DataTypes.DECIMAL(8, 4),
+        type: DataTypes.DECIMAL(9, 6),
         allowNull: true,
         get() {
           const value = this.getDataValue('interestRate');

@@ -5,7 +5,7 @@ import FeeService from './FeeService';
 import NotificationService from './NotificationService';
 
 export interface CreditFacilityFeeCalculation {
-  facilityId: string;
+  facilityId: number;
   calculationDate: Date;
   periodStart: Date;
   periodEnd: Date;
@@ -28,11 +28,6 @@ export interface CreditFacilityFeeCalculation {
       utilizedAmount: Decimal;
       days: number;
     };
-    arrangementFee?: {
-      amount: Decimal;
-      rate: Decimal;
-      principal: Decimal;
-    };
     agentFee?: {
       amount: Decimal;
       flatAmount: Decimal;
@@ -43,7 +38,7 @@ export interface CreditFacilityFeeCalculation {
 }
 
 export interface FeeAccrualEntry {
-  facilityId: string;
+  facilityId: number;
   accrualDate: Date;
   feeType: 'interest' | 'commitment' | 'utilization' | 'arrangement' | 'agent';
   amount: Decimal;
@@ -56,7 +51,7 @@ export interface FeeAccrualEntry {
 }
 
 export interface CreditFacilityFeeSchedule {
-  facilityId: string;
+  facilityId: number;
   scheduleType: 'monthly' | 'quarterly' | 'annual';
   paymentDates: Date[];
   feeBreakdown: {
@@ -80,7 +75,7 @@ export class CreditFacilityFeeService {
    * Calculate fees for a credit facility for a specific period
    */
   async calculatePeriodFees(
-    facilityId: string,
+    facilityId: number,
     periodStart: Date,
     periodEnd: Date,
     _transaction?: Transaction
@@ -95,12 +90,12 @@ export class CreditFacilityFeeService {
 
     // Calculate interest fee
     const interestRate = facility.getInterestRateDecimal();
-    const dailyInterestRate = interestRate.dividedBy(365).dividedBy(100);
+    const dailyInterestRate = interestRate.dividedBy(365);
     const interestFee = principal.times(dailyInterestRate).times(days);
 
     // Calculate commitment fee
     const commitmentFeeRate = facility.getCommitmentFeeRateDecimal();
-    const dailyCommitmentRate = commitmentFeeRate.dividedBy(365).dividedBy(100);
+    const dailyCommitmentRate = commitmentFeeRate.dividedBy(365);
     const commitmentFee = unusedCommitment.times(dailyCommitmentRate).times(days);
 
     // Calculate utilization fee if applicable
@@ -109,7 +104,7 @@ export class CreditFacilityFeeService {
     
     if (facility.utilizationFeeRate) {
       const utilizationRate = facility.getUtilizationFeeRateDecimal();
-      const dailyUtilizationRate = utilizationRate.dividedBy(365).dividedBy(100);
+      const dailyUtilizationRate = utilizationRate.dividedBy(365);
       utilizationFee = principal.times(dailyUtilizationRate).times(days);
       
       utilizationFeeData = {
@@ -120,20 +115,7 @@ export class CreditFacilityFeeService {
       };
     }
 
-    // Calculate arrangement fee (one-time fee, typically charged on drawdown)
-    let arrangementFee: Decimal | undefined;
-    let arrangementFeeData: any;
-    
-    if (facility.keyTerms?.arrangementFeeRate) {
-      const arrangementRate = new Decimal(facility.keyTerms.arrangementFeeRate);
-      arrangementFee = principal.times(arrangementRate.dividedBy(100));
-      
-      arrangementFeeData = {
-        amount: arrangementFee,
-        rate: arrangementRate,
-        principal,
-      };
-    }
+    // The upfront fee is charged once on the commitment at close, so it is not a period fee.
 
     // Calculate agent fee (typically a flat annual fee)
     let agentFee: Decimal | undefined;
@@ -152,7 +134,6 @@ export class CreditFacilityFeeService {
     // Calculate total fees
     let totalFees = interestFee.plus(commitmentFee);
     if (utilizationFee) totalFees = totalFees.plus(utilizationFee);
-    if (arrangementFee) totalFees = totalFees.plus(arrangementFee);
     if (agentFee) totalFees = totalFees.plus(agentFee);
 
     const calculation: CreditFacilityFeeCalculation = {
@@ -174,7 +155,6 @@ export class CreditFacilityFeeService {
           days,
         },
         utilizationFee: utilizationFeeData,
-        arrangementFee: arrangementFeeData,
         agentFee: agentFeeData,
       },
       totalFees,
@@ -193,7 +173,7 @@ export class CreditFacilityFeeService {
    * Calculate daily fee accruals for a facility
    */
   async calculateDailyAccruals(
-    facilityId: string,
+    facilityId: number,
     accrualDate: Date = new Date(),
     _transaction?: Transaction
   ): Promise<FeeAccrualEntry[]> {
@@ -207,7 +187,7 @@ export class CreditFacilityFeeService {
     // Daily interest accrual
     if (principal.greaterThan(0)) {
       const interestRate = facility.getInterestRateDecimal();
-      const dailyInterestRate = interestRate.dividedBy(365).dividedBy(100);
+      const dailyInterestRate = interestRate.dividedBy(365);
       const dailyInterest = principal.times(dailyInterestRate);
 
       accruals.push({
@@ -226,7 +206,7 @@ export class CreditFacilityFeeService {
     // Daily commitment fee accrual
     if (unusedCommitment.greaterThan(0) && facility.commitmentFeeRate) {
       const commitmentFeeRate = facility.getCommitmentFeeRateDecimal();
-      const dailyCommitmentRate = commitmentFeeRate.dividedBy(365).dividedBy(100);
+      const dailyCommitmentRate = commitmentFeeRate.dividedBy(365);
       const dailyCommitmentFee = unusedCommitment.times(dailyCommitmentRate);
 
       accruals.push({
@@ -245,7 +225,7 @@ export class CreditFacilityFeeService {
     // Daily utilization fee accrual
     if (principal.greaterThan(0) && facility.utilizationFeeRate) {
       const utilizationRate = facility.getUtilizationFeeRateDecimal();
-      const dailyUtilizationRate = utilizationRate.dividedBy(365).dividedBy(100);
+      const dailyUtilizationRate = utilizationRate.dividedBy(365);
       const dailyUtilizationFee = principal.times(dailyUtilizationRate);
 
       accruals.push({
@@ -268,7 +248,7 @@ export class CreditFacilityFeeService {
    * Generate fee payment schedule for a facility
    */
   async generateFeeSchedule(
-    facilityId: string,
+    facilityId: number,
     scheduleType: 'monthly' | 'quarterly' | 'annual' = 'quarterly',
     periodsAhead: number = 4
   ): Promise<CreditFacilityFeeSchedule> {
@@ -305,7 +285,7 @@ export class CreditFacilityFeeService {
    * Calculate prepayment penalty
    */
   async calculatePrepaymentPenalty(
-    facilityId: string,
+    facilityId: number,
     prepaymentAmount: Decimal,
     prepaymentDate: Date = new Date()
   ): Promise<Decimal> {
@@ -322,11 +302,11 @@ export class CreditFacilityFeeService {
     switch (penaltyType) {
       case 'percentage':
         const penaltyRate = new Decimal(penaltyConfig.rate || 0);
-        return prepaymentAmount.times(penaltyRate.dividedBy(100));
+        return prepaymentAmount.times(penaltyRate);
 
       case 'months_interest':
         const interestRate = facility.getInterestRateDecimal();
-        const monthlyRate = interestRate.dividedBy(12).dividedBy(100);
+        const monthlyRate = interestRate.dividedBy(12);
         const months = new Decimal(penaltyConfig.months || 1);
         return prepaymentAmount.times(monthlyRate).times(months);
 
@@ -337,7 +317,7 @@ export class CreditFacilityFeeService {
         const marketRate = new Decimal(penaltyConfig.marketRate || currentRate.toString());
         const rateDifferential = Decimal.max(currentRate.minus(marketRate), new Decimal(0));
         const remainingYears = this.calculateRemainingYears(facility.maturityDate, prepaymentDate);
-        return prepaymentAmount.times(rateDifferential.dividedBy(100)).times(remainingYears);
+        return prepaymentAmount.times(rateDifferential).times(remainingYears);
 
       default:
         return new Decimal(0);
@@ -356,7 +336,7 @@ export class CreditFacilityFeeService {
       // Create GL entry using FeeService
       await this.feeService.createFee({
         entityType: 'credit_facility',
-        entityId: accrual.facilityId,
+        entityId: String(accrual.facilityId),
         feeType: accrual.feeType,
         amount: accrual.amount.toString(),
         description: accrual.description,
@@ -397,7 +377,7 @@ export class CreditFacilityFeeService {
    * Calculate effective interest rate including all fees
    */
   async calculateEffectiveRate(
-    facilityId: string,
+    facilityId: number,
     periodStart: Date,
     periodEnd: Date
   ): Promise<{
@@ -426,12 +406,12 @@ export class CreditFacilityFeeService {
     
     const effectiveRate = principal.isZero() 
       ? new Decimal(0)
-      : totalInterestAndCommitmentFees.dividedBy(principal).times(annualizationFactor).times(100);
+      : totalInterestAndCommitmentFees.dividedBy(principal).times(annualizationFactor);
 
     // Calculate all-in rate including all fees
     const allInRate = principal.isZero() 
       ? new Decimal(0)
-      : feeCalculation.totalFees.dividedBy(principal).times(annualizationFactor).times(100);
+      : feeCalculation.totalFees.dividedBy(principal).times(annualizationFactor);
 
     // Break down fee components as annualized rates
     const feeComponents = {
@@ -452,7 +432,7 @@ export class CreditFacilityFeeService {
   /**
    * Get facility by ID
    */
-  private async getFacilityById(facilityId: string): Promise<CreditFacility> {
+  private async getFacilityById(facilityId: number): Promise<CreditFacility> {
     const facility = await CreditFacility.findByPk(facilityId);
     if (!facility) {
       throw new Error(`Credit facility with ID ${facilityId} not found`);
@@ -514,7 +494,7 @@ export class CreditFacilityFeeService {
   /**
    * Get fee summary for all facilities
    */
-  async getAllFacilitiesFeeSummary(fundId?: string): Promise<{
+  async getAllFacilitiesFeeSummary(fundId?: number): Promise<{
     totalAccruedFees: Decimal;
     facilitiesCount: number;
     feeBreakdown: {
@@ -524,7 +504,7 @@ export class CreditFacilityFeeService {
       otherFees: Decimal;
     };
     upcomingPayments: {
-      facilityId: string;
+      facilityId: number;
       facilityName: string;
       amount: Decimal;
       dueDate: Date;

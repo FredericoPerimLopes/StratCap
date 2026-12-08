@@ -59,16 +59,16 @@ describe('Credit Facility Management API', () => {
   describe('POST /api/credit-facilities', () => {
     it('should create a new credit facility', async () => {
       const facilityData = {
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Credit Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         benchmarkRate: 'SOFR',
-        margin: '2.0',
-        commitmentFeeRate: '0.5',
+        margin: '0.02',
+        commitmentFeeRate: '0.005',
         maturityDate: '2026-12-31',
         effectiveDate: '2024-01-01',
         borrowingBaseRequired: false,
@@ -103,14 +103,14 @@ describe('Credit Facility Management API', () => {
   describe('GET /api/credit-facilities/:id', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '0',
         availableAmount: '50000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -147,14 +147,14 @@ describe('Credit Facility Management API', () => {
   describe('POST /api/credit-facilities/drawdowns', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '0',
         availableAmount: '50000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -211,14 +211,14 @@ describe('Credit Facility Management API', () => {
 
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '10000000',
         availableAmount: '40000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -276,14 +276,14 @@ describe('Credit Facility Management API', () => {
   describe('GET /api/credit-facilities/:id/utilization', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '20000000',
         availableAmount: '30000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -313,16 +313,16 @@ describe('Credit Facility Management API', () => {
   describe('GET /api/credit-facilities/:id/fees/calculate', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '20000000',
         availableAmount: '30000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
-        commitmentFeeRate: '0.5',
+        commitmentFeeRate: '0.005',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
         facilityStatus: 'active',
@@ -355,14 +355,14 @@ describe('Credit Facility Management API', () => {
   describe('POST /api/credit-facilities/borrowing-base', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '0',
         availableAmount: '50000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -381,7 +381,7 @@ describe('Credit Facility Management API', () => {
         reportingDate: '2024-07-31',
         eligibleAssets: '40000000',
         ineligibleAssets: '5000000',
-        advanceRate: '85',
+        advanceRate: '0.85',
         assetDetails: {
           totalAssets: '45000000',
           breakdown: {
@@ -411,7 +411,7 @@ describe('Credit Facility Management API', () => {
         reportingDate: '2024-07-31',
         eligibleAssets: '40000000',
         ineligibleAssets: '5000000',
-        advanceRate: '85',
+        advanceRate: '0.85',
         assetDetails: {},
       };
 
@@ -429,14 +429,14 @@ describe('Credit Facility Management API', () => {
   describe('PUT /api/credit-facilities/:id', () => {
     beforeEach(async () => {
       testFacility = await CreditFacility.create({
-        fundId: testFund.id.toString(),
+        fundId: testFund.id,
         facilityName: 'Test Facility',
         lender: 'Test Bank',
         facilityType: 'revolving',
         totalCommitment: '50000000',
         outstandingBalance: '0',
         availableAmount: '50000000',
-        interestRate: '5.5',
+        interestRate: '0.055',
         rateType: 'floating',
         maturityDate: new Date('2026-12-31'),
         effectiveDate: new Date('2024-01-01'),
@@ -452,7 +452,7 @@ describe('Credit Facility Management API', () => {
     it('should update facility details', async () => {
       const updates = {
         facilityName: 'Updated Facility Name',
-        interestRate: '6.0',
+        interestRate: '0.06',
         totalCommitment: '60000000',
       };
 
@@ -473,14 +473,14 @@ describe('Credit Facility Management API', () => {
       // Create multiple facilities for comprehensive metrics
       await CreditFacility.bulkCreate([
         {
-          fundId: testFund.id.toString(),
+          fundId: testFund.id,
           facilityName: 'Facility 1',
           lender: 'Bank 1',
           facilityType: 'revolving',
           totalCommitment: '30000000',
           outstandingBalance: '10000000',
           availableAmount: '20000000',
-          interestRate: '5.5',
+          interestRate: '0.055',
           rateType: 'floating',
           maturityDate: new Date('2026-12-31'),
           effectiveDate: new Date('2024-01-01'),
@@ -492,14 +492,14 @@ describe('Credit Facility Management API', () => {
           keyTerms: {},
         },
         {
-          fundId: testFund.id.toString(),
+          fundId: testFund.id,
           facilityName: 'Facility 2',
           lender: 'Bank 2',
           facilityType: 'term_loan',
           totalCommitment: '20000000',
           outstandingBalance: '15000000',
           availableAmount: '5000000',
-          interestRate: '6.0',
+          interestRate: '0.06',
           rateType: 'fixed',
           maturityDate: new Date('2025-12-31'),
           effectiveDate: new Date('2024-01-01'),

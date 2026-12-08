@@ -4,10 +4,10 @@ import { User } from './User';
 import { Decimal } from 'decimal.js';
 
 export interface CreditPaydownAttributes {
-  id: string;
-  facilityId: string;
-  initiatedBy: string;
-  processedBy?: string;
+  id: number;
+  facilityId: number;
+  initiatedBy: number;
+  processedBy?: number;
   paydownAmount: string; // Decimal as string
   principalAmount: string; // Portion going to principal
   interestAmount: string; // Portion going to interest
@@ -38,10 +38,10 @@ export interface CreditPaydownAttributes {
 export interface CreditPaydownCreationAttributes extends Omit<CreditPaydownAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditPaydown extends Model<CreditPaydownAttributes, CreditPaydownCreationAttributes> implements CreditPaydownAttributes {
-  public declare id: string;
-  public declare facilityId: string;
-  public declare initiatedBy: string;
-  public declare processedBy?: string;
+  public declare id: number;
+  public declare facilityId: number;
+  public declare initiatedBy: number;
+  public declare processedBy?: number;
   public declare paydownAmount: string;
   public declare principalAmount: string;
   public declare interestAmount: string;
@@ -236,12 +236,12 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
   CreditPaydown.init(
     {
       id: {
-        type: DataTypes.UUID,
-        defaultValue: DataTypes.UUIDV4,
+        type: DataTypes.INTEGER,
+        autoIncrement: true,
         primaryKey: true,
       },
       facilityId: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'CreditFacilities',
@@ -249,7 +249,7 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
         },
       },
       initiatedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -257,7 +257,7 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
         },
       },
       processedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',
