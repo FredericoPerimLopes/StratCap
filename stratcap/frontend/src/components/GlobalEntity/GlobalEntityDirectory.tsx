@@ -41,22 +41,14 @@ import { formatCurrency, formatDate } from '../../utils/formatters';
 interface GlobalEntity {
   id: string;
   name: string;
-  entityType: 'person' | 'corporation' | 'partnership' | 'trust' | 'foundation' | 'government' | 'other';
+  entityType: 'individual' | 'institution' | 'fund' | 'trust' | 'other';
   primaryContact?: {
     email: string;
     phone: string;
   };
-  address?: {
-    street: string;
-    city: string;
-    state: string;
-    postalCode: string;
-    country: string;
-  };
   relationshipSummary: {
     totalCommitments: string;
     totalContributions: string;
-    totalDistributions: string;
     activeFunds: number;
     lastActivity: string;
   };
@@ -112,13 +104,10 @@ const GlobalEntityDirectory: React.FC = () => {
 
   const getEntityIcon = (entityType: string) => {
     switch (entityType) {
-      case 'person':
+      case 'individual':
         return <PersonIcon />;
-      case 'corporation':
-      case 'partnership':
-        return <BusinessIcon />;
       case 'trust':
-      case 'foundation':
+      case 'fund':
         return <FundIcon />;
       default:
         return <BusinessIcon />;
@@ -127,15 +116,13 @@ const GlobalEntityDirectory: React.FC = () => {
 
   const getEntityTypeColor = (entityType: string): 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' => {
     switch (entityType) {
-      case 'person':
-        return 'primary';
-      case 'corporation':
+      case 'institution':
         return 'success';
-      case 'partnership':
+      case 'fund':
         return 'info';
       case 'trust':
         return 'warning';
-      case 'foundation':
+      case 'other':
         return 'secondary';
       default:
         return 'primary';
@@ -151,12 +138,10 @@ const GlobalEntityDirectory: React.FC = () => {
 
   const entityTypes = [
     { value: 'all', label: 'All Types' },
-    { value: 'person', label: 'Individual' },
-    { value: 'corporation', label: 'Corporation' },
-    { value: 'partnership', label: 'Partnership' },
+    { value: 'individual', label: 'Individual' },
+    { value: 'institution', label: 'Institution' },
+    { value: 'fund', label: 'Fund' },
     { value: 'trust', label: 'Trust' },
-    { value: 'foundation', label: 'Foundation' },
-    { value: 'government', label: 'Government' },
     { value: 'other', label: 'Other' },
   ];
 

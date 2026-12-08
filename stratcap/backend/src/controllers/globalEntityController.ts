@@ -1,8 +1,55 @@
 import { Request, Response } from 'express';
 import GlobalEntity from '../models/GlobalEntity';
-import { Fund } from '../models';
+import { Decimal } from 'decimal.js';
+import { Fund, InvestorEntity, Commitment } from '../models';
 
 export class GlobalEntityController {
+  /**
+   * Every investor entity with what it has committed and paid in across all funds
+   */
+  getDirectory = async (_req: Request, res: Response): Promise<void> => {
+    try {
+      const [investors, commitments] = await Promise.all([
+        InvestorEntity.findAll({ order: [['name', 'ASC']] }),
+        Commitment.findAll(),
+      ]);
+
+      const data = investors.map((investor) => {
+        const own = commitments.filter((c) => c.investorEntityId === investor.id);
+        const total = (amounts: Array<string | number>) =>
+          amounts.reduce<Decimal>((sum, amount) => sum.plus(amount || 0), new Decimal(0)).toFixed(2);
+        const activeFunds = new Set(own.filter((c) => c.status === 'active').map((c) => c.fundId)).size;
+        const latest = Math.max(
+          investor.updatedAt.getTime(),
+          ...own.map((c) => new Date(c.lastUpdated || c.updatedAt).getTime())
+        );
+
+        return {
+          id: String(investor.id),
+          name: investor.name,
+          entityType: investor.type,
+          primaryContact:
+            investor.primaryEmail || investor.primaryPhone
+              ? { email: investor.primaryEmail || '', phone: investor.primaryPhone || '' }
+              : undefined,
+          relationshipSummary: {
+            totalCommitments: total(own.filter((c) => c.status !== 'terminated').map((c) => c.commitmentAmount)),
+            totalContributions: total(own.map((c) => c.capitalCalled)),
+            activeFunds,
+            lastActivity: new Date(latest).toISOString(),
+          },
+          tags: [],
+          isActive: activeFunds > 0,
+        };
+      });
+
+      res.json({ success: true, data });
+    } catch (error) {
+      console.error('Error building the entity directory:', error);
+      res.status(500).json({ success: false, message: 'Failed to load the entity directory' });
+    }
+  };
+
   /**
    * Get global metrics across all entities
    */

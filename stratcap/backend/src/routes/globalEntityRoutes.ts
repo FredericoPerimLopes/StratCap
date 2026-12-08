@@ -8,6 +8,11 @@ const globalEntityController = new GlobalEntityController();
 // Apply authentication to all routes
 router.use(protect);
 
+router.get('/directory', 
+  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  globalEntityController.getDirectory
+);
+
 // Global metrics and analytics
 router.get('/metrics', 
   authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
