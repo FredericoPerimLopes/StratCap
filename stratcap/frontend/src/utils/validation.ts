@@ -1,5 +1,7 @@
 import * as yup from 'yup';
 
+const isBlank = (value: unknown) => typeof value === 'string' && value.trim() === '';
+
 // Validation schemas matching backend Joi schemas
 
 export const fundSchema = yup.object().shape({
@@ -141,9 +143,17 @@ export const formatPercentageForDisplay = (value: string | number): string => {
 };
 
 // Form validation helper
+// A blank string validates as an absent value, so an optional field left empty passes its rules.
+const blankToUndefined = <T>(data: T): T => {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
+  return Object.fromEntries(
+    Object.entries(data as Record<string, unknown>).map(([key, value]) => [key, isBlank(value) ? undefined : value])
+  ) as T;
+};
+
 export const validateForm = async <T>(schema: yup.ObjectSchema<any>, data: T): Promise<{ errors: Record<string, string>; isValid: boolean }> => {
   try {
-    await schema.validate(data, { abortEarly: false });
+    await schema.validate(blankToUndefined(data), { abortEarly: false });
     return { errors: {}, isValid: true };
   } catch (error) {
     if (error instanceof yup.ValidationError) {

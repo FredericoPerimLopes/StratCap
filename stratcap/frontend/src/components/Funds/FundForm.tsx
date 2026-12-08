@@ -89,7 +89,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
         preferredReturnRate: percentToFraction(formData.preferredReturnRate || '8.0'),
         currency: formData.currency || 'USD',
         status: formData.status || 'fundraising',
-        hardCap: formData.hardCap?.trim() || undefined,
+        hardCap: formData.hardCap,
         investmentPeriodEnd: formatDateForBackend(formData.investmentPeriodEnd),
         termEnd: formatDateForBackend(formData.termEnd),
         extensionPeriods: formData.extensionPeriods,
