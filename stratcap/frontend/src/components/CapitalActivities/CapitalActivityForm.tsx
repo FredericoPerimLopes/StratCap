@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useSnackbar } from 'notistack';
+import { Decimal } from 'decimal.js';
 import { capitalActivityAPI, fundAPI } from '../../services/api';
 import {
   CurrencyDollarIcon,
   CalendarIcon,
   BanknotesIcon,
-  CheckCircleIcon,
   ArrowLeftIcon
 } from '@heroicons/react/24/outline';
 
@@ -56,6 +57,7 @@ interface Fund {
 
 const CapitalActivityForm: React.FC = () => {
   const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
   const { id } = useParams<{ id: string }>();
   const isEdit = !!id;
   
@@ -63,7 +65,6 @@ const CapitalActivityForm: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
   
   const [funds, setFunds] = useState<Fund[]>([]);
   
@@ -95,14 +96,16 @@ const CapitalActivityForm: React.FC = () => {
         if (isEdit && id) {
           try {
             const activityRes = await capitalActivityAPI.getById(Number(id));
-            const activity: CapitalActivity = activityRes.data.data; // Access nested data
+            // GET /capital-activities/:id answers { activity, allocations }, not { data }.
+            const body: any = activityRes.data;
+            const activity: CapitalActivity = body.data ?? body.activity;
             
             setFormData({
               fundId: activity.fundId,
               eventType: activity.eventType,
               eventNumber: activity.eventNumber,
               eventDate: activity.eventDate.split('T')[0],
-              dueDate: activity.dueDate.split('T')[0],
+              dueDate: activity.dueDate ? activity.dueDate.split('T')[0] : '', // distributions have none
               // Convert string amounts to numbers for form inputs
               baseAmount: typeof activity.baseAmount === 'string' ? parseFloat(activity.baseAmount) : activity.baseAmount || 0,
               feeAmount: typeof activity.feeAmount === 'string' ? parseFloat(activity.feeAmount) : activity.feeAmount || 0,
@@ -160,12 +163,12 @@ const CapitalActivityForm: React.FC = () => {
       errors.eventDate = 'Event date is required';
     }
     
-    if (!formData.dueDate) {
-      errors.dueDate = 'Due date is required';
-    }
-    
-    if (new Date(formData.dueDate) <= new Date(formData.eventDate)) {
-      errors.dueDate = 'Due date must be after event date';
+    if (formData.eventType === 'capital_call') {
+      if (!formData.dueDate) {
+        errors.dueDate = 'Due date is required';
+      } else if (new Date(formData.dueDate) <= new Date(formData.eventDate)) {
+        errors.dueDate = 'Due date must be after event date';
+      }
     }
     
     if (formData.baseAmount <= 0) {
@@ -191,30 +194,57 @@ const CapitalActivityForm: React.FC = () => {
     setError(null);
     
     try {
-      const totalAmount = formData.baseAmount + formData.feeAmount + formData.expenseAmount;
-      const submitData = {
-        ...formData,
-        // Convert amount fields to strings for backend (decimal precision)
-        baseAmount: formData.baseAmount.toString(),
-        feeAmount: formData.feeAmount.toString(),
-        expenseAmount: formData.expenseAmount.toString(),
-        totalAmount: totalAmount.toString(),
-        status: 'draft' as const
+      const money = (n: number) => new Decimal(n || 0).toFixed(2);
+      const baseAmount = money(formData.baseAmount);
+      const feeAmount = money(formData.feeAmount);
+      const expenseAmount = money(formData.expenseAmount);
+      const totalAmount = new Decimal(baseAmount).plus(feeAmount).plus(expenseAmount).toFixed(2);
+      const common = {
+        fundId: formData.fundId,
+        eventNumber: formData.eventNumber,
+        eventDate: formData.eventDate,
+        description: formData.description,
       };
-      
+
       if (isEdit) {
-        await capitalActivityAPI.update(Number(id), submitData);
+        await capitalActivityAPI.update(Number(id), {
+          ...common,
+          dueDate: formData.dueDate,
+          baseAmount,
+          feeAmount,
+          expenseAmount,
+          totalAmount,
+        });
+      } else if (formData.eventType === 'distribution') {
+        // The form's base, fee and expense fields map onto the distribution breakdown.
+        await capitalActivityAPI.createDistribution({
+          ...common,
+          totalDistributionAmount: totalAmount,
+          distributionBreakdown: {
+            returnOfCapital: baseAmount,
+            gain: '0.00',
+            carriedInterest: '0.00',
+            managementFees: feeAmount,
+            otherFees: '0.00',
+            expenses: expenseAmount,
+          },
+        });
       } else {
-        await capitalActivityAPI.create(submitData);
+        await capitalActivityAPI.createCapitalCall({
+          ...common,
+          dueDate: formData.dueDate,
+          baseAmount,
+          feeAmount,
+          expenseAmount,
+          totalAmount,
+          allocationMethod: 'pro_rata',
+        });
       }
-      
-      setSuccess(true);
-      setTimeout(() => {
-        navigate('/capital-activities');
-      }, 1500);
-      
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to save capital activity');
+
+      enqueueSnackbar(isEdit ? 'Capital activity updated' : 'Capital activity created', { variant: 'success' });
+      navigate('/capital-activities');
+    } catch (err) {
+      setError((err as Error).message || 'Failed to save capital activity');
     } finally {
       setSaving(false);
     }
@@ -263,13 +293,6 @@ const CapitalActivityForm: React.FC = () => {
         </div>
       )}
       
-      {success && (
-        <div className="mb-4 bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded flex items-center">
-          <CheckCircleIcon className="h-5 w-5 mr-2" />
-          Capital activity {isEdit ? 'updated' : 'created'} successfully! Redirecting...
-        </div>
-      )}
-      
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Basic Information */}
         <div className="bg-white shadow rounded-lg p-6">
@@ -313,8 +336,9 @@ const CapitalActivityForm: React.FC = () => {
               >
                 <option value="capital_call">Capital Call</option>
                 <option value="distribution">Distribution</option>
-                <option value="equalization">Equalization</option>
-                <option value="reallocation">Reallocation</option>
+                {/* The API has no create route for these two types. */}
+                {isEdit && <option value="equalization">Equalization</option>}
+                {isEdit && <option value="reallocation">Reallocation</option>}
               </select>
             </div>
             
@@ -384,6 +408,7 @@ const CapitalActivityForm: React.FC = () => {
               )}
             </div>
             
+            {formData.eventType === 'capital_call' && (
             <div>
               <label htmlFor="dueDate" className="block text-sm font-medium text-gray-700">
                 Due Date *
@@ -401,6 +426,7 @@ const CapitalActivityForm: React.FC = () => {
                 <p className="mt-1 text-sm text-red-600">{validationErrors.dueDate}</p>
               )}
             </div>
+            )}
           </div>
         </div>
         

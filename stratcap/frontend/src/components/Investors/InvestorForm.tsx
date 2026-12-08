@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useSnackbar } from 'notistack';
 import {
   Box,
   Container,
@@ -18,8 +20,8 @@ import {
   Alert,
   Divider
 } from '@mui/material';
-import { AppDispatch } from '../../store/store';
-import { createInvestor, updateInvestor, Investor } from '../../store/slices/investorSlice';
+import { AppDispatch, RootState } from '../../store/store';
+import { createInvestor, updateInvestor, fetchInvestorById, Investor } from '../../store/slices/investorSlice';
 import { investorSchema, validateForm, formatDateForBackend, formatDateForInput } from '../../utils/validation';
 import { InvestorFormData } from '../../types/api';
 
@@ -29,8 +31,19 @@ interface InvestorFormProps {
   onCancel?: () => void;
 }
 
+// The API returns null for an empty column. The form's fields hold blank strings.
+const toFormData = (investor: Investor): InvestorFormData =>
+  Object.fromEntries(Object.entries(investor).map(([key, value]) => [key, value ?? ''])) as InvestorFormData;
+
 const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCancel }) => {
   const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
+  const { id } = useParams<{ id: string }>();
+  const routeId = id ? Number(id) : undefined;
+  const currentInvestor = useSelector((state: RootState) => state.investor.currentInvestor);
+  const editedInvestor = investor ?? (routeId && currentInvestor?.id === routeId ? currentInvestor : undefined);
+  const investorId = investor?.id ?? routeId;
   const [formData, setFormData] = useState<InvestorFormData>({
     name: '',
     legalName: '',
@@ -61,10 +74,18 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
-    if (investor) {
-      setFormData(investor);
+    if (!investor && routeId) {
+      dispatch(fetchInvestorById(routeId))
+        .unwrap()
+        .catch((error) => setErrors({ general: (error as Error).message || 'Failed to load investor.' }));
     }
-  }, [investor]);
+  }, [dispatch, investor, routeId]);
+
+  useEffect(() => {
+    if (editedInvestor) {
+      setFormData(toFormData(editedInvestor));
+    }
+  }, [editedInvestor]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement> | { target: { name: string; value: string } }) => {
     const { name, value } = e.target;
@@ -121,8 +142,12 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
       };
 
       let result;
-      if (investor?.id) {
-        result = await dispatch(updateInvestor({ id: investor.id, data: submissionData })).unwrap();
+      if (investorId) {
+        // The API client drops blank strings, so an edit sends null to clear a field.
+        const changes = Object.fromEntries(
+          Object.entries(submissionData).map(([key, value]) => [key, value === '' ? null : value])
+        ) as Partial<InvestorFormData>;
+        result = await dispatch(updateInvestor({ id: investorId, data: changes })).unwrap();
       } else {
         result = await dispatch(createInvestor(submissionData)).unwrap();
       }
@@ -130,9 +155,10 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
       if (onSubmit) {
         onSubmit(result.data);
       }
+      enqueueSnackbar(investorId ? 'Investor updated' : 'Investor created', { variant: 'success' });
+      navigate('/investors');
     } catch (error) {
-      console.error('Failed to save investor:', error);
-      setErrors({ general: 'Failed to save investor. Please try again.' });
+      setErrors({ general: (error as Error).message || 'Failed to save investor. Please try again.' });
     } finally {
       setIsLoading(false);
     }
@@ -142,7 +168,7 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
     <Container maxWidth="lg">
       <Paper elevation={3} sx={{ p: 4, mt: 2 }}>
         <Typography variant="h4" component="h2" gutterBottom sx={{ mb: 3, fontWeight: 'bold' }}>
-          {investor ? 'Edit Investor' : 'Create New Investor'}
+          {investorId ? 'Edit Investor' : 'Create New Investor'}
         </Typography>
         
         {errors.general && (
@@ -521,7 +547,7 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
               size="large"
               color="primary"
             >
-              {isLoading ? 'Saving...' : investor ? 'Update Investor' : 'Create Investor'}
+              {isLoading ? 'Saving...' : investorId ? 'Update Investor' : 'Create Investor'}
             </Button>
           </Box>
         </Box>

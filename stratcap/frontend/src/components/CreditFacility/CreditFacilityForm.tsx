@@ -170,10 +170,10 @@ const CreditFacilityForm: React.FC = () => {
         }
         
         navigate('/credit-facilities');
-      } catch (error: any) {
+      } catch (error) {
         console.error('Error saving facility:', error);
         enqueueSnackbar(
-          error.response?.data?.message || 'Failed to save credit facility',
+          (error as Error).message || 'Failed to save credit facility',
           { variant: 'error' }
         );
       } finally {
