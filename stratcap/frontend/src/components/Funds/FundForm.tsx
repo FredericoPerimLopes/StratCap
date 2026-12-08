@@ -1,8 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
+import { useNavigate } from 'react-router-dom';
+import { useSnackbar } from 'notistack';
 import { AppDispatch } from '../../store/store';
 import { createFund, updateFund, Fund } from '../../store/slices/fundSlice';
 import { fundSchema, validateForm, formatDateForBackend, formatDateForInput } from '../../utils/validation';
+import { percentToFraction, fractionToPercent } from '../../utils/rates';
 import { FundFormData } from '../../types/api';
 
 interface FundFormProps {
@@ -13,6 +16,8 @@ interface FundFormProps {
 
 const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
   const dispatch = useDispatch<AppDispatch>();
+  const navigate = useNavigate();
+  const { enqueueSnackbar } = useSnackbar();
   const [formData, setFormData] = useState<FundFormData>({
     fundFamilyId: 1, // Default to first fund family - should be selected from dropdown
     name: '',
@@ -37,7 +42,12 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
 
   useEffect(() => {
     if (fund) {
-      setFormData(fund);
+      setFormData({
+        ...fund,
+        managementFeeRate: fractionToPercent(fund.managementFeeRate),
+        carriedInterestRate: fractionToPercent(fund.carriedInterestRate),
+        preferredReturnRate: fractionToPercent(fund.preferredReturnRate)
+      });
     }
   }, [fund]);
 
@@ -74,12 +84,12 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
         type: formData.type || 'master',
         vintage: formData.vintage || new Date().getFullYear(),
         targetSize: formData.targetSize || '',
-        managementFeeRate: formData.managementFeeRate || '2.0',
-        carriedInterestRate: formData.carriedInterestRate || '20.0',
-        preferredReturnRate: formData.preferredReturnRate || '8.0',
+        managementFeeRate: percentToFraction(formData.managementFeeRate || '2.0'),
+        carriedInterestRate: percentToFraction(formData.carriedInterestRate || '20.0'),
+        preferredReturnRate: percentToFraction(formData.preferredReturnRate || '8.0'),
         currency: formData.currency || 'USD',
         status: formData.status || 'fundraising',
-        hardCap: formData.hardCap,
+        hardCap: formData.hardCap?.trim() || undefined,
         investmentPeriodEnd: formatDateForBackend(formData.investmentPeriodEnd),
         termEnd: formatDateForBackend(formData.termEnd),
         extensionPeriods: formData.extensionPeriods,
@@ -97,9 +107,11 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
       if (onSubmit) {
         onSubmit(result.data);
       }
+      enqueueSnackbar(fund?.id ? 'Fund updated' : 'Fund created', { variant: 'success' });
+      navigate('/funds');
     } catch (error) {
       console.error('Failed to save fund:', error);
-      setErrors({ general: 'Failed to save fund. Please try again.' });
+      setErrors({ general: (error as Error).message || 'Failed to save fund. Please try again.' });
     } finally {
       setIsLoading(false);
     }
