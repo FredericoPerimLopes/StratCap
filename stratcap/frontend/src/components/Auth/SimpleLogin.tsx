@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
+import { useDispatch } from 'react-redux';
+import { login } from '../../store/slices/authSlice';
+import { AppDispatch } from '../../store/store';
 import {
   EyeIcon,
   EyeSlashIcon,
@@ -17,6 +20,7 @@ interface FormData {
 
 const SimpleLogin: React.FC = () => {
   const navigate = useNavigate();
+  const dispatch = useDispatch<AppDispatch>();
   const [searchParams] = useSearchParams();
   const message = searchParams.get('message');
   
@@ -66,34 +70,10 @@ const SimpleLogin: React.FC = () => {
     setIsLoading(true);
     
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/auth/login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: formData.email,
-          password: formData.password,
-        }),
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        // Store token if provided
-        if (data.token) {
-          localStorage.setItem('token', data.token);
-        }
-        if (data.refreshToken) {
-          localStorage.setItem('refreshToken', data.refreshToken);
-        }
-        // Navigate to dashboard
-        navigate('/dashboard');
-      } else {
-        const errorData = await response.json();
-        setErrors({ submit: errorData.message || 'Login failed. Please check your credentials and try again.' });
-      }
-    } catch (error) {
-      setErrors({ submit: 'Login failed. Please check your credentials and try again.' });
+      await dispatch(login({ email: formData.email, password: formData.password })).unwrap();
+      navigate('/');
+    } catch (error: any) {
+      setErrors({ submit: error.message || 'Login failed. Please check your credentials and try again.' });
     } finally {
       setIsLoading(false);
     }

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { authAPI } from '../../services/api';
 import {
   UserPlusIcon,
   EyeIcon,
@@ -146,30 +147,18 @@ const UserRegistration: React.FC = () => {
 
     setIsLoading(true);
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/auth/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          firstName: formData.firstName,
-          lastName: formData.lastName,
-          email: formData.email,
-          password: formData.password,
-          organizationRole: formData.organizationRole
-        }),
+      await authAPI.register({
+        firstName: formData.firstName,
+        lastName: formData.lastName,
+        email: formData.email,
+        password: formData.password,
       });
-
-      if (response.ok) {
-        navigate('/auth/registration-success', { 
-          state: { email: formData.email }
-        });
-      } else {
-        const errorData = await response.json();
-        setErrors({ submit: errorData.message || 'Registration failed. Please try again.' });
-      }
-    } catch (error) {
-      setErrors({ submit: 'Network error. Please check your connection and try again.' });
+      navigate('/auth/registration-success', { 
+        state: { email: formData.email }
+      });
+    } catch (error: any) {
+      // The API client puts the server's reason on the error.
+      setErrors({ submit: error.message || 'Registration failed. Please try again.' });
     } finally {
       setIsLoading(false);
     }

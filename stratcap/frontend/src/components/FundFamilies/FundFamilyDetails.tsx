@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '../../store';
 import { fetchFundFamilyById, fetchFundFamilySummary } from '../../store/slices/fundFamilySlice';
+import { fundAPI } from '../../services/api';
 import {
   Box,
   Typography,
@@ -84,37 +85,24 @@ const FundFamilyDetails: React.FC = () => {
     const fetchFunds = async () => {
       if (currentFundFamily) {
         try {
-          const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/funds?fundFamilyId=${currentFundFamily.id}`, {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`,
-              'Content-Type': 'application/json',
-            },
-          });
-
-          if (response.ok) {
-            const data = await response.json();
-            const fundsData = data.data || [];
-            
-            // Transform API data to match our interface
-            const transformedFunds: FundData[] = fundsData.map((fund: any) => ({
-              id: fund.id,
-              name: fund.name,
-              vintage: fund.vintage,
-              targetSize: parseFloat(fund.targetSize || '0'),
-              committedCapital: parseFloat(fund.committedCapital || '0'),
-              calledCapital: parseFloat(fund.calledCapital || '0'),
-              distributedCapital: parseFloat(fund.distributedCapital || '0'),
-              status: fund.status,
-              irr: parseFloat(fund.irr || '0'),
-              multiple: parseFloat(fund.multiple || '1.0')
-            }));
-            
-            setFunds(transformedFunds);
-          } else {
-            console.error('Failed to fetch funds:', response.statusText);
-            // Fallback to empty array
-            setFunds([]);
-          }
+          const response = await fundAPI.getAll({ fundFamilyId: currentFundFamily.id });
+          const fundsData: any[] = response.data.data || [];
+          
+          // Transform API data to match our interface
+          const transformedFunds: FundData[] = fundsData.map((fund: any) => ({
+            id: fund.id,
+            name: fund.name,
+            vintage: fund.vintage,
+            targetSize: parseFloat(fund.targetSize || '0'),
+            committedCapital: parseFloat(fund.committedCapital || '0'),
+            calledCapital: parseFloat(fund.calledCapital || '0'),
+            distributedCapital: parseFloat(fund.distributedCapital || '0'),
+            status: fund.status,
+            irr: parseFloat(fund.irr || '0'),
+            multiple: parseFloat(fund.multiple || '1.0')
+          }));
+          
+          setFunds(transformedFunds);
         } catch (error) {
           console.error('Error fetching funds:', error);
           // Fallback to empty array
