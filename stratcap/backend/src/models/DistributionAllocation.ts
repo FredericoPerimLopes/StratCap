@@ -34,33 +34,33 @@ interface DistributionAllocationAttributes {
 interface DistributionAllocationCreationAttributes extends Optional<DistributionAllocationAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class DistributionAllocation extends Model<DistributionAllocationAttributes, DistributionAllocationCreationAttributes> implements DistributionAllocationAttributes {
-  public id!: number;
-  public capitalActivityId!: number;
-  public commitmentId!: number;
-  public fundId!: number;
-  public investorEntityId!: number;
-  public investorClassId!: number;
-  public totalDistribution!: string;
-  public returnOfCapital!: string;
-  public gain!: string;
-  public carriedInterest!: string;
-  public managementFees!: string;
-  public otherFees!: string;
-  public expenses!: string;
-  public taxWithholding?: string;
-  public netDistribution!: string;
-  public percentageOfTotal!: string;
-  public distributionDate!: Date;
-  public paymentDate?: Date;
-  public status!: 'pending' | 'approved' | 'paid' | 'cancelled';
-  public waterfallTier?: number;
-  public waterfallCalculations?: Record<string, any>;
-  public taxAllocations?: Record<string, any>;
-  public notificationsSent?: Record<string, any>;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare capitalActivityId: number;
+  public declare commitmentId: number;
+  public declare fundId: number;
+  public declare investorEntityId: number;
+  public declare investorClassId: number;
+  public declare totalDistribution: string;
+  public declare returnOfCapital: string;
+  public declare gain: string;
+  public declare carriedInterest: string;
+  public declare managementFees: string;
+  public declare otherFees: string;
+  public declare expenses: string;
+  public declare taxWithholding?: string;
+  public declare netDistribution: string;
+  public declare percentageOfTotal: string;
+  public declare distributionDate: Date;
+  public declare paymentDate?: Date;
+  public declare status: 'pending' | 'approved' | 'paid' | 'cancelled';
+  public declare waterfallTier?: number;
+  public declare waterfallCalculations?: Record<string, any>;
+  public declare taxAllocations?: Record<string, any>;
+  public declare notificationsSent?: Record<string, any>;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

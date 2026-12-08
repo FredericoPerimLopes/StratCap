@@ -45,39 +45,39 @@ interface InvestorEntityAttributes {
 interface InvestorEntityCreationAttributes extends Optional<InvestorEntityAttributes, 'id' | 'accreditedInvestor' | 'qualifiedPurchaser' | 'kycStatus' | 'amlStatus' | 'createdAt' | 'updatedAt'> {}
 
 class InvestorEntitySecure extends Model<InvestorEntityAttributes, InvestorEntityCreationAttributes> implements InvestorEntityAttributes {
-  public id!: number;
-  public name!: string;
-  public legalName!: string;
-  public type!: 'individual' | 'institution' | 'fund' | 'trust' | 'other';
-  public entityType?: string;
-  public taxId?: string;
-  public taxIdHash?: string;
-  public registrationNumber?: string;
-  public registrationNumberHash?: string;
-  public domicile!: string;
-  public taxResidence?: string;
-  public accreditedInvestor!: boolean;
-  public qualifiedPurchaser!: boolean;
-  public address?: string;
-  public city?: string;
-  public state?: string;
-  public postalCode?: string;
-  public country?: string;
-  public primaryContact?: string;
-  public primaryEmail?: string;
-  public primaryPhone?: string;
-  public bankAccountNumber?: string;
-  public bankAccountNumberHash?: string;
-  public bankRoutingNumber?: string;
-  public bankName?: string;
-  public kycStatus!: 'pending' | 'approved' | 'rejected' | 'expired';
-  public kycDate?: Date;
-  public amlStatus!: 'pending' | 'approved' | 'rejected' | 'expired';
-  public amlDate?: Date;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare name: string;
+  public declare legalName: string;
+  public declare type: 'individual' | 'institution' | 'fund' | 'trust' | 'other';
+  public declare entityType?: string;
+  public declare taxId?: string;
+  public declare taxIdHash?: string;
+  public declare registrationNumber?: string;
+  public declare registrationNumberHash?: string;
+  public declare domicile: string;
+  public declare taxResidence?: string;
+  public declare accreditedInvestor: boolean;
+  public declare qualifiedPurchaser: boolean;
+  public declare address?: string;
+  public declare city?: string;
+  public declare state?: string;
+  public declare postalCode?: string;
+  public declare country?: string;
+  public declare primaryContact?: string;
+  public declare primaryEmail?: string;
+  public declare primaryPhone?: string;
+  public declare bankAccountNumber?: string;
+  public declare bankAccountNumberHash?: string;
+  public declare bankRoutingNumber?: string;
+  public declare bankName?: string;
+  public declare kycStatus: 'pending' | 'approved' | 'rejected' | 'expired';
+  public declare kycDate?: Date;
+  public declare amlStatus: 'pending' | 'approved' | 'rejected' | 'expired';
+  public declare amlDate?: Date;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Helper method to search by encrypted field
   static async findByTaxId(taxId: string): Promise<InvestorEntitySecure | null> {

@@ -27,29 +27,29 @@ interface TierAuditAttributes {
 interface TierAuditCreationAttributes extends Optional<TierAuditAttributes, 'id' | 'isValidationPassed' | 'createdAt' | 'updatedAt'> {}
 
 class TierAudit extends Model<TierAuditAttributes, TierAuditCreationAttributes> implements TierAuditAttributes {
-  public id!: number;
-  public waterfallCalculationId!: number;
-  public waterfallTierId!: number;
-  public stepNumber!: number;
-  public stepName!: string;
-  public stepType!: 'calculation' | 'allocation' | 'validation' | 'adjustment';
-  public inputAmount!: string;
-  public outputAmount!: string;
-  public formula!: string;
-  public description!: string;
-  public calculations!: Record<string, any>;
-  public intermediateResults!: Record<string, any>;
-  public allocationBreakdown!: Record<string, any>;
-  public validationResults!: Record<string, any>;
-  public isValidationPassed!: boolean;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare waterfallCalculationId: number;
+  public declare waterfallTierId: number;
+  public declare stepNumber: number;
+  public declare stepName: string;
+  public declare stepType: 'calculation' | 'allocation' | 'validation' | 'adjustment';
+  public declare inputAmount: string;
+  public declare outputAmount: string;
+  public declare formula: string;
+  public declare description: string;
+  public declare calculations: Record<string, any>;
+  public declare intermediateResults: Record<string, any>;
+  public declare allocationBreakdown: Record<string, any>;
+  public declare validationResults: Record<string, any>;
+  public declare isValidationPassed: boolean;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly waterfallCalculation?: any;
-  public readonly waterfallTier?: any;
+  public declare readonly waterfallCalculation?: any;
+  public declare readonly waterfallTier?: any;
 
   // Virtual getters for Decimal values
   get inputAmountDecimal(): Decimal {

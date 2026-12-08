@@ -24,22 +24,22 @@ interface UserAttributes {
 interface UserCreationAttributes extends Optional<UserAttributes, 'id' | 'isActive' | 'mfaEnabled' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordChangedAt' | 'createdAt' | 'updatedAt'> {}
 
 class User extends Model<UserAttributes, UserCreationAttributes> implements UserAttributes {
-  public id!: number;
-  public email!: string;
-  public password!: string;
-  public firstName!: string;
-  public lastName!: string;
-  public role!: 'admin' | 'manager' | 'analyst' | 'viewer';
-  public isActive!: boolean;
-  public mfaSecret?: string;
-  public mfaEnabled!: boolean;
-  public mfaBackupCodes?: string;
-  public lastLogin?: Date;
-  public passwordResetToken?: string;
-  public passwordResetExpires?: Date;
-  public passwordChangedAt?: Date;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare email: string;
+  public declare password: string;
+  public declare firstName: string;
+  public declare lastName: string;
+  public declare role: 'admin' | 'manager' | 'analyst' | 'viewer';
+  public declare isActive: boolean;
+  public declare mfaSecret?: string;
+  public declare mfaEnabled: boolean;
+  public declare mfaBackupCodes?: string;
+  public declare lastLogin?: Date;
+  public declare passwordResetToken?: string;
+  public declare passwordResetExpires?: Date;
+  public declare passwordChangedAt?: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Instance methods
   public async validatePassword(password: string): Promise<boolean> {

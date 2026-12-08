@@ -25,23 +25,23 @@ interface FeeChargeAttributes {
 interface FeeChargeCreationAttributes extends Optional<FeeChargeAttributes, 'id' | 'status' | 'paidAmount' | 'remainingAmount' | 'createdAt' | 'updatedAt'> {}
 
 class FeeCharge extends Model<FeeChargeAttributes, FeeChargeCreationAttributes> implements FeeChargeAttributes {
-  public id!: number;
-  public feeCalculationId!: number;
-  public investorEntityId!: number;
-  public commitmentId?: number;
-  public chargeDate!: Date;
-  public dueDate?: Date;
-  public feeType!: 'management' | 'carried_interest' | 'other';
-  public chargeAmount!: string;
-  public paidAmount!: string;
-  public remainingAmount!: string;
-  public status!: 'pending' | 'invoiced' | 'paid' | 'overdue' | 'written_off';
-  public invoiceNumber?: string;
-  public paymentReference?: string;
-  public description?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare feeCalculationId: number;
+  public declare investorEntityId: number;
+  public declare commitmentId?: number;
+  public declare chargeDate: Date;
+  public declare dueDate?: Date;
+  public declare feeType: 'management' | 'carried_interest' | 'other';
+  public declare chargeAmount: string;
+  public declare paidAmount: string;
+  public declare remainingAmount: string;
+  public declare status: 'pending' | 'invoiced' | 'paid' | 'overdue' | 'written_off';
+  public declare invoiceNumber?: string;
+  public declare paymentReference?: string;
+  public declare description?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get chargeAmountDecimal(): Decimal {

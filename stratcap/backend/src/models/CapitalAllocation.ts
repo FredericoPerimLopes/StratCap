@@ -29,28 +29,28 @@ interface CapitalAllocationAttributes {
 interface CapitalAllocationCreationAttributes extends Optional<CapitalAllocationAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class CapitalAllocation extends Model<CapitalAllocationAttributes, CapitalAllocationCreationAttributes> implements CapitalAllocationAttributes {
-  public id!: number;
-  public capitalActivityId!: number;
-  public commitmentId!: number;
-  public fundId!: number;
-  public investorEntityId!: number;
-  public investorClassId!: number;
-  public allocationAmount!: string;
-  public percentageOfCommitment!: string;
-  public percentageOfTotal!: string;
-  public allocationDate!: Date;
-  public dueDate?: Date;
-  public status!: 'pending' | 'notified' | 'paid' | 'defaulted' | 'waived';
-  public paidAmount?: string;
-  public paidDate?: Date;
-  public fees?: Record<string, any>;
-  public expenses?: Record<string, any>;
-  public calculations?: Record<string, any>;
-  public notificationsSent?: Record<string, any>;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare capitalActivityId: number;
+  public declare commitmentId: number;
+  public declare fundId: number;
+  public declare investorEntityId: number;
+  public declare investorClassId: number;
+  public declare allocationAmount: string;
+  public declare percentageOfCommitment: string;
+  public declare percentageOfTotal: string;
+  public declare allocationDate: Date;
+  public declare dueDate?: Date;
+  public declare status: 'pending' | 'notified' | 'paid' | 'defaulted' | 'waived';
+  public declare paidAmount?: string;
+  public declare paidDate?: Date;
+  public declare fees?: Record<string, any>;
+  public declare expenses?: Record<string, any>;
+  public declare calculations?: Record<string, any>;
+  public declare notificationsSent?: Record<string, any>;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

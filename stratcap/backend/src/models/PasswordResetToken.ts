@@ -17,19 +17,19 @@ export interface PasswordResetTokenAttributes {
 export interface PasswordResetTokenCreationAttributes extends Omit<PasswordResetTokenAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class PasswordResetToken extends Model<PasswordResetTokenAttributes, PasswordResetTokenCreationAttributes> implements PasswordResetTokenAttributes {
-  public id!: string;
-  public userId!: number;
-  public token!: string;
-  public expiresAt!: Date;
-  public used!: boolean;
-  public usedAt?: Date;
-  public ipAddress?: string;
-  public userAgent?: string;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare userId: number;
+  public declare token: string;
+  public declare expiresAt: Date;
+  public declare used: boolean;
+  public declare usedAt?: Date;
+  public declare ipAddress?: string;
+  public declare userAgent?: string;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public user?: User;
+  public declare user?: User;
   public static associations: {
     user: Association<PasswordResetToken, User>;
   };

@@ -31,26 +31,26 @@ export interface WorkflowAction {
 interface WorkflowConfigurationCreationAttributes extends Optional<WorkflowConfigurationAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class WorkflowConfiguration extends Model<WorkflowConfigurationAttributes, WorkflowConfigurationCreationAttributes> implements WorkflowConfigurationAttributes {
-  public id!: string;
-  public workflowName!: string;
-  public workflowType!: 'approval' | 'notification' | 'automation' | 'validation' | 'escalation';
-  public module!: string;
-  public triggerEvent!: string;
-  public conditions?: Record<string, any>;
-  public actions!: WorkflowAction[];
-  public isActive!: boolean;
-  public priority!: number;
-  public fundId?: string;
-  public createdBy!: string;
-  public lastModifiedBy?: string;
-  public metadata?: Record<string, any>;
+  public declare id: string;
+  public declare workflowName: string;
+  public declare workflowType: 'approval' | 'notification' | 'automation' | 'validation' | 'escalation';
+  public declare module: string;
+  public declare triggerEvent: string;
+  public declare conditions?: Record<string, any>;
+  public declare actions: WorkflowAction[];
+  public declare isActive: boolean;
+  public declare priority: number;
+  public declare fundId?: string;
+  public declare createdBy: string;
+  public declare lastModifiedBy?: string;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public fund?: any;
-  public creator?: any;
+  public declare fund?: any;
+  public declare creator?: any;
 
   /**
    * Check if workflow conditions are met

@@ -18,17 +18,17 @@ export interface LoginAttemptAttributes {
 export interface LoginAttemptCreationAttributes extends Omit<LoginAttemptAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class LoginAttempt extends Model<LoginAttemptAttributes, LoginAttemptCreationAttributes> implements LoginAttemptAttributes {
-  public id!: string;
-  public email!: string;
-  public ipAddress!: string;
-  public userAgent?: string;
-  public success!: boolean;
-  public failureReason?: string;
-  public country?: string;
-  public city?: string;
-  public deviceFingerprint?: string;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare email: string;
+  public declare ipAddress: string;
+  public declare userAgent?: string;
+  public declare success: boolean;
+  public declare failureReason?: string;
+  public declare country?: string;
+  public declare city?: string;
+  public declare deviceFingerprint?: string;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Instance methods
   public getAttemptSummary(): {

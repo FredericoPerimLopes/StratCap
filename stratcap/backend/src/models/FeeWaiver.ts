@@ -24,22 +24,22 @@ interface FeeWaiverAttributes {
 interface FeeWaiverCreationAttributes extends Optional<FeeWaiverAttributes, 'id' | 'isApproved' | 'isActive' | 'createdAt' | 'updatedAt'> {}
 
 class FeeWaiver extends Model<FeeWaiverAttributes, FeeWaiverCreationAttributes> implements FeeWaiverAttributes {
-  public id!: number;
-  public feeCalculationId!: number;
-  public investorEntityId?: number;
-  public waiverType!: 'full' | 'partial' | 'percentage';
-  public waiverAmount?: string;
-  public waiverPercentage?: string;
-  public effectiveDate!: Date;
-  public expirationDate?: Date;
-  public reason!: string;
-  public isApproved!: boolean;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public isActive!: boolean;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare feeCalculationId: number;
+  public declare investorEntityId?: number;
+  public declare waiverType: 'full' | 'partial' | 'percentage';
+  public declare waiverAmount?: string;
+  public declare waiverPercentage?: string;
+  public declare effectiveDate: Date;
+  public declare expirationDate?: Date;
+  public declare reason: string;
+  public declare isApproved: boolean;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare isActive: boolean;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get waiverAmountDecimal(): Decimal | null {

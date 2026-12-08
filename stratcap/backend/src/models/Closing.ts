@@ -29,28 +29,28 @@ interface ClosingAttributes {
 interface ClosingCreationAttributes extends Optional<ClosingAttributes, 'id' | 'status' | 'totalCommitments' | 'newCommitments' | 'createdAt' | 'updatedAt'> {}
 
 class Closing extends Model<ClosingAttributes, ClosingCreationAttributes> implements ClosingAttributes {
-  public id!: number;
-  public fundId!: number;
-  public closingNumber!: number;
-  public closingDate!: Date;
-  public closingType!: 'initial' | 'subsequent' | 'final';
-  public status!: 'draft' | 'pending' | 'completed' | 'cancelled';
-  public totalCommitments!: string;
-  public newCommitments!: string;
-  public equalizationInterestRate?: string;
-  public equalizationStartDate?: Date;
-  public equalizationEndDate?: Date;
-  public capitalEqualization?: Record<string, any>;
-  public nonCapitalEqualization?: Record<string, any>;
-  public feeTrueUp?: Record<string, any>;
-  public documents?: Record<string, any>;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public completedAt?: Date;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare closingNumber: number;
+  public declare closingDate: Date;
+  public declare closingType: 'initial' | 'subsequent' | 'final';
+  public declare status: 'draft' | 'pending' | 'completed' | 'cancelled';
+  public declare totalCommitments: string;
+  public declare newCommitments: string;
+  public declare equalizationInterestRate?: string;
+  public declare equalizationStartDate?: Date;
+  public declare equalizationEndDate?: Date;
+  public declare capitalEqualization?: Record<string, any>;
+  public declare nonCapitalEqualization?: Record<string, any>;
+  public declare feeTrueUp?: Record<string, any>;
+  public declare documents?: Record<string, any>;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare completedAt?: Date;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

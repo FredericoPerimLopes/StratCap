@@ -28,26 +28,26 @@ interface DistributionEventAttributes {
 interface DistributionEventCreationAttributes extends Optional<DistributionEventAttributes, 'id' | 'paymentStatus' | 'createdAt' | 'updatedAt'> {}
 
 class DistributionEvent extends Model<DistributionEventAttributes, DistributionEventCreationAttributes> implements DistributionEventAttributes {
-  public id!: number;
-  public waterfallCalculationId!: number;
-  public investorEntityId!: number;
-  public commitmentId!: number;
-  public eventType!: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains';
-  public distributionAmount!: string;
-  public percentageOfTotal!: string;
-  public cumulativeAmount!: string;
-  public allocationBasis!: 'commitment' | 'contributed_capital' | 'pro_rata' | 'custom';
-  public allocationPercentage!: string;
-  public taxClassification!: 'return_of_capital' | 'capital_gains' | 'ordinary_income' | 'mixed';
-  public withholdingAmount?: string;
-  public netDistribution!: string;
-  public paymentStatus!: 'pending' | 'processed' | 'paid' | 'failed';
-  public paymentDate?: Date;
-  public paymentReference?: string;
-  public processingNotes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare waterfallCalculationId: number;
+  public declare investorEntityId: number;
+  public declare commitmentId: number;
+  public declare eventType: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains';
+  public declare distributionAmount: string;
+  public declare percentageOfTotal: string;
+  public declare cumulativeAmount: string;
+  public declare allocationBasis: 'commitment' | 'contributed_capital' | 'pro_rata' | 'custom';
+  public declare allocationPercentage: string;
+  public declare taxClassification: 'return_of_capital' | 'capital_gains' | 'ordinary_income' | 'mixed';
+  public declare withholdingAmount?: string;
+  public declare netDistribution: string;
+  public declare paymentStatus: 'pending' | 'processed' | 'paid' | 'failed';
+  public declare paymentDate?: Date;
+  public declare paymentReference?: string;
+  public declare processingNotes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get distributionAmountDecimal(): Decimal {

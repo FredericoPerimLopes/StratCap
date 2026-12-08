@@ -35,32 +35,32 @@ export interface CreditDrawdownAttributes {
 export interface CreditDrawdownCreationAttributes extends Omit<CreditDrawdownAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditDrawdown extends Model<CreditDrawdownAttributes, CreditDrawdownCreationAttributes> implements CreditDrawdownAttributes {
-  public id!: string;
-  public facilityId!: string;
-  public requestedBy!: string;
-  public approvedBy?: string;
-  public drawdownAmount!: string;
-  public requestDate!: Date;
-  public approvalDate?: Date;
-  public fundingDate?: Date;
-  public purpose!: string;
-  public priority!: 'low' | 'medium' | 'high' | 'urgent';
-  public status!: 'pending' | 'approved' | 'rejected' | 'funded' | 'cancelled';
-  public approvalNotes?: string;
-  public rejectionReason?: string;
-  public fundingReference?: string;
-  public interestStartDate?: Date;
-  public maturityDate?: Date;
-  public interestRate?: string;
-  public fees!: any;
-  public documents!: string[];
-  public complianceChecks!: any;
-  public borrowingBaseAtDrawdown?: string;
-  public utilizationAfterDrawdown?: string;
-  public relatedTransactions!: string[];
-  public metadata!: any;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare facilityId: string;
+  public declare requestedBy: string;
+  public declare approvedBy?: string;
+  public declare drawdownAmount: string;
+  public declare requestDate: Date;
+  public declare approvalDate?: Date;
+  public declare fundingDate?: Date;
+  public declare purpose: string;
+  public declare priority: 'low' | 'medium' | 'high' | 'urgent';
+  public declare status: 'pending' | 'approved' | 'rejected' | 'funded' | 'cancelled';
+  public declare approvalNotes?: string;
+  public declare rejectionReason?: string;
+  public declare fundingReference?: string;
+  public declare interestStartDate?: Date;
+  public declare maturityDate?: Date;
+  public declare interestRate?: string;
+  public declare fees: any;
+  public declare documents: string[];
+  public declare complianceChecks: any;
+  public declare borrowingBaseAtDrawdown?: string;
+  public declare utilizationAfterDrawdown?: string;
+  public declare relatedTransactions: string[];
+  public declare metadata: any;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   public static associations: {

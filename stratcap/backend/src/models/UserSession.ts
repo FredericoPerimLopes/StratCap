@@ -18,20 +18,20 @@ export interface UserSessionAttributes {
 export interface UserSessionCreationAttributes extends Omit<UserSessionAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class UserSession extends Model<UserSessionAttributes, UserSessionCreationAttributes> implements UserSessionAttributes {
-  public id!: string;
-  public userId!: number;
-  public sessionToken!: string;
-  public deviceInfo!: any;
-  public ipAddress!: string;
-  public userAgent!: string;
-  public expiresAt!: Date;
-  public isActive!: boolean;
-  public lastActivity!: Date;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare userId: number;
+  public declare sessionToken: string;
+  public declare deviceInfo: any;
+  public declare ipAddress: string;
+  public declare userAgent: string;
+  public declare expiresAt: Date;
+  public declare isActive: boolean;
+  public declare lastActivity: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public user?: User;
+  public declare user?: User;
   public static associations: {
     user: Association<UserSession, User>;
   };

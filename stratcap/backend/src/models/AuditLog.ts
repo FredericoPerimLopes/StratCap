@@ -24,23 +24,23 @@ export interface AuditLogAttributes {
 export interface AuditLogCreationAttributes extends Optional<AuditLogAttributes, 'id' | 'createdAt' | 'riskLevel' | 'complianceRelevant'> {}
 
 class AuditLog extends Model<AuditLogAttributes, AuditLogCreationAttributes> implements AuditLogAttributes {
-  public id!: number;
-  public entityType!: string;
-  public entityId!: number;
-  public action!: 'create' | 'update' | 'delete' | 'approve' | 'reject' | 'view' | 'export' | 'login' | 'logout' | 'access_denied';
-  public userId!: number;
-  public userAgent?: string;
-  public ipAddress?: string;
-  public sessionId?: string;
-  public oldValues?: Record<string, any>;
-  public newValues?: Record<string, any>;
-  public changes?: string[];
-  public metadata?: Record<string, any>;
-  public riskLevel!: 'low' | 'medium' | 'high' | 'critical';
-  public complianceRelevant!: boolean;
-  public description?: string;
-  public timestamp!: Date;
-  public createdAt!: Date;
+  public declare id: number;
+  public declare entityType: string;
+  public declare entityId: number;
+  public declare action: 'create' | 'update' | 'delete' | 'approve' | 'reject' | 'view' | 'export' | 'login' | 'logout' | 'access_denied';
+  public declare userId: number;
+  public declare userAgent?: string;
+  public declare ipAddress?: string;
+  public declare sessionId?: string;
+  public declare oldValues?: Record<string, any>;
+  public declare newValues?: Record<string, any>;
+  public declare changes?: string[];
+  public declare metadata?: Record<string, any>;
+  public declare riskLevel: 'low' | 'medium' | 'high' | 'critical';
+  public declare complianceRelevant: boolean;
+  public declare description?: string;
+  public declare timestamp: Date;
+  public declare createdAt: Date;
 
   // Static methods for audit trail queries
   public static async getEntityAuditTrail(entityType: string, entityId: number, limit: number = 100): Promise<AuditLog[]> {

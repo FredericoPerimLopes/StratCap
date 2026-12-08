@@ -30,36 +30,36 @@ interface CapitalActivityAttributes {
 interface CapitalActivityCreationAttributes extends Optional<CapitalActivityAttributes, 'id' | 'status' | 'currency' | 'createdAt' | 'updatedAt'> {}
 
 class CapitalActivity extends Model<CapitalActivityAttributes, CapitalActivityCreationAttributes> implements CapitalActivityAttributes {
-  public id!: number;
-  public fundId!: number;
-  public eventType!: 'capital_call' | 'distribution' | 'equalization' | 'reallocation';
-  public eventNumber!: string;
-  public eventDate!: Date;
-  public dueDate?: Date;
-  public description!: string;
-  public status!: 'draft' | 'pending' | 'approved' | 'completed' | 'cancelled';
-  public totalAmount!: string;
-  public baseAmount?: string;
-  public feeAmount?: string;
-  public expenseAmount?: string;
-  public currency!: string;
-  public purpose?: string;
-  public notices?: Record<string, any>;
-  public calculations?: Record<string, any>;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public completedAt?: Date;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare eventType: 'capital_call' | 'distribution' | 'equalization' | 'reallocation';
+  public declare eventNumber: string;
+  public declare eventDate: Date;
+  public declare dueDate?: Date;
+  public declare description: string;
+  public declare status: 'draft' | 'pending' | 'approved' | 'completed' | 'cancelled';
+  public declare totalAmount: string;
+  public declare baseAmount?: string;
+  public declare feeAmount?: string;
+  public declare expenseAmount?: string;
+  public declare currency: string;
+  public declare purpose?: string;
+  public declare notices?: Record<string, any>;
+  public declare calculations?: Record<string, any>;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare completedAt?: Date;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly fund?: any;
-  public readonly approver?: any;
-  public readonly transactions?: any[];
-  public readonly capitalAllocations?: any[];
-  public readonly distributionAllocations?: any[];
+  public declare readonly fund?: any;
+  public declare readonly approver?: any;
+  public declare readonly transactions?: any[];
+  public declare readonly capitalAllocations?: any[];
+  public declare readonly distributionAllocations?: any[];
 
   // Associations
   static associate(models: any) {

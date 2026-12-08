@@ -28,26 +28,26 @@ interface WaterfallTierAttributes {
 interface WaterfallTierCreationAttributes extends Optional<WaterfallTierAttributes, 'id' | 'isFullyAllocated' | 'createdAt' | 'updatedAt'> {}
 
 class WaterfallTier extends Model<WaterfallTierAttributes, WaterfallTierCreationAttributes> implements WaterfallTierAttributes {
-  public id!: number;
-  public waterfallCalculationId!: number;
-  public tierLevel!: number;
-  public tierName!: string;
-  public tierType!: 'preferred_return' | 'catch_up' | 'carried_interest' | 'promote' | 'distribution';
-  public priority!: number;
-  public lpAllocation!: string;
-  public gpAllocation!: string;
-  public thresholdAmount?: string;
-  public targetAmount?: string;
-  public actualAmount!: string;
-  public distributedAmount!: string;
-  public remainingAmount!: string;
-  public isFullyAllocated!: boolean;
-  public allocationMethod!: 'pro_rata' | 'waterfall' | 'priority' | 'hybrid';
-  public calculations!: Record<string, any>;
-  public investorAllocations!: Record<string, any>;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare waterfallCalculationId: number;
+  public declare tierLevel: number;
+  public declare tierName: string;
+  public declare tierType: 'preferred_return' | 'catch_up' | 'carried_interest' | 'promote' | 'distribution';
+  public declare priority: number;
+  public declare lpAllocation: string;
+  public declare gpAllocation: string;
+  public declare thresholdAmount?: string;
+  public declare targetAmount?: string;
+  public declare actualAmount: string;
+  public declare distributedAmount: string;
+  public declare remainingAmount: string;
+  public declare isFullyAllocated: boolean;
+  public declare allocationMethod: 'pro_rata' | 'waterfall' | 'priority' | 'hybrid';
+  public declare calculations: Record<string, any>;
+  public declare investorAllocations: Record<string, any>;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get lpAllocationDecimal(): Decimal {

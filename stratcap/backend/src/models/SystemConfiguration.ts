@@ -28,27 +28,27 @@ export interface SystemConfigurationAttributes {
 export interface SystemConfigurationCreationAttributes extends Optional<SystemConfigurationAttributes, 'id' | 'createdAt' | 'updatedAt' | 'version' | 'isPublic' | 'isRequired'> {}
 
 class SystemConfiguration extends Model<SystemConfigurationAttributes, SystemConfigurationCreationAttributes> implements SystemConfigurationAttributes {
-  public id!: number;
-  public category!: 'general' | 'security' | 'notification' | 'integration' | 'reporting' | 'compliance' | 'performance';
-  public key!: string;
-  public value!: any;
-  public dataType!: 'string' | 'number' | 'boolean' | 'json' | 'array';
-  public description?: string;
-  public isPublic!: boolean;
-  public isRequired!: boolean;
-  public defaultValue?: any;
-  public validationRules?: {
+  public declare id: number;
+  public declare category: 'general' | 'security' | 'notification' | 'integration' | 'reporting' | 'compliance' | 'performance';
+  public declare key: string;
+  public declare value: any;
+  public declare dataType: 'string' | 'number' | 'boolean' | 'json' | 'array';
+  public declare description?: string;
+  public declare isPublic: boolean;
+  public declare isRequired: boolean;
+  public declare defaultValue?: any;
+  public declare validationRules?: {
     min?: number;
     max?: number;
     pattern?: string;
     enum?: string[];
     required?: boolean;
   };
-  public environment!: 'development' | 'staging' | 'production' | 'all';
-  public lastModifiedBy!: number;
-  public version!: number;
-  public createdAt!: Date;
-  public updatedAt!: Date;
+  public declare environment: 'development' | 'staging' | 'production' | 'all';
+  public declare lastModifiedBy: number;
+  public declare version: number;
+  public declare createdAt: Date;
+  public declare updatedAt: Date;
 
   // Instance methods
   public getTypedValue(): any {

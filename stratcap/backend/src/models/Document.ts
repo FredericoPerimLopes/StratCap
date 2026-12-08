@@ -30,28 +30,28 @@ export interface DocumentAttributes {
 export interface DocumentCreationAttributes extends Optional<DocumentAttributes, 'id' | 'createdAt' | 'updatedAt' | 'version' | 'status' | 'requiresApproval'> {}
 
 class Document extends Model<DocumentAttributes, DocumentCreationAttributes> implements DocumentAttributes {
-  public id!: string;
-  public fileName!: string;
-  public originalName!: string;
-  public category!: 'kyc' | 'aml' | 'legal' | 'closing' | 'transfer' | 'compliance' | 'financial' | 'other';
-  public entityType!: 'fund' | 'investor' | 'commitment' | 'closing' | 'transfer' | 'transaction';
-  public entityId!: number;
-  public fileSize!: number;
-  public mimeType!: string;
-  public storagePath!: string;
-  public accessLevel!: 'public' | 'internal' | 'confidential' | 'restricted';
-  public uploadedBy!: number;
-  public status!: 'pending' | 'processing' | 'approved' | 'rejected' | 'archived';
-  public version!: number;
-  public parentDocumentId?: string;
-  public requiresApproval!: boolean;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public rejectionReason?: string;
-  public tags?: string[];
-  public metadata?: Record<string, any>;
-  public createdAt!: Date;
-  public updatedAt!: Date;
+  public declare id: string;
+  public declare fileName: string;
+  public declare originalName: string;
+  public declare category: 'kyc' | 'aml' | 'legal' | 'closing' | 'transfer' | 'compliance' | 'financial' | 'other';
+  public declare entityType: 'fund' | 'investor' | 'commitment' | 'closing' | 'transfer' | 'transaction';
+  public declare entityId: number;
+  public declare fileSize: number;
+  public declare mimeType: string;
+  public declare storagePath: string;
+  public declare accessLevel: 'public' | 'internal' | 'confidential' | 'restricted';
+  public declare uploadedBy: number;
+  public declare status: 'pending' | 'processing' | 'approved' | 'rejected' | 'archived';
+  public declare version: number;
+  public declare parentDocumentId?: string;
+  public declare requiresApproval: boolean;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare rejectionReason?: string;
+  public declare tags?: string[];
+  public declare metadata?: Record<string, any>;
+  public declare createdAt: Date;
+  public declare updatedAt: Date;
 
   // Associations
   public static associate(models: any) {
