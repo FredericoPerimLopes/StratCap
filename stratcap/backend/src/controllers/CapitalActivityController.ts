@@ -11,6 +11,10 @@ import CapitalCallService from '../services/CapitalCallService';
 import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
+import { AppError } from '../middleware/errorHandler';
+
+// A service refusal carries its own status; anything else is a server fault.
+const statusOf = (error: unknown): number => (error instanceof AppError ? error.statusCode : 500);
 
 class CapitalActivityController {
   private capitalCallService: CapitalCallService;
@@ -83,7 +87,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error fetching capital activities:', error);
-      return res.status(500).json({ error: 'Failed to fetch capital activities' });
+      return res.status(statusOf(error)).json({ error: 'Failed to fetch capital activities' });
     }
   }
 
@@ -153,7 +157,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error fetching capital activity:', error);
-      return res.status(500).json({ error: 'Failed to fetch capital activity' });
+      return res.status(statusOf(error)).json({ error: 'Failed to fetch capital activity' });
     }
   }
 
@@ -182,7 +186,7 @@ class CapitalActivityController {
       return res.status(201).json(result);
     } catch (error) {
       console.error('Error creating capital call:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to create capital call' 
       });
     }
@@ -213,7 +217,7 @@ class CapitalActivityController {
       return res.status(201).json(result);
     } catch (error) {
       console.error('Error creating distribution:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to create distribution' 
       });
     }
@@ -247,7 +251,7 @@ class CapitalActivityController {
       return res.json({ message: 'Capital activity approved successfully' });
     } catch (error) {
       console.error('Error approving capital activity:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to approve capital activity' 
       });
     }
@@ -271,7 +275,7 @@ class CapitalActivityController {
       return res.json({ message: 'Capital allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating capital allocation payment:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to update payment' 
       });
     }
@@ -294,7 +298,7 @@ class CapitalActivityController {
       return res.json({ message: 'Distribution allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating distribution allocation payment:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to update payment' 
       });
     }
@@ -310,7 +314,7 @@ class CapitalActivityController {
       return res.json(summary);
     } catch (error) {
       console.error('Error fetching capital call summary:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to fetch summary' 
       });
     }
@@ -326,7 +330,7 @@ class CapitalActivityController {
       return res.json(summary);
     } catch (error) {
       console.error('Error fetching distribution summary:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to fetch summary' 
       });
     }
@@ -348,7 +352,7 @@ class CapitalActivityController {
       return res.json(history);
     } catch (error) {
       console.error('Error fetching investor allocation history:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to fetch allocation history' 
       });
     }
@@ -364,7 +368,7 @@ class CapitalActivityController {
       return res.json(metrics);
     } catch (error) {
       console.error('Error fetching fund allocation metrics:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to fetch metrics' 
       });
     }
@@ -382,7 +386,7 @@ class CapitalActivityController {
       return res.json({ message: 'Reminder sent successfully' });
     } catch (error) {
       console.error('Error sending reminder:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to send reminder' 
       });
     }
@@ -403,7 +407,7 @@ class CapitalActivityController {
       return res.json(history);
     } catch (error) {
       console.error('Error fetching notification history:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to fetch notification history' 
       });
     }
@@ -421,7 +425,7 @@ class CapitalActivityController {
       return res.json(validationResults);
     } catch (error) {
       console.error('Error validating allocations:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to validate allocations' 
       });
     }
@@ -443,7 +447,7 @@ class CapitalActivityController {
       return res.json({ message: 'Distribution payments processed successfully' });
     } catch (error) {
       console.error('Error processing distribution payments:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to process payments' 
       });
     }
@@ -487,7 +491,7 @@ class CapitalActivityController {
       return res.json({ message: 'Capital activity cancelled successfully' });
     } catch (error) {
       console.error('Error cancelling capital activity:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to cancel activity' 
       });
     }
@@ -515,7 +519,7 @@ class CapitalActivityController {
       return res.json(activity);
     } catch (error) {
       console.error('Error updating capital activity:', error);
-      return res.status(500).json({ 
+      return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to update activity' 
       });
     }
@@ -578,7 +582,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error generating capital call template:', error);
-      return res.status(500).json({
+      return res.status(statusOf(error)).json({
         success: false,
         message: 'Failed to generate capital call template',
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -672,7 +676,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error generating distribution template:', error);
-      return res.status(500).json({
+      return res.status(statusOf(error)).json({
         success: false,
         message: 'Failed to generate distribution template',
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -738,7 +742,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error sending notifications:', error);
-      return res.status(500).json({
+      return res.status(statusOf(error)).json({
         success: false,
         message: 'Failed to send notifications',
         error: error instanceof Error ? error.message : 'Unknown error',

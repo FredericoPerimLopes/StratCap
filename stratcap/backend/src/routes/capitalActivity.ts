@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import CapitalActivityController from '../controllers/CapitalActivityController';
+import { protect } from '../middleware/auth';
 const router = Router();
 const capitalActivityController = new CapitalActivityController();
 
@@ -102,6 +103,7 @@ router.get(
  */
 router.post(
   '/capital-activities/capital-calls',
+  protect,
   createCapitalCallValidation,
   capitalActivityController.createCapitalCall.bind(capitalActivityController)
 );
@@ -113,6 +115,7 @@ router.post(
  */
 router.post(
   '/capital-activities/distributions',
+  protect,
   createDistributionValidation,
   capitalActivityController.createDistribution.bind(capitalActivityController)
 );
@@ -124,6 +127,7 @@ router.post(
  */
 router.put(
   '/capital-activities/:id/approve',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -327,6 +331,7 @@ router.post(
  */
 router.post(
   '/capital-activities/:id/complete',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -338,6 +343,7 @@ router.post(
  */
 router.post(
   '/capital-activities/:id/approve',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );

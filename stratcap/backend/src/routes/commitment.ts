@@ -7,7 +7,14 @@ const router = Router();
 
 // Commitment CRUD operations
 router.post('/', validate(schemas.createCommitment), commitmentController.createCommitment);
-router.get('/', validateQuery(schemas.pagination), commitmentController.getCommitments);
+// The controller filters on these, so the query schema must let them through.
+const listCommitmentsQuery = schemas.pagination.keys({
+  fundId: Joi.number().integer().positive(),
+  investorEntityId: Joi.number().integer().positive(),
+  status: Joi.string().valid('pending', 'active', 'suspended', 'terminated'),
+  search: Joi.string().allow(''),
+});
+router.get('/', validateQuery(listCommitmentsQuery), commitmentController.getCommitments);
 router.get('/:id', validateParams(schemas.id), commitmentController.getCommitmentById);
 router.patch('/:id', validateParams(schemas.id), commitmentController.updateCommitment);
 

@@ -6,6 +6,7 @@ import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
+import { AppError } from '../middleware/errorHandler';
 
 export interface CapitalCallRequest {
   fundId: number;
@@ -52,11 +53,17 @@ class CapitalCallService {
     // Validate fund exists and is active
     const fund = await Fund.findByPk(request.fundId);
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
     }
 
     if (fund.status === 'closed') {
-      throw new Error('Cannot create capital call for closed fund');
+      throw new AppError('Cannot create capital call for closed fund', 400);
+    }
+
+    // Check before the insert, so a refusal leaves no draft row behind.
+    const eligible = await this.getEligibleCommitments(request.fundId, request.includeClasses, request.excludeInvestors);
+    if (eligible.length === 0) {
+      throw new AppError('No eligible commitments found for this capital call', 400);
     }
 
     // Create the capital activity
@@ -117,7 +124,7 @@ class CapitalCallService {
     );
 
     if (commitments.length === 0) {
-      throw new Error('No eligible commitments found for this capital call');
+      throw new AppError('No eligible commitments found for this capital call', 400);
     }
 
     switch (request.allocationMethod) {
@@ -134,7 +141,7 @@ class CapitalCallService {
 
       case 'custom':
         if (!request.customAllocations) {
-          throw new Error('Custom allocations required for custom allocation method');
+          throw new AppError('Custom allocations required for custom allocation method', 400);
         }
         const customResult = await this.generateCustomAllocations(
           capitalActivity,
@@ -158,7 +165,7 @@ class CapitalCallService {
         break;
 
       default:
-        throw new Error('Invalid allocation method');
+        throw new AppError('Invalid allocation method', 400);
     }
 
     return {
@@ -228,7 +235,7 @@ class CapitalCallService {
     );
 
     if (totalUnfunded.isZero()) {
-      throw new Error('No unfunded commitments available for allocation');
+      throw new AppError('No unfunded commitments available for allocation', 400);
     }
 
     let totalAllocated = new Decimal(0);
@@ -423,11 +430,11 @@ class CapitalCallService {
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     if (capitalActivity.status !== 'draft') {
-      throw new Error('Capital call must be in draft status to approve');
+      throw new AppError('Capital call must be in draft status to approve', 400);
     }
 
     // Update capital activity status
@@ -473,7 +480,7 @@ class CapitalCallService {
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     const allocations = await CapitalAllocation.findAll({
