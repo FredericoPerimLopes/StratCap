@@ -195,7 +195,8 @@ export class GeneralLedgerService {
       }
 
       // Return with line items
-      return await this.getJournalEntryById(journalEntry.id);
+      // Read inside the caller's transaction when there is one; it has not committed yet.
+      return await this.getJournalEntryById(journalEntry.id, transaction);
     } catch (error) {
       if (!transaction) {
         await t.rollback();
@@ -297,7 +298,7 @@ export class GeneralLedgerService {
         await t.commit();
       }
 
-      return await this.getJournalEntryById(journalEntryId);
+      return await this.getJournalEntryById(journalEntryId, transaction);
     } catch (error) {
       if (!transaction) {
         await t.rollback();
@@ -543,8 +544,9 @@ export class GeneralLedgerService {
   /**
    * Get journal entry by ID
    */
-  async getJournalEntryById(journalEntryId: number): Promise<JournalEntry> {
+  async getJournalEntryById(journalEntryId: number, transaction?: Transaction): Promise<JournalEntry> {
     const journalEntry = await JournalEntry.findByPk(journalEntryId, {
+      transaction,
       include: [
         {
           model: JournalEntryLineItem,
