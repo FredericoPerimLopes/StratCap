@@ -55,13 +55,39 @@ const updateFacilitySchema = Joi.object({
   facilityStatus: Joi.string().valid('active', 'suspended'),
 }).min(1);
 
-// Replaces req.body with the validated value, so unknown keys never reach the handler.
-const validateBody = (schema: Joi.ObjectSchema) => (req: Request, _res: Response, next: NextFunction): void => {
-  const { error, value } = schema.validate(req.body, { abortEarly: false, stripUnknown: true });
-  if (error) return next(new AppError(error.details.map((d) => d.message).join(', '), 400));
-  req.body = value;
-  next();
-};
+const text = Joi.string().trim().max(255);
+const facilityId = Joi.number().integer().positive().required();
+
+const drawdownSchema = Joi.object({
+  facilityId,
+  drawdownAmount: money.required(),
+  purpose: text.required(),
+  notes: Joi.string().trim().max(2000),
+});
+const approveSchema = Joi.object({ approvalNotes: text });
+const rejectSchema = Joi.object({ reason: text.required() });
+const fundSchema = Joi.object({ fundingDate: Joi.date().iso(), fundingReference: text });
+const paydownSchema = Joi.object({
+  facilityId,
+  paydownAmount: money.required(),
+  paymentDate: Joi.date().iso().required(),
+  paydownType: Joi.string().valid('scheduled', 'voluntary', 'mandatory').default('voluntary'),
+  paymentMethod: Joi.string().valid('wire', 'ach', 'check', 'internal_transfer').default('wire'),
+  purpose: text,
+});
+const processSchema = Joi.object({ paymentReference: text });
+const positionSchema = Joi.object({ asOf: Joi.date().iso(), amount: money });
+
+// Replaces the input with the validated value, so unknown keys never reach the handler.
+const validate = (part: 'body' | 'query') => (schema: Joi.ObjectSchema) =>
+  (req: Request, _res: Response, next: NextFunction): void => {
+    const { error, value } = schema.validate(req[part] ?? {}, { abortEarly: false, stripUnknown: true });
+    if (error) return next(new AppError(error.details.map((d) => d.message).join(', '), 400));
+    req[part] = value;
+    next();
+  };
+const validateBody = validate('body');
+const validateQuery = validate('query');
 
 const router = Router();
 const creditFacilityController = new CreditFacilityController();
@@ -108,6 +134,12 @@ router.get('/:id(\\d+)/utilization',
   creditFacilityController.getFacilityUtilization
 );
 
+router.get('/:id(\\d+)/position', 
+  authorize('fund_manager', 'credit_admin', 'investor', 'viewer'), 
+  validateQuery(positionSchema),
+  creditFacilityController.getFacilityPosition
+);
+
 router.get('/fund/:fundId(\\d+)/metrics', 
   authorize('fund_manager', 'credit_admin', 'investor', 'viewer'), 
   creditFacilityController.getCreditMetrics
@@ -121,6 +153,7 @@ router.get('/attention',
 // Drawdown Operations
 router.post('/drawdowns', 
   authorize('fund_manager', 'credit_admin'), 
+  validateBody(drawdownSchema),
   creditFacilityController.requestDrawdown
 );
 
@@ -131,17 +164,31 @@ router.get('/:facilityId(\\d+)/drawdowns',
 
 router.post('/drawdowns/:id(\\d+)/approve', 
   authorize('fund_manager', 'credit_admin'), 
+  validateBody(approveSchema),
   creditFacilityController.approveDrawdown
+);
+
+router.post('/drawdowns/:id(\\d+)/reject', 
+  authorize('fund_manager', 'credit_admin'), 
+  validateBody(rejectSchema),
+  creditFacilityController.rejectDrawdown
+);
+
+router.post('/drawdowns/:id(\\d+)/cancel', 
+  authorize('fund_manager', 'credit_admin'), 
+  creditFacilityController.cancelDrawdown
 );
 
 router.post('/drawdowns/:id(\\d+)/fund', 
   authorize('fund_manager', 'credit_admin'), 
+  validateBody(fundSchema),
   creditFacilityController.fundDrawdown
 );
 
 // Paydown Operations
 router.post('/paydowns', 
   authorize('fund_manager', 'credit_admin'), 
+  validateBody(paydownSchema),
   creditFacilityController.initiatePaydown
 );
 
@@ -152,7 +199,13 @@ router.get('/:facilityId(\\d+)/paydowns',
 
 router.post('/paydowns/:id(\\d+)/process', 
   authorize('fund_manager', 'credit_admin'), 
+  validateBody(processSchema),
   creditFacilityController.processPaydown
+);
+
+router.post('/paydowns/:id(\\d+)/cancel', 
+  authorize('fund_manager', 'credit_admin'), 
+  creditFacilityController.cancelPaydown
 );
 
 // Borrowing Base Operations

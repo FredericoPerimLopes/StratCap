@@ -1,24 +1,34 @@
 # Credit Facilities
 
-A user lists a fund's credit lines, creates one, edits it, and draws down or pays down against it. Create, edit and list work. Drawdown and paydown do not yet (phase 2 of the credit facility plan).
+A user lists a fund's credit lines, creates one, edits it, and draws down or pays down against it. A drawdown is requested, approved, then funded; only funding moves the balances. A payment is recorded, then processed.
 
 ## Sub-features
 
 - `credit-facility-list` at `/credit-facilities`.
 - `credit-facility-create` and `credit-facility-edit` from the form.
-- `credit-facility-drawdown` and `credit-facility-paydown` against an existing facility (not working yet).
+- `credit-facility-detail` at `/credit-facilities/<id>`: what is owed today, drawdown and payment history, upfront fees.
+- `credit-facility-drawdown`: request, approve, fund, reject, cancel.
+- `credit-facility-paydown`: record, process, cancel.
 
 ## How to get to it (user POV)
 
 - Sidebar: `Credit Facilities` (route `/credit-facilities`).
-- The `New Facility` button opens `/credit-facilities/new`. The pencil on a row opens `/credit-facilities/<id>/edit`.
-- The drawdown and paydown buttons on a row open `/credit-facilities/<id>/drawdown` and `/credit-facilities/<id>/paydown`.
+- The `New Facility` button opens `/credit-facilities/new`. The eye on a row opens the detail page, the pencil opens `/credit-facilities/<id>/edit`.
+- The drawdown and paydown buttons on a row, and on the detail page, open `/credit-facilities/<id>/drawdown` and `/credit-facilities/<id>/paydown`.
+- Approve, Fund, Reject, Process and Cancel are buttons on the history rows of the detail page. All but Approve open a dialog with a `Confirm` button.
 
 ## Units
 
 - The form takes rates in percent. The API stores and returns fractions: `0.0655` is 6.55%.
 - A floating facility stores its all-in rate in `interestRate` (benchmark fixing plus margin), the margin in `margin`, and the benchmark's name in `benchmarkRate`. The form shows the fixing as the all-in rate less the margin.
 - The upfront fee is charged once on the commitment at close, and on each later increase of the commitment, on the increase only. Each charge is a row in the facility's `upfrontFees`.
+
+## What is owed
+
+- Accrual is actual/365, from a day up to but not including the as-of day: interest and utilization fee on the drawn balance, commitment fee on the unused commitment from the effective date until maturity.
+- A payment goes to fees, then interest, then principal. The upfront fee is not part of this: it is charged separately.
+- A change of rate or commitment applies from the day of the edit (`termsHistory`).
+- Funding and payment dates cannot be in the future, before the effective date, or before the latest funding or payment.
 
 ## Driving it with ui
 
@@ -31,13 +41,16 @@ Preconditions: launched, seeded, signed in. The seed adds `Aurora Sub Line` on A
 - **Proof.**
   - After create, `$S/api "$RUN" GET "/api/credit-facilities?fundId=2"` has `interestRate` `0.064000`, `margin` `0.021000`, `commitmentFeeRate` `0.003000`, and one `upfrontFees` row with `basis` `75000000.00`, `amount` `150000.00` and `reason` `close`.
   - After the edit, `$S/api "$RUN" GET /api/credit-facilities/1` has `totalCommitment` and `availableAmount` at `60000000.00`, and a second `upfrontFees` row with `basis` `10000000.00`, `amount` `25000.00` and `reason` `increase`.
-- **Drawdown and paydown.** `$S/ui "$RUN" open /credit-facilities/1/drawdown wait 1500 report dd-open text`. Expected today: the page reads only `Loading...`.
+- **Draw.** On a freshly seeded facility, before the edit above. `$S/ui "$RUN" open /credit-facilities/1/drawdown wait 1500 fill "#drawdownAmount" 10000000 fill "#purpose" "Bridge capital call" click "button[type=submit]" wait 2500 click '::-p-xpath(//button[.="Approve"])' wait 2000 click '::-p-xpath(//button[.="Fund"])' wait 500 set "#fundingDate" 2026-02-14 click '::-p-xpath(//button[.="Confirm"])' wait 2500 report dd text`. Expected: `201` then two `200` writes, `Outstanding $10,000,000.00`, `Available $40,000,000.00`.
+- **Overdraw.** `$S/ui "$RUN" open /credit-facilities/1/drawdown wait 1500 fill "#drawdownAmount" 45000000 fill "#purpose" "Too much" click "button[type=submit]" wait 1000 report dd-over text`. Expected: `writes: none` and `Only $40,000,000.00 is available`. `$S/api "$RUN" POST /api/credit-facilities/drawdowns '{"facilityId":1,"drawdownAmount":"45000000","purpose":"x"}'` answers `400`.
+- **Repay.** `$S/ui "$RUN" open /credit-facilities/1/paydown wait 1500 set "#paymentDate" 2026-03-16 fill "#paydownAmount" 1000000 wait 1500 text click "button[type=submit]" wait 2500 click '::-p-xpath(//button[.="Process"])' wait 500 click '::-p-xpath(//button[.="Confirm"])' wait 2500 report pd text`. Expected: the preview and the payment row show fees `$18,493.15`, interest `$53,835.62`, principal `$927,671.23`; then `Outstanding $9,072,328.77`, `Available $40,927,671.23`.
 
 ## Gotchas
 
 - The API refuses a commitment below the outstanding balance with `400`, and ignores `outstandingBalance` and `availableAmount` in a request body. Balances change only through drawdowns and paydowns.
+- The effective date cannot change once money has been drawn or repaid.
 - Deleting a fund that has a facility is refused (`ON DELETE RESTRICT`).
 - MUI selects have an id on the visible combobox: click `#fundId`, then `li[data-value=<fund id>]`.
-- Drawdown and paydown pages read `useParams().facilityId`, but the route's param is `:id`. They also call `/drawdowns/validate`, `/drawdowns/request`, `/borrowing-base/current`, `/interest/outstanding` and `/paydowns/preview`, which do not exist. Phase 2 replaces them.
-- There is no facility detail page yet, so the list has no View action.
-- Interest and commitment fee accruals are calculated, but `FeeService.createFee` only logs them, so nothing is stored.
+- The newest drawdown or payment is the first row, so the first button of a name on the page belongs to it.
+- Accruals are worked out on each read from the history. Nothing books them: `FeeService.createFee` only logs.
+- The borrowing base routes answer, but a new calculation cannot be submitted without certifications, which no page records.

@@ -5,7 +5,6 @@ import { User } from '../models/User';
 import { Decimal } from 'decimal.js';
 import { CreditFacilityService } from './CreditFacilityService';
 import NotificationService from './NotificationService';
-import ApprovalWorkflowService from './ApprovalWorkflowService';
 
 export interface BorrowingBaseRequest {
   facilityId: number;
@@ -86,12 +85,10 @@ export interface BorrowingBaseSummary {
 export class BorrowingBaseService {
   private creditFacilityService: CreditFacilityService;
   private notificationService: NotificationService;
-  private approvalWorkflowService: ApprovalWorkflowService;
 
   constructor() {
     this.creditFacilityService = new CreditFacilityService();
     this.notificationService = new NotificationService();
-    this.approvalWorkflowService = new ApprovalWorkflowService();
   }
 
   /**
@@ -203,18 +200,6 @@ export class BorrowingBaseService {
       },
     }, { transaction });
 
-    // Start approval workflow
-    await this.approvalWorkflowService.startWorkflow({
-      workflowType: 'borrowing_base',
-      entityId: String(borrowingBase.id),
-      requestedBy: String(submittedBy),
-      metadata: {
-        facilityId: borrowingBase.facilityId,
-        reportingDate: borrowingBase.reportingDate.toISOString(),
-        totalBorrowingBase: borrowingBase.totalBorrowingBase,
-      },
-    });
-
     // Send notifications
     await this.notificationService.sendSimpleNotification({
       type: 'borrowing_base_submitted',
@@ -270,13 +255,6 @@ export class BorrowingBaseService {
     // Expire previous borrowing base versions
     await this.expirePreviousVersions(borrowingBase.facilityId, borrowingBase.id, transaction);
 
-    // Complete approval workflow
-    await this.approvalWorkflowService.completeWorkflow(String(borrowingBase.id), {
-      approvedBy: String(approval.approvedBy),
-      status: 'approved',
-      notes: approval.approvalNotes,
-    });
-
     // Send notifications
     await this.notificationService.sendSimpleNotification({
       type: 'borrowing_base_approved',
@@ -320,13 +298,6 @@ export class BorrowingBaseService {
       },
     }, { transaction });
 
-    // Complete approval workflow
-    await this.approvalWorkflowService.completeWorkflow(String(borrowingBase.id), {
-      approvedBy: String(rejection.rejectedBy),
-      status: 'rejected',
-      notes: rejection.rejectionReason,
-    });
-
     // Send notifications
     await this.notificationService.sendSimpleNotification({
       type: 'borrowing_base_rejected',
@@ -351,8 +322,8 @@ export class BorrowingBaseService {
     const borrowingBase = await BorrowingBase.findByPk(borrowingBaseId, {
       include: [
         { model: CreditFacility, as: 'facility' },
-        { model: User, as: 'calculatedByUser' },
-        { model: User, as: 'approvedByUser' },
+        { model: User, as: 'calculatedByUser', attributes: ['id', 'firstName', 'lastName'] },
+        { model: User, as: 'approvedByUser', attributes: ['id', 'firstName', 'lastName'] },
       ],
     });
     
@@ -388,8 +359,8 @@ export class BorrowingBaseService {
       order: [['reportingDate', 'DESC']],
       limit,
       include: [
-        { model: User, as: 'calculatedByUser' },
-        { model: User, as: 'approvedByUser' },
+        { model: User, as: 'calculatedByUser', attributes: ['id', 'firstName', 'lastName'] },
+        { model: User, as: 'approvedByUser', attributes: ['id', 'firstName', 'lastName'] },
       ],
     });
   }

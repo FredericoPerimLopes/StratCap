@@ -7,6 +7,8 @@ import NotificationService from './NotificationService';
 import Fund from '../models/Fund';
 import { UpfrontFeeCharge } from '../models/CreditFacility';
 import { AppError } from '../middleware/errorHandler';
+import { amendTerms } from './creditAccrual';
+import { hasActivity, lockFacility, termsOf, toDay } from './creditLedger';
 
 export interface CreditFacilityCreateRequest {
   fundId: number;
@@ -119,6 +121,7 @@ export class CreditFacilityService {
     const facilityData: CreditFacilityCreationAttributes = {
       ...request,
       upfrontFees: upfrontFeeCharge(request.upfrontFeeRate, totalCommitment, request.effectiveDate, 'close'),
+      termsHistory: [termsOf(request, toDay(request.effectiveDate))],
       outstandingBalance: '0.00',
       availableAmount: availableAmount.toString(),
       facilityStatus: 'active',
@@ -159,9 +162,18 @@ export class CreditFacilityService {
     updates: CreditFacilityUpdateRequest,
     transaction?: Transaction
   ): Promise<CreditFacility> {
-    const facility = await this.getFacilityById(facilityId);
+    // Locked, so a drawdown cannot be funded against the commitment while it changes.
+    const facility = transaction
+      ? await lockFacility(facilityId, transaction)
+      : await this.getFacilityById(facilityId);
 
     const changes: Record<string, any> = { ...updates };
+    const effective = toDay(facility.effectiveDate);
+    const movesEffectiveDate = !!updates.effectiveDate && toDay(updates.effectiveDate) !== effective;
+    if (movesEffectiveDate && await hasActivity(facility.id, transaction)) {
+      throw new AppError('The effective date cannot change once money has been drawn or repaid', 400);
+    }
+    const history = facility.termsHistory?.length ? facility.termsHistory : [termsOf(facility, effective)];
 
     // If updating total commitment, recalculate available amount
     if (updates.totalCommitment) {
@@ -183,6 +195,11 @@ export class CreditFacilityService {
     await facility.update(changes, { transaction });
     // Read inside the caller's transaction; it has not committed yet.
     await facility.reload({ transaction });
+    await facility.update({
+      termsHistory: movesEffectiveDate
+        ? [termsOf(facility, toDay(facility.effectiveDate))]
+        : amendTerms(history, termsOf(facility, toDay(new Date()))),
+    }, { transaction });
 
     // Send notification for significant changes
     if (updates.facilityStatus || updates.totalCommitment || updates.maturityDate) {
@@ -205,9 +222,11 @@ export class CreditFacilityService {
    * Get facility by ID with related data
    */
   async getFacilityById(facilityId: number): Promise<CreditFacility> {
-    const facility = await CreditFacility.findByPk(facilityId);
+    const facility = await CreditFacility.findByPk(facilityId, {
+      include: [{ model: Fund, as: 'fund', attributes: ['id', 'name', 'code'] }],
+    });
     if (!facility) {
-      throw new Error(`Credit facility with ID ${facilityId} not found`);
+      throw new AppError(`Credit facility ${facilityId} not found`, 404);
     }
     return facility;
   }
@@ -307,50 +326,6 @@ export class CreditFacilityService {
       utilizationFee,
       totalDailyFees,
     };
-  }
-
-  /**
-   * Update facility balances after drawdown
-   */
-  async updateBalancesAfterDrawdown(
-    facilityId: number,
-    drawdownAmount: Decimal,
-    transaction?: Transaction
-  ): Promise<void> {
-    const facility = await this.getFacilityById(facilityId);
-    
-    const currentOutstanding = facility.getOutstandingBalanceDecimal();
-    const totalCommitment = facility.getTotalCommitmentDecimal();
-    
-    const newOutstanding = currentOutstanding.plus(drawdownAmount);
-    const newAvailable = totalCommitment.minus(newOutstanding);
-
-    await facility.update({
-      outstandingBalance: newOutstanding.toString(),
-      availableAmount: newAvailable.toString(),
-    }, { transaction });
-  }
-
-  /**
-   * Update facility balances after paydown
-   */
-  async updateBalancesAfterPaydown(
-    facilityId: number,
-    principalAmount: Decimal,
-    transaction?: Transaction
-  ): Promise<void> {
-    const facility = await this.getFacilityById(facilityId);
-    
-    const currentOutstanding = facility.getOutstandingBalanceDecimal();
-    const totalCommitment = facility.getTotalCommitmentDecimal();
-    
-    const newOutstanding = currentOutstanding.minus(principalAmount);
-    const newAvailable = totalCommitment.minus(newOutstanding);
-
-    await facility.update({
-      outstandingBalance: newOutstanding.toString(),
-      availableAmount: newAvailable.toString(),
-    }, { transaction });
   }
 
   /**
@@ -500,7 +475,9 @@ export class CreditFacilityService {
     reason?: string,
     transaction?: Transaction
   ): Promise<CreditFacility> {
-    const facility = await this.getFacilityById(facilityId);
+    const facility = transaction
+      ? await lockFacility(facilityId, transaction)
+      : await this.getFacilityById(facilityId);
     
     // Check if facility can be terminated
     const currentOutstanding = facility.getOutstandingBalanceDecimal();

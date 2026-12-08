@@ -1,4 +1,5 @@
 import { Model, DataTypes, Sequelize, Association } from 'sequelize';
+import type { TermsEntry } from '../services/creditAccrual';
 import { Fund } from './Fund';
 import { Decimal } from 'decimal.js';
 
@@ -28,6 +29,7 @@ export interface CreditFacilityAttributes {
   utilizationFeeRate?: string; // Fee on utilized amount
   upfrontFeeRate?: string; // One-time fee on the total commitment at close
   upfrontFees: UpfrontFeeCharge[]; // Charged at close, and on each commitment increase
+  termsHistory: TermsEntry[]; // Commitment and rates, each from the day it applied
   maturityDate: Date;
   effectiveDate: Date;
   terminationDate?: Date;
@@ -42,8 +44,9 @@ export interface CreditFacilityAttributes {
   updatedAt?: Date;
 }
 
-export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt' | 'upfrontFees'> {
+export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt' | 'upfrontFees' | 'termsHistory'> {
   upfrontFees?: UpfrontFeeCharge[];
+  termsHistory?: TermsEntry[];
 }
 
 export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacilityCreationAttributes> implements CreditFacilityAttributes {
@@ -63,6 +66,7 @@ export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacili
   public declare utilizationFeeRate?: string;
   public declare upfrontFeeRate?: string;
   public declare upfrontFees: UpfrontFeeCharge[];
+  public declare termsHistory: TermsEntry[];
   public declare maturityDate: Date;
   public declare effectiveDate: Date;
   public declare terminationDate?: Date;
@@ -273,6 +277,11 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         },
       },
       upfrontFees: {
+        type: DataTypes.JSONB,
+        allowNull: false,
+        defaultValue: [],
+      },
+      termsHistory: {
         type: DataTypes.JSONB,
         allowNull: false,
         defaultValue: [],

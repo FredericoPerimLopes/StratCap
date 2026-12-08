@@ -24,6 +24,7 @@ import {
   Add as AddIcon,
   Search as SearchIcon,
   Edit as EditIcon,
+  Visibility as ViewIcon,
   TrendingUp as DrawdownIcon,
   TrendingDown as PaydownIcon,
   Refresh as RefreshIcon,
@@ -241,7 +242,7 @@ const CreditFacilityList: React.FC = () => {
                         />
                       </Box>
                       <Typography variant="caption" sx={{ minWidth: 40 }}>
-                        {formatPercentage(facility.utilizationRate / 100)}
+                        {formatPercentage(facility.utilizationRate)}
                       </Typography>
                     </Box>
                   </TableCell>
@@ -255,6 +256,11 @@ const CreditFacilityList: React.FC = () => {
                   <TableCell>{formatDate(facility.maturityDate)}</TableCell>
                   <TableCell align="center">
                     <Box sx={{ display: 'flex', gap: 0.5 }}>
+                      <Tooltip title="View">
+                        <IconButton size="small" onClick={() => navigate(`/credit-facilities/${facility.id}`)}>
+                          <ViewIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                       <Tooltip title="Edit">
                         <IconButton
                           size="small"
@@ -264,29 +270,23 @@ const CreditFacilityList: React.FC = () => {
                         </IconButton>
                       </Tooltip>
                       {facility.facilityStatus === 'active' && (
-                        <>
-                          <Tooltip title="Request Drawdown">
-                            <IconButton
-                              size="small"
-                              color="primary"
-                              onClick={() => handleDrawdown(facility.id)}
-                              disabled={parseFloat(facility.availableAmount) === 0}
-                            >
-                              <DrawdownIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                          <Tooltip title="Make Payment">
-                            <IconButton
-                              size="small"
-                              color="secondary"
-                              onClick={() => handlePaydown(facility.id)}
-                              disabled={parseFloat(facility.outstandingBalance) === 0}
-                            >
-                              <PaydownIcon fontSize="small" />
-                            </IconButton>
-                          </Tooltip>
-                        </>
+                        <Tooltip title="Request Drawdown">
+                          <IconButton
+                            size="small"
+                            color="primary"
+                            onClick={() => handleDrawdown(facility.id)}
+                            disabled={parseFloat(facility.availableAmount) === 0}
+                          >
+                            <DrawdownIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
                       )}
+                      {/* Fees can be owed with nothing drawn, and after a facility ends. */}
+                      <Tooltip title="Make Payment">
+                        <IconButton size="small" color="secondary" onClick={() => handlePaydown(facility.id)}>
+                          <PaydownIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                     </Box>
                   </TableCell>
                 </TableRow>

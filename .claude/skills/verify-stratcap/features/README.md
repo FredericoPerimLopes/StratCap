@@ -19,7 +19,6 @@ Observed 2026-12-08 on branch `fix/forms`. A journey below failing **in the way 
 
 | Journey | What happens |
 |---|---|
-| Credit facility drawdown, paydown | `Loading...` forever: the pages read the wrong route param and call endpoints that do not exist |
 | Create a fee calculation | `writes: none`: the form never calls the API, then navigates as if it saved |
 
 Every other create and edit journey in this map passes.
