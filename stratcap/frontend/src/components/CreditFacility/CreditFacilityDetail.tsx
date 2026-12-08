@@ -142,7 +142,9 @@ const CreditFacilityDetail: React.FC = () => {
         </Box>
         <Box display="flex" gap={1}>
           <Button onClick={() => navigate('/credit-facilities')}>Back</Button>
-          <Button onClick={() => navigate(`/credit-facilities/${id}/edit`)}>Edit</Button>
+          {facility.facilityStatus !== 'terminated' && (
+            <Button onClick={() => navigate(`/credit-facilities/${id}/edit`)}>Edit</Button>
+          )}
           <Button variant="outlined" onClick={() => navigate(`/credit-facilities/${id}/paydown`)}>Make Payment</Button>
           <Button
             variant="contained"

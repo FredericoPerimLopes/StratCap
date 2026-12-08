@@ -166,6 +166,9 @@ export class CreditFacilityService {
     const facility = transaction
       ? await lockFacility(facilityId, transaction)
       : await this.getFacilityById(facilityId);
+    if (facility.facilityStatus === 'terminated') {
+      throw new AppError('A terminated facility cannot be changed', 400);
+    }
 
     const changes: Record<string, any> = { ...updates };
     const effective = toDay(facility.effectiveDate);
@@ -479,10 +482,13 @@ export class CreditFacilityService {
       ? await lockFacility(facilityId, transaction)
       : await this.getFacilityById(facilityId);
     
-    // Check if facility can be terminated
+    // Terminating again would move the date the commitment fee stopped.
+    if (facility.facilityStatus === 'terminated') {
+      throw new AppError('Facility is already terminated', 400);
+    }
     const currentOutstanding = facility.getOutstandingBalanceDecimal();
     if (currentOutstanding.greaterThan(0)) {
-      throw new Error('Cannot terminate facility with outstanding balance');
+      throw new AppError('Cannot terminate facility with outstanding balance', 400);
     }
 
     await facility.update({

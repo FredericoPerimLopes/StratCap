@@ -7,6 +7,7 @@ import { CreditFacility } from '../models/CreditFacility';
 import User from '../models/User';
 import { AppError } from '../middleware/errorHandler';
 import NotificationService from './NotificationService';
+import { lowestCommitmentFrom } from './creditAccrual';
 import { assertActivityDay, assertNotFuture, fromDay, loadLedger, lockFacility, toDay } from './creditLedger';
 
 export interface DrawdownRequest {
@@ -96,9 +97,18 @@ export class DrawdownService {
 
     const day = toDay(funding.fundingDate ?? new Date());
     assertNotFuture(day, 'Funding');
-    assertActivityDay(facility, await loadLedger(facility, day, transaction), day, 'Funding');
+    const ledger = await loadLedger(facility, day, transaction);
+    assertActivityDay(facility, ledger, day, 'Funding');
 
     const outstanding = facility.getOutstandingBalanceDecimal().plus(amount);
+    // A backdated draw must also fit the commitment as it stood then, which may be smaller than today's.
+    const commitmentSince = lowestCommitmentFrom(ledger.terms, day);
+    if (outstanding.greaterThan(commitmentSince)) {
+      throw new AppError(
+        `Funding on ${day} would draw ${outstanding.toFixed(2)} against a commitment of ${commitmentSince.toFixed(2)} in force since then`,
+        400
+      );
+    }
     await facility.update({
       outstandingBalance: outstanding.toFixed(2),
       availableAmount: facility.getTotalCommitmentDecimal().minus(outstanding).toFixed(2),

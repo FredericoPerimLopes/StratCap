@@ -52,6 +52,12 @@ export function amendTerms(history: TermsEntry[], current: TermsEntry): TermsEnt
   return [...history.filter((t) => t.date < date), { ...current, date }];
 }
 
+// The smallest commitment in force on any day from `day` onwards.
+export function lowestCommitmentFrom(history: TermsEntry[], day: string): Decimal {
+  const inForce = history.filter((t) => t.date <= day).pop() ?? history[0];
+  return Decimal.min(inForce.commitment, ...history.filter((t) => t.date > day).map((t) => t.commitment));
+}
+
 const daysBetween = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 const total = (values: (string | Decimal)[]): Decimal => values.reduce<Decimal>((sum, v) => sum.plus(v), new Decimal(0));
 
