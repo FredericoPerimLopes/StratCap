@@ -34,8 +34,8 @@ function changedSince(dir, time) {
   await check(`API process ${s.pids.backend?.pid} is alive and is the one launch started`, async () => {
     if (!L.isAlive(s.pids.backend)) throw new Error('it exited; see instance/backend.log');
   });
-  await check('API answers GET /api/funds', async () => {
-    const r = await L.request(s.api.url + '/api/funds');
+  await check('API answers GET /health', async () => {
+    const r = await L.request(s.api.url + '/health');
     if (r.status !== 200 || L.json(r.body)?.success !== true) throw new Error(`HTTP ${r.status} ${r.body.slice(0, 120)}`);
     return 'HTTP 200';
   });

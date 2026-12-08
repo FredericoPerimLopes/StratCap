@@ -29,6 +29,8 @@ $S/seed "$RUN" --paid         # the same, plus the capital call approved and pai
 - Shell variables do not survive between separate tool calls. Set `S` and `RUN` again in each one.
 - Never drive ports 3000, 5000, 8000 or 5432. Those belong to the user's own instance.
 
+Every `/api` route except `/api/auth` needs a sign-in (`401` without one), and the `viewer` role is read-only. The helpers sign in as the development admin.
+
 ## Doctor
 
 ```sh

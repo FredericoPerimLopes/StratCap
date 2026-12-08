@@ -88,7 +88,7 @@ function start(command, args, options, logPath) {
   state.pids.backend = start(process.execPath, ['-r', path.join(__dirname, 'bind-loopback.cjs'), '-r', 'ts-node/register', 'src/index.ts'],
     { cwd: L.BACKEND, env: { PATH: process.env.PATH, HOME: process.env.HOME, ...env } }, instance('backend.log'));
   L.writeState(runDir, state);
-  await L.until(async () => (await L.request(state.api.url + '/api/funds').catch(() => null))?.status === 200, 180000, 'the API')
+  await L.until(async () => (await L.request(state.api.url + '/health').catch(() => null))?.status === 200, 180000, 'the API')
     .catch((e) => fail(`${e.message}. See ${instance('backend.log')}`));
 
   // 3. The frontend, told where this run's API is. The browser must load it from `localhost` for the API's CORS rule.

@@ -21,7 +21,8 @@ Seen 2026-12-08 on branch `feat/calculation-trails`. A journey below failing **i
 
 | Journey | What happens |
 |---|---|
-| **Complete** an approved activity on `/capital-activities` | The button posts to `/complete`, which is an alias for approve, so it answers 400 "must be in draft status". The page shows nothing |
+| Open a fund family (`/fund-families/1`) | Its funds do not load: `404 GET /api/api/funds` (the page adds `/api` to an address that already has it) |
+| Open `/global-entities` | `404 GET /api/global-entities/directory` and the page shows an error |
 
 The other journeys were last run on earlier branches; each feature file says what it expects.
 
