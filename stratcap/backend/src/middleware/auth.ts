@@ -152,6 +152,17 @@ export const authorize = (...roles: string[]) => {
   };
 };
 
+// Routers that check roles on every write themselves, and give viewers some (running a query).
+const OWN_ROLE_CHECKS = /^\/(credit-facilities|data-analysis|general-ledger|global-entities|scenarios)(\/|$)/;
+
+export const readOnlyViewers = (req: AuthRequest, _res: Response, next: NextFunction): void => {
+  const reads = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+  if (!reads && req.user?.role === 'viewer' && !OWN_ROLE_CHECKS.test(req.path)) {
+    return next(new AppError('You do not have permission to perform this action', 403));
+  }
+  next();
+};
+
 export const optionalAuth = async (
   req: AuthRequest,
   _res: Response,

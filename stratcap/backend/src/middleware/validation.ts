@@ -67,7 +67,8 @@ export const schemas = {
     password: Joi.string().min(8).required(),
     firstName: Joi.string().required(),
     lastName: Joi.string().required(),
-    role: Joi.string().valid('admin', 'manager', 'analyst', 'viewer'),
+    // Registration is public, so it cannot grant a role.
+    role: Joi.any().forbidden().messages({ 'any.unknown': 'role cannot be chosen when registering' }),
   }),
 
   login: Joi.object({

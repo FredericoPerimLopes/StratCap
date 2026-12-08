@@ -24,7 +24,6 @@ export class AuthService {
     password: string;
     firstName: string;
     lastName: string;
-    role?: string;
   }): Promise<User> {
     try {
       // Check if user already exists
@@ -39,7 +38,7 @@ export class AuthService {
         password: data.password,
         firstName: data.firstName,
         lastName: data.lastName,
-        role: data.role as any || 'viewer',
+        role: 'viewer',
       });
 
       // Remove password from response

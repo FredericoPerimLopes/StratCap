@@ -74,7 +74,7 @@ class WaterfallController {
         distributionDate: new Date(distributionDate),
         calculationType,
         capitalActivityId,
-        userId: req.user?.id || 1, // Get from authenticated user
+        userId: req.user!.id,
       });
 
       // Validate calculation
@@ -246,7 +246,7 @@ class WaterfallController {
       const results = await this.waterfallService.createHypotheticalScenario(
         parseInt(fundId),
         formattedScenarios,
-        req.user?.id || 1
+        req.user!.id
       );
 
       const formattedResults = results.map(result => ({
@@ -481,7 +481,7 @@ class WaterfallController {
 
       await calculation.update({
         status: 'approved',
-        approvedBy: req.user?.id || 1,
+        approvedBy: req.user!.id,
         approvedAt: new Date(),
         metadata: {
           ...calculation.metadata,

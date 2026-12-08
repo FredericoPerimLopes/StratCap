@@ -27,6 +27,7 @@ import dataAnalysisRoutes from './routes/dataAnalysisRoutes';
 import generalLedgerRoutes from './routes/generalLedgerRoutes';
 import documentRoutes from './routes/document';
 import globalEntityRoutes from './routes/globalEntityRoutes';
+import { protect, authorize, readOnlyViewers } from './middleware/auth';
 
 const app: Application = express();
 
@@ -72,8 +73,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Secrets health check (admin only)
-app.get('/health/secrets', (_req, res) => {
-  // In production, add authentication check here
+app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
   const { secretsManager } = require('./config/secrets');
   const secretsHealth = secretsManager.getHealthStatus();
   
@@ -87,6 +87,8 @@ app.get('/health/secrets', (_req, res) => {
 
 // API routes
 app.use('/api/auth', authRoutes);
+// Everything below needs a signed-in user, so a new router is protected without asking.
+app.use('/api', protect, readOnlyViewers);
 app.use('/api/fund-families', fundFamilyRoutes);
 app.use('/api', capitalActivityRoutes); // Keep for backward compatibility but will be deprecated
 app.use('/api', investorClassRoutes);
