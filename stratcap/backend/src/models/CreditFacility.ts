@@ -2,6 +2,15 @@ import { Model, DataTypes, Sequelize, Association } from 'sequelize';
 import { Fund } from './Fund';
 import { Decimal } from 'decimal.js';
 
+// One upfront fee charge: at close on the commitment, or later on an increase of it.
+export interface UpfrontFeeCharge {
+  date: string;
+  reason: 'close' | 'increase';
+  basis: string;
+  rate: string;
+  amount: string;
+}
+
 export interface CreditFacilityAttributes {
   id: number;
   fundId: number;
@@ -18,6 +27,7 @@ export interface CreditFacilityAttributes {
   commitmentFeeRate?: string; // Fee on unused commitment
   utilizationFeeRate?: string; // Fee on utilized amount
   upfrontFeeRate?: string; // One-time fee on the total commitment at close
+  upfrontFees: UpfrontFeeCharge[]; // Charged at close, and on each commitment increase
   maturityDate: Date;
   effectiveDate: Date;
   terminationDate?: Date;
@@ -32,7 +42,9 @@ export interface CreditFacilityAttributes {
   updatedAt?: Date;
 }
 
-export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
+export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt' | 'upfrontFees'> {
+  upfrontFees?: UpfrontFeeCharge[];
+}
 
 export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacilityCreationAttributes> implements CreditFacilityAttributes {
   public declare id: number;
@@ -50,6 +62,7 @@ export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacili
   public declare commitmentFeeRate?: string;
   public declare utilizationFeeRate?: string;
   public declare upfrontFeeRate?: string;
+  public declare upfrontFees: UpfrontFeeCharge[];
   public declare maturityDate: Date;
   public declare effectiveDate: Date;
   public declare terminationDate?: Date;
@@ -258,6 +271,11 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
           const value = this.getDataValue('upfrontFeeRate');
           return value ? value.toString() : null;
         },
+      },
+      upfrontFees: {
+        type: DataTypes.JSONB,
+        allowNull: false,
+        defaultValue: [],
       },
       maturityDate: {
         type: DataTypes.DATE,

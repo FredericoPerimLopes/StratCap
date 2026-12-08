@@ -5,6 +5,8 @@ import { CreditPaydown } from '../models/CreditPaydown';
 import { Decimal } from 'decimal.js';
 import NotificationService from './NotificationService';
 import Fund from '../models/Fund';
+import { UpfrontFeeCharge } from '../models/CreditFacility';
+import { AppError } from '../middleware/errorHandler';
 
 export interface CreditFacilityCreateRequest {
   fundId: number;
@@ -84,6 +86,18 @@ export interface CreditMetrics {
   };
 }
 
+// The upfront fee is charged once on its basis: the commitment at close, or an increase of it.
+const upfrontFeeCharge = (rate: string | undefined, basis: Decimal, date: Date, reason: UpfrontFeeCharge['reason']): UpfrontFeeCharge[] => {
+  if (!rate || new Decimal(rate).isZero()) return [];
+  return [{
+    date: new Date(date).toISOString().slice(0, 10),
+    reason,
+    basis: basis.toFixed(2),
+    rate: new Decimal(rate).toString(),
+    amount: basis.times(rate).toFixed(2),
+  }];
+};
+
 export class CreditFacilityService {
   private notificationService: NotificationService;
 
@@ -104,6 +118,7 @@ export class CreditFacilityService {
 
     const facilityData: CreditFacilityCreationAttributes = {
       ...request,
+      upfrontFees: upfrontFeeCharge(request.upfrontFeeRate, totalCommitment, request.effectiveDate, 'close'),
       outstandingBalance: '0.00',
       availableAmount: availableAmount.toString(),
       facilityStatus: 'active',
@@ -146,16 +161,26 @@ export class CreditFacilityService {
   ): Promise<CreditFacility> {
     const facility = await this.getFacilityById(facilityId);
 
+    const changes: Record<string, any> = { ...updates };
+
     // If updating total commitment, recalculate available amount
     if (updates.totalCommitment) {
       const newTotalCommitment = new Decimal(updates.totalCommitment);
       const currentOutstanding = facility.getOutstandingBalanceDecimal();
-      const newAvailable = newTotalCommitment.minus(currentOutstanding);
-      
-      updates.availableAmount = newAvailable.toString();
+      if (newTotalCommitment.lessThan(currentOutstanding)) {
+        throw new AppError(`Total commitment cannot be below the outstanding balance of ${currentOutstanding.toFixed(2)}`, 400);
+      }
+      changes.availableAmount = newTotalCommitment.minus(currentOutstanding).toFixed(2);
+
+      // An increase is charged the upfront fee on the increase only.
+      const increase = newTotalCommitment.minus(facility.getTotalCommitmentDecimal());
+      if (increase.greaterThan(0)) {
+        const rate = updates.upfrontFeeRate ?? facility.upfrontFeeRate;
+        changes.upfrontFees = [...(facility.upfrontFees || []), ...upfrontFeeCharge(rate, increase, new Date(), 'increase')];
+      }
     }
 
-    await facility.update(updates, { transaction });
+    await facility.update(changes, { transaction });
     // Read inside the caller's transaction; it has not committed yet.
     await facility.reload({ transaction });
 

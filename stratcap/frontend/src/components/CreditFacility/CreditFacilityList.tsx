@@ -23,7 +23,6 @@ import {
 import {
   Add as AddIcon,
   Search as SearchIcon,
-  Visibility as ViewIcon,
   Edit as EditIcon,
   TrendingUp as DrawdownIcon,
   TrendingDown as PaydownIcon,
@@ -35,23 +34,36 @@ import { useSnackbar } from 'notistack';
 import api from '../../services/api';
 
 interface CreditFacility {
-  id: string;
+  id: number;
   facilityName: string;
-  facilityType: 'revolving' | 'term' | 'bridge' | 'acquisition';
+  facilityType: 'subscription_line' | 'revolving' | 'term_loan' | 'bridge';
   lender: string;
-  originalAmount: string;
-  currentBalance: string;
+  totalCommitment: string;
+  outstandingBalance: string;
   availableAmount: string;
   interestRate: string;
-  facilityStatus: 'active' | 'closed' | 'frozen' | 'defaulted';
+  facilityStatus: 'active' | 'suspended' | 'matured' | 'terminated';
   maturityDate: string;
-  utilizationRate: number;
-  fundId: string;
+  utilizationRate: number; // percent, derived here
+  fundId: number;
   fund?: {
-    id: string;
+    id: number;
     name: string;
   };
 }
+
+const TYPE_LABELS: Record<CreditFacility['facilityType'], string> = {
+  subscription_line: 'Subscription Line',
+  revolving: 'Revolving',
+  term_loan: 'Term Loan',
+  bridge: 'Bridge',
+};
+
+// Utilization is outstanding over commitment; the API sends the two amounts.
+const toFacility = (f: any): CreditFacility => {
+  const total = Number(f.totalCommitment) || 0;
+  return { ...f, utilizationRate: total ? (Number(f.outstandingBalance) / total) * 100 : 0 };
+};
 
 const CreditFacilityList: React.FC = () => {
   const navigate = useNavigate();
@@ -69,7 +81,7 @@ const CreditFacilityList: React.FC = () => {
     try {
       setLoading(true);
       const response = await api.get('/credit-facilities');
-      setFacilities(response.data.data);
+      setFacilities((response.data.data || []).map(toFacility));
     } catch (error) {
       console.error('Error fetching credit facilities:', error);
       enqueueSnackbar('Failed to load credit facilities', { variant: 'error' });
@@ -82,19 +94,15 @@ const CreditFacilityList: React.FC = () => {
     navigate('/credit-facilities/new');
   };
 
-  const handleViewFacility = (facilityId: string) => {
-    navigate(`/credit-facilities/${facilityId}`);
-  };
-
-  const handleEditFacility = (facilityId: string) => {
+  const handleEditFacility = (facilityId: number) => {
     navigate(`/credit-facilities/${facilityId}/edit`);
   };
 
-  const handleDrawdown = (facilityId: string) => {
+  const handleDrawdown = (facilityId: number) => {
     navigate(`/credit-facilities/${facilityId}/drawdown`);
   };
 
-  const handlePaydown = (facilityId: string) => {
+  const handlePaydown = (facilityId: number) => {
     navigate(`/credit-facilities/${facilityId}/paydown`);
   };
 
@@ -102,12 +110,11 @@ const CreditFacilityList: React.FC = () => {
     switch (status) {
       case 'active':
         return 'success';
-      case 'closed':
-        return 'default';
-      case 'frozen':
+      case 'suspended':
         return 'warning';
-      case 'defaulted':
-        return 'error';
+      case 'matured':
+      case 'terminated':
+        return 'default';
       default:
         return 'default';
     }
@@ -182,8 +189,8 @@ const CreditFacilityList: React.FC = () => {
                 <TableCell>Type</TableCell>
                 <TableCell>Lender</TableCell>
                 <TableCell>Fund</TableCell>
-                <TableCell align="right">Original Amount</TableCell>
-                <TableCell align="right">Current Balance</TableCell>
+                <TableCell align="right">Commitment</TableCell>
+                <TableCell align="right">Outstanding</TableCell>
                 <TableCell align="right">Available</TableCell>
                 <TableCell align="center">Utilization</TableCell>
                 <TableCell align="center">Status</TableCell>
@@ -201,7 +208,7 @@ const CreditFacilityList: React.FC = () => {
                   </TableCell>
                   <TableCell>
                     <Chip
-                      label={facility.facilityType}
+                      label={TYPE_LABELS[facility.facilityType] || facility.facilityType}
                       size="small"
                       variant="outlined"
                     />
@@ -209,10 +216,10 @@ const CreditFacilityList: React.FC = () => {
                   <TableCell>{facility.lender}</TableCell>
                   <TableCell>{facility.fund?.name || '-'}</TableCell>
                   <TableCell align="right">
-                    {formatCurrency(parseFloat(facility.originalAmount))}
+                    {formatCurrency(parseFloat(facility.totalCommitment))}
                   </TableCell>
                   <TableCell align="right">
-                    {formatCurrency(parseFloat(facility.currentBalance))}
+                    {formatCurrency(parseFloat(facility.outstandingBalance))}
                   </TableCell>
                   <TableCell align="right">
                     {formatCurrency(parseFloat(facility.availableAmount))}
@@ -248,14 +255,6 @@ const CreditFacilityList: React.FC = () => {
                   <TableCell>{formatDate(facility.maturityDate)}</TableCell>
                   <TableCell align="center">
                     <Box sx={{ display: 'flex', gap: 0.5 }}>
-                      <Tooltip title="View Details">
-                        <IconButton
-                          size="small"
-                          onClick={() => handleViewFacility(facility.id)}
-                        >
-                          <ViewIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
                       <Tooltip title="Edit">
                         <IconButton
                           size="small"
@@ -281,7 +280,7 @@ const CreditFacilityList: React.FC = () => {
                               size="small"
                               color="secondary"
                               onClick={() => handlePaydown(facility.id)}
-                              disabled={parseFloat(facility.currentBalance) === 0}
+                              disabled={parseFloat(facility.outstandingBalance) === 0}
                             >
                               <PaydownIcon fontSize="small" />
                             </IconButton>
@@ -325,7 +324,7 @@ const CreditFacilityList: React.FC = () => {
             </Typography>
             <Typography variant="h5">
               {formatCurrency(
-                facilities.reduce((sum, f) => sum + parseFloat(f.originalAmount), 0)
+                facilities.reduce((sum, f) => sum + parseFloat(f.totalCommitment), 0)
               )}
             </Typography>
           </CardContent>
@@ -337,7 +336,7 @@ const CreditFacilityList: React.FC = () => {
             </Typography>
             <Typography variant="h5">
               {formatCurrency(
-                facilities.reduce((sum, f) => sum + parseFloat(f.currentBalance), 0)
+                facilities.reduce((sum, f) => sum + parseFloat(f.outstandingBalance), 0)
               )}
             </Typography>
           </CardContent>
