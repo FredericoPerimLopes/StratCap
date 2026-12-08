@@ -61,6 +61,7 @@ import CreditFacilityList from '../components/CreditFacility/CreditFacilityList'
 import CreditFacilityForm from '../components/CreditFacility/CreditFacilityForm';
 import DrawdownForm from '../components/CreditFacility/DrawdownForm';
 import PaydownForm from '../components/CreditFacility/PaydownForm';
+import CreditFacilityDetail from '../components/CreditFacility/CreditFacilityDetail';
 
 // Global Entity Management
 import GlobalEntityDirectory from '../components/GlobalEntity/GlobalEntityDirectory';
@@ -219,6 +220,7 @@ const AppRoutes: React.FC = () => {
           <Route path="credit-facilities">
             <Route index element={<CreditFacilityList />} />
             <Route path="new" element={<CreditFacilityForm />} />
+            <Route path=":id" element={<CreditFacilityDetail />} />
             <Route path=":id/edit" element={<CreditFacilityForm />} />
             <Route path=":id/drawdown" element={<DrawdownForm />} />
             <Route path=":id/paydown" element={<PaydownForm />} />

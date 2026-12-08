@@ -1,15 +1,14 @@
-import { Transaction } from 'sequelize';
+import { Transaction, Op } from 'sequelize';
 import { BorrowingBase, BorrowingBaseCreationAttributes } from '../models/BorrowingBase';
 import { CreditFacility } from '../models/CreditFacility';
 import { User } from '../models/User';
 import { Decimal } from 'decimal.js';
 import { CreditFacilityService } from './CreditFacilityService';
 import NotificationService from './NotificationService';
-import ApprovalWorkflowService from './ApprovalWorkflowService';
 
 export interface BorrowingBaseRequest {
-  facilityId: string;
-  calculatedBy: string;
+  facilityId: number;
+  calculatedBy: number;
   reportingDate: Date;
   eligibleAssets: string;
   ineligibleAssets: string;
@@ -21,15 +20,15 @@ export interface BorrowingBaseRequest {
 }
 
 export interface BorrowingBaseApproval {
-  borrowingBaseId: string;
-  approvedBy: string;
+  borrowingBaseId: number;
+  approvedBy: number;
   approvalNotes?: string;
   adjustments?: any;
 }
 
 export interface BorrowingBaseRejection {
-  borrowingBaseId: string;
-  rejectedBy: string;
+  borrowingBaseId: number;
+  rejectedBy: number;
   rejectionReason: string;
   requiredChanges?: string[];
 }
@@ -61,8 +60,8 @@ export interface ConcentrationTest {
 }
 
 export interface BorrowingBaseSummary {
-  borrowingBaseId: string;
-  facilityId: string;
+  borrowingBaseId: number;
+  facilityId: number;
   reportingDate: Date;
   status: string;
   version: number;
@@ -86,12 +85,10 @@ export interface BorrowingBaseSummary {
 export class BorrowingBaseService {
   private creditFacilityService: CreditFacilityService;
   private notificationService: NotificationService;
-  private approvalWorkflowService: ApprovalWorkflowService;
 
   constructor() {
     this.creditFacilityService = new CreditFacilityService();
     this.notificationService = new NotificationService();
-    this.approvalWorkflowService = new ApprovalWorkflowService();
   }
 
   /**
@@ -110,7 +107,7 @@ export class BorrowingBaseService {
     // Calculate total borrowing base
     const eligibleAssets = new Decimal(request.eligibleAssets);
     const advanceRate = new Decimal(request.advanceRate);
-    const totalBorrowingBase = eligibleAssets.times(advanceRate.dividedBy(100));
+    const totalBorrowingBase = eligibleAssets.times(advanceRate);
 
     // Get next version number
     const latestVersion = await this.getLatestVersion(request.facilityId);
@@ -182,8 +179,8 @@ export class BorrowingBaseService {
    * Submit borrowing base for approval
    */
   async submitBorrowingBase(
-    borrowingBaseId: string,
-    submittedBy: string,
+    borrowingBaseId: number,
+    submittedBy: number,
     transaction?: Transaction
   ): Promise<BorrowingBase> {
     const borrowingBase = await this.getBorrowingBaseById(borrowingBaseId);
@@ -202,18 +199,6 @@ export class BorrowingBaseService {
         },
       },
     }, { transaction });
-
-    // Start approval workflow
-    await this.approvalWorkflowService.startWorkflow({
-      workflowType: 'borrowing_base',
-      entityId: borrowingBase.id,
-      requestedBy: submittedBy,
-      metadata: {
-        facilityId: borrowingBase.facilityId,
-        reportingDate: borrowingBase.reportingDate.toISOString(),
-        totalBorrowingBase: borrowingBase.totalBorrowingBase,
-      },
-    });
 
     // Send notifications
     await this.notificationService.sendSimpleNotification({
@@ -270,19 +255,12 @@ export class BorrowingBaseService {
     // Expire previous borrowing base versions
     await this.expirePreviousVersions(borrowingBase.facilityId, borrowingBase.id, transaction);
 
-    // Complete approval workflow
-    await this.approvalWorkflowService.completeWorkflow(borrowingBase.id, {
-      approvedBy: approval.approvedBy,
-      status: 'approved',
-      notes: approval.approvalNotes,
-    });
-
     // Send notifications
     await this.notificationService.sendSimpleNotification({
       type: 'borrowing_base_approved',
       title: 'Borrowing Base Approved',
       message: `Borrowing base calculation has been approved`,
-      recipients: ['credit_team', 'fund_managers', borrowingBase.calculatedBy],
+      recipients: ['credit_team', 'fund_managers', String(borrowingBase.calculatedBy)],
       metadata: {
         borrowingBaseId: borrowingBase.id,
         facilityId: borrowingBase.facilityId,
@@ -320,19 +298,12 @@ export class BorrowingBaseService {
       },
     }, { transaction });
 
-    // Complete approval workflow
-    await this.approvalWorkflowService.completeWorkflow(borrowingBase.id, {
-      approvedBy: rejection.rejectedBy,
-      status: 'rejected',
-      notes: rejection.rejectionReason,
-    });
-
     // Send notifications
     await this.notificationService.sendSimpleNotification({
       type: 'borrowing_base_rejected',
       title: 'Borrowing Base Rejected',
       message: `Borrowing base calculation has been rejected`,
-      recipients: ['credit_team', borrowingBase.calculatedBy],
+      recipients: ['credit_team', String(borrowingBase.calculatedBy)],
       metadata: {
         borrowingBaseId: borrowingBase.id,
         facilityId: borrowingBase.facilityId,
@@ -347,12 +318,12 @@ export class BorrowingBaseService {
   /**
    * Get borrowing base by ID
    */
-  async getBorrowingBaseById(borrowingBaseId: string): Promise<BorrowingBase> {
+  async getBorrowingBaseById(borrowingBaseId: number): Promise<BorrowingBase> {
     const borrowingBase = await BorrowingBase.findByPk(borrowingBaseId, {
       include: [
         { model: CreditFacility, as: 'facility' },
-        { model: User, as: 'calculatedByUser' },
-        { model: User, as: 'approvedByUser' },
+        { model: User, as: 'calculatedByUser', attributes: ['id', 'firstName', 'lastName'] },
+        { model: User, as: 'approvedByUser', attributes: ['id', 'firstName', 'lastName'] },
       ],
     });
     
@@ -366,7 +337,7 @@ export class BorrowingBaseService {
   /**
    * Get current active borrowing base for facility
    */
-  async getCurrentBorrowingBase(facilityId: string): Promise<BorrowingBase | null> {
+  async getCurrentBorrowingBase(facilityId: number): Promise<BorrowingBase | null> {
     return await BorrowingBase.findOne({
       where: {
         facilityId,
@@ -380,7 +351,7 @@ export class BorrowingBaseService {
    * Get borrowing base history for facility
    */
   async getBorrowingBaseHistory(
-    facilityId: string,
+    facilityId: number,
     limit: number = 20
   ): Promise<BorrowingBase[]> {
     return await BorrowingBase.findAll({
@@ -388,8 +359,8 @@ export class BorrowingBaseService {
       order: [['reportingDate', 'DESC']],
       limit,
       include: [
-        { model: User, as: 'calculatedByUser' },
-        { model: User, as: 'approvedByUser' },
+        { model: User, as: 'calculatedByUser', attributes: ['id', 'firstName', 'lastName'] },
+        { model: User, as: 'approvedByUser', attributes: ['id', 'firstName', 'lastName'] },
       ],
     });
   }
@@ -397,7 +368,7 @@ export class BorrowingBaseService {
   /**
    * Get borrowing base summary
    */
-  async getBorrowingBaseSummary(borrowingBaseId: string): Promise<BorrowingBaseSummary> {
+  async getBorrowingBaseSummary(borrowingBaseId: number): Promise<BorrowingBaseSummary> {
     const borrowingBase = await this.getBorrowingBaseById(borrowingBaseId);
     const facility = await this.creditFacilityService.getFacilityById(borrowingBase.facilityId);
     
@@ -581,7 +552,7 @@ export class BorrowingBaseService {
   /**
    * Get latest version number for facility
    */
-  private async getLatestVersion(facilityId: string): Promise<number> {
+  private async getLatestVersion(facilityId: number): Promise<number> {
     const latest = await BorrowingBase.findOne({
       where: { facilityId },
       order: [['version', 'DESC']],
@@ -603,8 +574,8 @@ export class BorrowingBaseService {
    * Expire previous borrowing base versions
    */
   private async expirePreviousVersions(
-    facilityId: string,
-    excludeId: string,
+    facilityId: number,
+    excludeId: number,
     transaction?: Transaction
   ): Promise<void> {
     await BorrowingBase.update(
@@ -613,7 +584,7 @@ export class BorrowingBaseService {
         where: {
           facilityId,
           status: 'approved',
-          id: { $ne: excludeId },
+          id: { [Op.ne]: excludeId },
         },
         transaction,
       }
@@ -629,7 +600,7 @@ export class BorrowingBaseService {
     return await BorrowingBase.findAll({
       where: {
         status: 'approved',
-        nextReviewDate: { $lt: today },
+        nextReviewDate: { [Op.lt]: today },
       },
       include: [
         { model: CreditFacility, as: 'facility' },

@@ -1,12 +1,17 @@
-import { Transaction } from 'sequelize';
+import { Transaction, Op } from 'sequelize';
 import { CreditFacility, CreditFacilityCreationAttributes } from '../models/CreditFacility';
 import { CreditDrawdown } from '../models/CreditDrawdown';
 import { CreditPaydown } from '../models/CreditPaydown';
 import { Decimal } from 'decimal.js';
 import NotificationService from './NotificationService';
+import Fund from '../models/Fund';
+import { UpfrontFeeCharge } from '../models/CreditFacility';
+import { AppError } from '../middleware/errorHandler';
+import { amendTerms } from './creditAccrual';
+import { hasActivity, lockFacility, termsOf, toDay } from './creditLedger';
 
 export interface CreditFacilityCreateRequest {
-  fundId: string;
+  fundId: number;
   facilityName: string;
   lender: string;
   facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -17,6 +22,7 @@ export interface CreditFacilityCreateRequest {
   margin?: string;
   commitmentFeeRate?: string;
   utilizationFeeRate?: string;
+  upfrontFeeRate?: string;
   maturityDate: Date;
   effectiveDate: Date;
   borrowingBaseRequired: boolean;
@@ -37,6 +43,8 @@ export interface CreditFacilityUpdateRequest {
   margin?: string;
   commitmentFeeRate?: string;
   utilizationFeeRate?: string;
+  upfrontFeeRate?: string;
+  effectiveDate?: Date;
   maturityDate?: Date;
   terminationDate?: Date;
   facilityStatus?: 'active' | 'terminated' | 'matured' | 'suspended';
@@ -49,7 +57,7 @@ export interface CreditFacilityUpdateRequest {
 }
 
 export interface FacilityUtilizationSummary {
-  facilityId: string;
+  facilityId: number;
   facilityName: string;
   totalCommitment: Decimal;
   outstandingBalance: Decimal;
@@ -80,6 +88,18 @@ export interface CreditMetrics {
   };
 }
 
+// The upfront fee is charged once on its basis: the commitment at close, or an increase of it.
+const upfrontFeeCharge = (rate: string | undefined, basis: Decimal, date: Date, reason: UpfrontFeeCharge['reason']): UpfrontFeeCharge[] => {
+  if (!rate || new Decimal(rate).isZero()) return [];
+  return [{
+    date: new Date(date).toISOString().slice(0, 10),
+    reason,
+    basis: basis.toFixed(2),
+    rate: new Decimal(rate).toString(),
+    amount: basis.times(rate).toFixed(2),
+  }];
+};
+
 export class CreditFacilityService {
   private notificationService: NotificationService;
 
@@ -100,11 +120,17 @@ export class CreditFacilityService {
 
     const facilityData: CreditFacilityCreationAttributes = {
       ...request,
+      upfrontFees: upfrontFeeCharge(request.upfrontFeeRate, totalCommitment, request.effectiveDate, 'close'),
+      termsHistory: [termsOf(request, toDay(request.effectiveDate))],
       outstandingBalance: '0.00',
       availableAmount: availableAmount.toString(),
       facilityStatus: 'active',
       covenants: request.covenants || {},
-      securityInterest: request.securityInterest || {},
+      // A subscription line is secured by the investors' unfunded commitments unless stated otherwise.
+      securityInterest: {
+        ...(request.facilityType === 'subscription_line' ? { type: 'subscription_commitments' } : {}),
+        ...(request.securityInterest || {}),
+      },
       guarantors: request.guarantors || [],
       keyTerms: request.keyTerms || {},
     };
@@ -132,23 +158,48 @@ export class CreditFacilityService {
    * Update an existing credit facility
    */
   async updateFacility(
-    facilityId: string,
+    facilityId: number,
     updates: CreditFacilityUpdateRequest,
     transaction?: Transaction
   ): Promise<CreditFacility> {
-    const facility = await this.getFacilityById(facilityId);
+    // Locked, so a drawdown cannot be funded against the commitment while it changes.
+    const facility = transaction
+      ? await lockFacility(facilityId, transaction)
+      : await this.getFacilityById(facilityId);
+
+    const changes: Record<string, any> = { ...updates };
+    const effective = toDay(facility.effectiveDate);
+    const movesEffectiveDate = !!updates.effectiveDate && toDay(updates.effectiveDate) !== effective;
+    if (movesEffectiveDate && await hasActivity(facility.id, transaction)) {
+      throw new AppError('The effective date cannot change once money has been drawn or repaid', 400);
+    }
+    const history = facility.termsHistory?.length ? facility.termsHistory : [termsOf(facility, effective)];
 
     // If updating total commitment, recalculate available amount
     if (updates.totalCommitment) {
       const newTotalCommitment = new Decimal(updates.totalCommitment);
       const currentOutstanding = facility.getOutstandingBalanceDecimal();
-      const newAvailable = newTotalCommitment.minus(currentOutstanding);
-      
-      updates.availableAmount = newAvailable.toString();
+      if (newTotalCommitment.lessThan(currentOutstanding)) {
+        throw new AppError(`Total commitment cannot be below the outstanding balance of ${currentOutstanding.toFixed(2)}`, 400);
+      }
+      changes.availableAmount = newTotalCommitment.minus(currentOutstanding).toFixed(2);
+
+      // An increase is charged the upfront fee on the increase only.
+      const increase = newTotalCommitment.minus(facility.getTotalCommitmentDecimal());
+      if (increase.greaterThan(0)) {
+        const rate = updates.upfrontFeeRate ?? facility.upfrontFeeRate;
+        changes.upfrontFees = [...(facility.upfrontFees || []), ...upfrontFeeCharge(rate, increase, new Date(), 'increase')];
+      }
     }
 
-    await facility.update(updates, { transaction });
-    await facility.reload();
+    await facility.update(changes, { transaction });
+    // Read inside the caller's transaction; it has not committed yet.
+    await facility.reload({ transaction });
+    await facility.update({
+      termsHistory: movesEffectiveDate
+        ? [termsOf(facility, toDay(facility.effectiveDate))]
+        : amendTerms(history, termsOf(facility, toDay(new Date()))),
+    }, { transaction });
 
     // Send notification for significant changes
     if (updates.facilityStatus || updates.totalCommitment || updates.maturityDate) {
@@ -170,10 +221,12 @@ export class CreditFacilityService {
   /**
    * Get facility by ID with related data
    */
-  async getFacilityById(facilityId: string): Promise<CreditFacility> {
-    const facility = await CreditFacility.findByPk(facilityId);
+  async getFacilityById(facilityId: number): Promise<CreditFacility> {
+    const facility = await CreditFacility.findByPk(facilityId, {
+      include: [{ model: Fund, as: 'fund', attributes: ['id', 'name', 'code'] }],
+    });
     if (!facility) {
-      throw new Error(`Credit facility with ID ${facilityId} not found`);
+      throw new AppError(`Credit facility ${facilityId} not found`, 404);
     }
     return facility;
   }
@@ -181,7 +234,18 @@ export class CreditFacilityService {
   /**
    * Get all facilities for a fund
    */
-  async getFacilitiesByFund(fundId: string): Promise<CreditFacility[]> {
+  /**
+   * List facilities, optionally for one fund, with the fund's name and code.
+   */
+  async listFacilities(fundId?: number): Promise<CreditFacility[]> {
+    return await CreditFacility.findAll({
+      where: fundId ? { fundId } : {},
+      include: [{ model: Fund, as: 'fund', attributes: ['id', 'name', 'code'] }],
+      order: [['createdAt', 'DESC']],
+    });
+  }
+
+  async getFacilitiesByFund(fundId: number): Promise<CreditFacility[]> {
     return await CreditFacility.findAll({
       where: { fundId },
       order: [['createdAt', 'DESC']],
@@ -191,7 +255,7 @@ export class CreditFacilityService {
   /**
    * Get facility utilization summary
    */
-  async getFacilityUtilization(facilityId: string): Promise<FacilityUtilizationSummary> {
+  async getFacilityUtilization(facilityId: number): Promise<FacilityUtilizationSummary> {
     const facility = await this.getFacilityById(facilityId);
     
     const totalCommitment = facility.getTotalCommitmentDecimal();
@@ -234,7 +298,7 @@ export class CreditFacilityService {
   /**
    * Calculate current interest and fees for a facility
    */
-  async calculateCurrentInterestAndFees(facilityId: string, asOfDate: Date = new Date()): Promise<{
+  async calculateCurrentInterestAndFees(facilityId: number, asOfDate: Date = new Date()): Promise<{
     dailyInterest: Decimal;
     commitmentFee: Decimal;
     utilizationFee: Decimal;
@@ -249,7 +313,7 @@ export class CreditFacilityService {
     let utilizationFee = new Decimal(0);
     if (facility.utilizationFeeRate) {
       const outstanding = facility.getOutstandingBalanceDecimal();
-      const annualRate = facility.getUtilizationFeeRateDecimal().dividedBy(100);
+      const annualRate = facility.getUtilizationFeeRateDecimal();
       const dailyRate = annualRate.dividedBy(365);
       utilizationFee = outstanding.times(dailyRate);
     }
@@ -265,54 +329,10 @@ export class CreditFacilityService {
   }
 
   /**
-   * Update facility balances after drawdown
-   */
-  async updateBalancesAfterDrawdown(
-    facilityId: string,
-    drawdownAmount: Decimal,
-    transaction?: Transaction
-  ): Promise<void> {
-    const facility = await this.getFacilityById(facilityId);
-    
-    const currentOutstanding = facility.getOutstandingBalanceDecimal();
-    const totalCommitment = facility.getTotalCommitmentDecimal();
-    
-    const newOutstanding = currentOutstanding.plus(drawdownAmount);
-    const newAvailable = totalCommitment.minus(newOutstanding);
-
-    await facility.update({
-      outstandingBalance: newOutstanding.toString(),
-      availableAmount: newAvailable.toString(),
-    }, { transaction });
-  }
-
-  /**
-   * Update facility balances after paydown
-   */
-  async updateBalancesAfterPaydown(
-    facilityId: string,
-    principalAmount: Decimal,
-    transaction?: Transaction
-  ): Promise<void> {
-    const facility = await this.getFacilityById(facilityId);
-    
-    const currentOutstanding = facility.getOutstandingBalanceDecimal();
-    const totalCommitment = facility.getTotalCommitmentDecimal();
-    
-    const newOutstanding = currentOutstanding.minus(principalAmount);
-    const newAvailable = totalCommitment.minus(newOutstanding);
-
-    await facility.update({
-      outstandingBalance: newOutstanding.toString(),
-      availableAmount: newAvailable.toString(),
-    }, { transaction });
-  }
-
-  /**
    * Update borrowing base limit
    */
   async updateBorrowingBaseLimit(
-    facilityId: string,
+    facilityId: number,
     newLimit: Decimal,
     transaction?: Transaction
   ): Promise<void> {
@@ -343,7 +363,7 @@ export class CreditFacilityService {
   /**
    * Get credit metrics for a fund
    */
-  async getCreditMetrics(fundId: string): Promise<CreditMetrics> {
+  async getCreditMetrics(fundId: number): Promise<CreditMetrics> {
     const facilities = await this.getFacilitiesByFund(fundId);
     
     const totalCommitment = facilities.reduce(
@@ -392,10 +412,11 @@ export class CreditFacilityService {
     const recentDrawdowns = await CreditDrawdown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -404,10 +425,11 @@ export class CreditFacilityService {
     const recentPaydowns = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -418,11 +440,12 @@ export class CreditFacilityService {
     const overduePayments = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
         status: 'pending',
-        paymentDate: { $lt: today }
+        paymentDate: { [Op.lt]: today }
       },
     });
 
@@ -447,12 +470,14 @@ export class CreditFacilityService {
    * Terminate a credit facility
    */
   async terminateFacility(
-    facilityId: string,
+    facilityId: number,
     terminationDate: Date,
     reason?: string,
     transaction?: Transaction
   ): Promise<CreditFacility> {
-    const facility = await this.getFacilityById(facilityId);
+    const facility = transaction
+      ? await lockFacility(facilityId, transaction)
+      : await this.getFacilityById(facilityId);
     
     // Check if facility can be terminated
     const currentOutstanding = facility.getOutstandingBalanceDecimal();
@@ -487,7 +512,7 @@ export class CreditFacilityService {
   /**
    * Get facilities requiring attention (near maturity, covenant violations, etc.)
    */
-  async getFacilitiesRequiringAttention(fundId?: string): Promise<{
+  async getFacilitiesRequiringAttention(fundId?: number): Promise<{
     nearMaturity: CreditFacility[];
     overdue: CreditFacility[];
     covenantViolations: CreditFacility[];

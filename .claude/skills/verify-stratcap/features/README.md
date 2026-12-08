@@ -19,8 +19,6 @@ Observed 2026-12-08 on branch `fix/forms`. A journey below failing **in the way 
 
 | Journey | What happens |
 |---|---|
-| Create a credit facility | `400 [DecimalError] Invalid argument: undefined`: the form's fields do not match the API, and the database has no credit facility tables |
-| Credit facility list, drawdown, paydown | `404` on the list, `Loading...` forever on drawdown and paydown |
 | Create a fee calculation | `writes: none`: the form never calls the API, then navigates as if it saved |
 
 Every other create and edit journey in this map passes.

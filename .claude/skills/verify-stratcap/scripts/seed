@@ -30,6 +30,8 @@ const GL_ACCOUNTS = [
   { accountNumber: '6100', accountName: 'Audit Fees', accountType: 'expense', category: 'operating_expenses', allowsDirectPosting: true },
   { accountNumber: '2100', accountName: 'Accrued Expenses', accountType: 'liability', category: 'current_liabilities', allowsDirectPosting: true },
 ];
+// One subscription line on AGF1. Rates are fractions: 0.0655 is 6.55%.
+const CREDIT_FACILITY = { fundCode: 'AGF1', facilityName: 'Aurora Sub Line', lender: 'First Harbor Bank', facilityType: 'subscription_line', totalCommitment: '50000000', rateType: 'floating', benchmarkRate: 'SOFR', margin: '0.0225', interestRate: '0.0655', commitmentFeeRate: '0.0025', upfrontFeeRate: '0.0025', effectiveDate: '2026-01-15', maturityDate: '2029-01-15' };
 // Items of a list answer: `data` is the list for funds and families, and `{ investors, pagination }` for investors.
 const list = (body) => {
   const data = L.json(body).data;
@@ -122,6 +124,18 @@ const list = (body) => {
     const created = L.json(r.body).data;
     if (r.status >= 400 || !created) { blocked++; show(`blocked GL account        ${account.accountNumber}  HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
     else show(`created GL account        ${created.id}  ${account.accountNumber}  ${account.accountName}`);
+  }
+
+  const cfFund = funds.find((f) => f.code === CREDIT_FACILITY.fundCode);
+  const cfExisting = list((await L.apiCall(runDir, s, 'GET', '/api/credit-facilities')).body).find((f) => f.facilityName === CREDIT_FACILITY.facilityName);
+  if (cfExisting) show(`exists  credit facility   ${cfExisting.id}  ${CREDIT_FACILITY.facilityName}`);
+  else if (!cfFund) { blocked++; show(`skipped credit facility   (no fund ${CREDIT_FACILITY.fundCode})`); }
+  else {
+    const { fundCode, ...body } = CREDIT_FACILITY;
+    const r = await L.apiCall(runDir, s, 'POST', '/api/credit-facilities', { ...body, fundId: cfFund.id });
+    const created = L.json(r.body).data;
+    if (r.status >= 400 || !created) { blocked++; show(`blocked credit facility   HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
+    else show(`created credit facility   ${created.id}  ${CREDIT_FACILITY.facilityName}`);
   }
 
   L.log(runDir, 'seed', lines.join('\n'), blocked ? 1 : 0);

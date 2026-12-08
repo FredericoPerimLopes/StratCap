@@ -27,6 +27,16 @@ import GlobalEntity from './GlobalEntity';
 import AuditLog from './AuditLog';
 import NotificationQueue from './NotificationQueue';
 import SystemConfiguration from './SystemConfiguration';
+import { CreditFacility, initCreditFacility } from './CreditFacility';
+import { CreditDrawdown, initCreditDrawdown } from './CreditDrawdown';
+import { CreditPaydown, initCreditPaydown } from './CreditPaydown';
+import { BorrowingBase, initBorrowingBase } from './BorrowingBase';
+
+// The credit models define their columns in init functions rather than at import.
+initCreditFacility(sequelize);
+initCreditDrawdown(sequelize);
+initCreditPaydown(sequelize);
+initBorrowingBase(sequelize);
 
 const models = {
   User,
@@ -57,6 +67,10 @@ const models = {
   GlobalEntity,
   AuditLog,
   NotificationQueue,
+  CreditFacility,
+  CreditDrawdown,
+  CreditPaydown,
+  BorrowingBase,
 };
 
 // Initialize associations
@@ -65,6 +79,22 @@ Object.values(models).forEach((model: any) => {
     model.associate(models);
   }
 });
+
+// Credit facilities. Aliases match the includes in the credit services. Deletes are
+// restricted: a fund or facility with credit history must not take that history with it.
+const restrict = { onDelete: 'RESTRICT', onUpdate: 'CASCADE' } as const;
+Fund.hasMany(CreditFacility, { foreignKey: 'fundId', as: 'creditFacilities', ...restrict });
+CreditFacility.belongsTo(Fund, { foreignKey: 'fundId', as: 'fund', ...restrict });
+for (const [child, as] of [[CreditDrawdown, 'drawdowns'], [CreditPaydown, 'paydowns'], [BorrowingBase, 'borrowingBases']] as const) {
+  CreditFacility.hasMany(child as any, { foreignKey: 'facilityId', as, ...restrict });
+  (child as any).belongsTo(CreditFacility, { foreignKey: 'facilityId', as: 'facility', ...restrict });
+}
+CreditDrawdown.belongsTo(User, { foreignKey: 'requestedBy', as: 'requestedByUser' });
+CreditDrawdown.belongsTo(User, { foreignKey: 'approvedBy', as: 'approvedByUser' });
+CreditPaydown.belongsTo(User, { foreignKey: 'initiatedBy', as: 'initiatedByUser' });
+CreditPaydown.belongsTo(User, { foreignKey: 'processedBy', as: 'processedByUser' });
+BorrowingBase.belongsTo(User, { foreignKey: 'calculatedBy', as: 'calculatedByUser' });
+BorrowingBase.belongsTo(User, { foreignKey: 'approvedBy', as: 'approvedByUser' });
 
 export {
   sequelize,
@@ -93,6 +123,10 @@ export {
   AuditLog,
   NotificationQueue,
   SystemConfiguration,
+  CreditFacility,
+  CreditDrawdown,
+  CreditPaydown,
+  BorrowingBase,
 };
 
 export default models;

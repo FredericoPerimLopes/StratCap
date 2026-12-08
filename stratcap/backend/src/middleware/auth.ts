@@ -126,16 +126,23 @@ export const protect = async (
   }
 };
 
+// Routes name job roles (fund_manager, credit_admin, accountant) that User.role cannot hold.
+// Each stored role grants the route roles below. admin passes every check.
+const ROLE_GRANTS: Record<string, string[]> = {
+  manager: ['manager', 'fund_manager', 'credit_admin', 'accountant', 'analyst', 'viewer'],
+  analyst: ['analyst', 'viewer'],
+  viewer: ['viewer'],
+};
+const passes = (role: string, allowed: string[]): boolean =>
+  role === 'admin' || (ROLE_GRANTS[role] ?? [role]).some((granted) => allowed.includes(granted));
+
 export const authorize = (...roles: string[]) => {
   return (req: AuthRequest, _res: Response, next: NextFunction): void => {
     if (!req.user) {
       return next(new AppError('User not authenticated', 401));
     }
 
-    // admin is the top role and passes every check. Several routes list roles that
-    // User.role cannot hold (fund_manager, accountant, credit_admin), so without this
-    // no user could reach them.
-    if (req.user.role !== 'admin' && !roles.includes(req.user.role)) {
+    if (!passes(req.user.role, roles)) {
       return next(
         new AppError('You do not have permission to perform this action', 403)
       );
