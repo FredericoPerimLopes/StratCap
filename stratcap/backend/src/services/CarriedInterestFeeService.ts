@@ -173,18 +173,8 @@ class CarriedInterestFeeService {
     const investments = await Investment.findAll({
       where: {
         fundId,
-        createdAt: { [Op.lte]: asOfDate },
+        investmentDate: { [Op.lte]: asOfDate },
       },
-      include: [
-        {
-          model: CapitalActivity,
-          as: 'capitalActivities',
-          where: {
-            activityDate: { [Op.lte]: asOfDate },
-          },
-          required: false,
-        },
-      ],
     });
 
     let totalInvested = new Decimal(0);
@@ -221,32 +211,17 @@ class CarriedInterestFeeService {
     investment: Investment,
     asOfDate: Date
   ): Promise<InvestmentPerformance> {
-    const capitalActivities = await CapitalActivity.findAll({
-      where: {
-        fundId: investment.id,
-        eventDate: { [Op.lte]: asOfDate },
-      },
-      order: [['eventDate', 'ASC']],
-    });
+    // Capital activities belong to the fund, not to individual investments,
+    // so performance comes from the investment's own financial columns.
+    const totalInvested = new Decimal(investment.initialCost || '0');
+    const totalRealized = new Decimal(investment.realizedValue || '0');
+    const unrealizedValue = new Decimal(investment.unrealizedValue || '0');
 
-    let totalInvested = new Decimal(0);
-    let totalRealized = new Decimal(0);
-
-    for (const activity of capitalActivities) {
-      if (activity.eventType === 'capital_call') {
-        totalInvested = totalInvested.plus(new Decimal(activity.totalAmount));
-      } else if (activity.eventType === 'distribution') {
-        totalRealized = totalRealized.plus(new Decimal(activity.totalAmount));
-      }
-    }
-
-    // Get current unrealized value (this would typically come from valuation data)
-    const unrealizedValue = new Decimal(investment.currentValue || '0');
     const totalReturn = totalRealized.plus(unrealizedValue);
     const returnMultiple = totalInvested.isZero() ? new Decimal(0) : totalReturn.dividedBy(totalInvested);
 
-    // Calculate IRR (simplified calculation - in practice would use XIRR)
-    const irr = this.calculateSimpleIRR(capitalActivities, unrealizedValue, asOfDate);
+    // Simple annualized IRR: one outflow at the investment date, one inflow at the as-of date.
+    const irr = this.calculateSimpleIRR(investment, totalReturn, asOfDate);
 
     return {
       investment,
@@ -268,12 +243,14 @@ class CarriedInterestFeeService {
       throw new Error(`Fund with ID ${fundId} not found`);
     }
 
-    // Get all capital calls (investor contributions)
+    // Get all capital calls (investor contributions). Only calls that were
+    // approved or completed are money in; drafts accrue nothing.
     const capitalCalls = await CapitalActivity.findAll({
       where: {
         fundId,
         eventType: ['capital_call'],
         eventDate: { [Op.lte]: asOfDate },
+        status: { [Op.in]: ['approved', 'completed'] },
       },
       order: [['eventDate', 'ASC']],
     });
@@ -294,45 +271,28 @@ class CarriedInterestFeeService {
   }
 
   /**
-   * Calculate simple IRR (basic approximation)
+   * Simple annualized IRR: (totalReturn / invested)^(365/days) - 1
    */
   private calculateSimpleIRR(
-    capitalActivities: CapitalActivity[],
-    unrealizedValue: Decimal,
+    investment: Investment,
+    totalReturn: Decimal,
     asOfDate: Date
   ): Decimal {
-    if (capitalActivities.length === 0) {
+    const invested = new Decimal(investment.initialCost || '0');
+    if (invested.lte(0) || totalReturn.lte(0)) {
       return new Decimal(0);
     }
 
-    let totalInvested = new Decimal(0);
-    let totalRealized = new Decimal(0);
-    let weightedDays = new Decimal(0);
-
-    for (const activity of capitalActivities) {
-      const days = this.calculateDaysBetween(activity.eventDate, asOfDate);
-      
-      if (activity.eventType === 'capital_call') {
-        totalInvested = totalInvested.plus(new Decimal(activity.totalAmount));
-        weightedDays = weightedDays.plus(new Decimal(days).times(new Decimal(activity.totalAmount)));
-      } else if (activity.eventType === 'distribution') {
-        totalRealized = totalRealized.plus(new Decimal(activity.totalAmount));
-      }
-    }
-
-    if (totalInvested.isZero()) {
+    const days = this.calculateDaysBetween(investment.investmentDate, asOfDate);
+    if (days <= 0) {
       return new Decimal(0);
     }
 
-    const averageDays = weightedDays.dividedBy(totalInvested);
-    const totalValue = totalRealized.plus(unrealizedValue);
-    const returnMultiple = totalValue.dividedBy(totalInvested);
-    
-    // Simple annualized return approximation
-    const years = averageDays.dividedBy(365);
-    const irr = years.isZero() ? new Decimal(0) : returnMultiple.pow(new Decimal(1).dividedBy(years)).minus(1);
+    const years = new Decimal(days).dividedBy(365);
+    const returnMultiple = totalReturn.dividedBy(invested);
+    const irr = returnMultiple.pow(new Decimal(1).dividedBy(years)).minus(1);
 
-    return irr;
+    return irr.isFinite() ? irr : new Decimal(0);
   }
 
   /**

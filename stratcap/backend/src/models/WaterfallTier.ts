@@ -142,7 +142,8 @@ WaterfallTier.init(
       allowNull: false,
     },
     lpAllocation: {
-      type: DataTypes.DECIMAL(5, 4),
+      // Percentages (0-100), so 5,4 (max 9.9999) overflows on 100.
+      type: DataTypes.DECIMAL(7, 4),
       allowNull: false,
       get() {
         const value = this.getDataValue('lpAllocation');
@@ -150,7 +151,8 @@ WaterfallTier.init(
       },
     },
     gpAllocation: {
-      type: DataTypes.DECIMAL(5, 4),
+      // Percentages (0-100), so 5,4 (max 9.9999) overflows on 100.
+      type: DataTypes.DECIMAL(7, 4),
       allowNull: false,
       get() {
         const value = this.getDataValue('gpAllocation');

@@ -192,11 +192,12 @@ class ManagementFeeService {
     let basisAmount: Decimal;
 
     if (basisType === 'commitments') {
-      // Calculate total commitments as of date
+      // Total commitments as of date: those dated on or before the date,
+      // regardless of when the row was entered into the system.
       const commitments = await Commitment.findAll({
         where: {
           fundId,
-          createdAt: { [Op.lte]: asOfDate },
+          commitmentDate: { [Op.lte]: asOfDate },
         },
       });
 
@@ -281,11 +282,12 @@ class ManagementFeeService {
   }
 
   /**
-   * Calculate number of days in period
+   * Calculate number of days in period, inclusive of both the start and end
+   * dates: July 1 to September 30 is 92 days, a full year is 365.
    */
   private calculatePeriodDays(startDate: Date, endDate: Date): number {
     const timeDiff = endDate.getTime() - startDate.getTime();
-    return Math.ceil(timeDiff / (1000 * 3600 * 24));
+    return Math.ceil(timeDiff / (1000 * 3600 * 24)) + 1;
   }
 
   /**

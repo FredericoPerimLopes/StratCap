@@ -10,8 +10,9 @@
 | Credit facilities | [credit-facilities.md](credit-facilities.md) |
 | Fee management | [fee-management.md](fee-management.md) |
 | General ledger | [general-ledger.md](general-ledger.md) |
+| Waterfall | [waterfall.md](waterfall.md) |
 
-Not mapped yet: commitments, waterfall, global entities, data analysis, documents, reports, configuration.
+Not mapped yet: commitments, global entities, data analysis, documents, reports, configuration.
 
 ## Known failures
 

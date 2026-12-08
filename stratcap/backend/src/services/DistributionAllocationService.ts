@@ -388,7 +388,8 @@ class DistributionAllocationService {
       case 'carried_interest':
         return party === 'gp' ? 'carried_interest' : 'capital_gains';
       case 'distribution':
-        return 'capital_gains';
+        // The plain distribution tier is Return of Capital in the waterfall.
+        return 'return_of_capital';
       case 'promote':
         return party === 'gp' ? 'carried_interest' : 'capital_gains';
       default:

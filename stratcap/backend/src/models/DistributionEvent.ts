@@ -158,7 +158,8 @@ DistributionEvent.init(
       },
     },
     percentageOfTotal: {
-      type: DataTypes.DECIMAL(8, 6),
+      // Holds a percentage (0-100); a sole investor is exactly 100, which (8,6) cannot store.
+      type: DataTypes.DECIMAL(9, 6),
       allowNull: false,
       get() {
         const value = this.getDataValue('percentageOfTotal');
@@ -178,7 +179,8 @@ DistributionEvent.init(
       allowNull: false,
     },
     allocationPercentage: {
-      type: DataTypes.DECIMAL(8, 6),
+      // Holds a percentage (0-100); a sole investor is exactly 100, which (8,6) cannot store.
+      type: DataTypes.DECIMAL(9, 6),
       allowNull: false,
       get() {
         const value = this.getDataValue('allocationPercentage');
