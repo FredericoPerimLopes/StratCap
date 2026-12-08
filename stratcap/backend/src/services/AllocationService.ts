@@ -4,6 +4,8 @@ import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
 import CapitalActivity from '../models/CapitalActivity';
+import LedgerTransaction from '../models/Transaction';
+import WaterfallCalculation from '../models/WaterfallCalculation';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import sequelize from '../db/database';
@@ -242,6 +244,26 @@ class AllocationService {
       } else if (activity.eventType === 'distribution') {
         await DistributionAllocation.update({ status: 'cancelled' }, options);
       }
+    });
+  }
+
+  /** Remove an activity that never took effect: not approved, and no money recorded. */
+  async deleteCapitalActivity(id: number): Promise<void> {
+    await sequelize.transaction(async (transaction) => {
+      const { activity, allocations } = await this.lockActivity(id, transaction);
+      if (activity.status === 'approved' || activity.status === 'completed') {
+        throw new AppError(`This activity is ${activity.status}. Only a draft, pending or cancelled one can be deleted.`, 400);
+      }
+      if (allocations.some((a) => a.status === 'paid' || a.status === 'partial')) {
+        throw new AppError('Money has been recorded against this activity, so it cannot be deleted', 400);
+      }
+      const options = { where: { capitalActivityId: id }, transaction };
+      if ((await LedgerTransaction.count(options)) || (await WaterfallCalculation.count(options))) {
+        throw new AppError('Transactions or waterfall calculations are linked to this activity, so it cannot be deleted', 400);
+      }
+      await CapitalAllocation.destroy(options);
+      await DistributionAllocation.destroy(options);
+      await activity.destroy({ transaction });
     });
   }
 

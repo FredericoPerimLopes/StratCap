@@ -348,4 +348,17 @@ router.post(
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
 
+
+/**
+ * @route DELETE /api/capital-activities/:id
+ * @desc Delete a draft, pending or cancelled activity with no money recorded
+ * @access Private
+ */
+router.delete(
+  '/capital-activities/:id',
+  protect,
+  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
+  capitalActivityController.deleteCapitalActivity.bind(capitalActivityController)
+);
+
 export default router;

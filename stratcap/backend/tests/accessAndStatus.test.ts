@@ -93,4 +93,30 @@ describe('capital call status', () => {
     expect(((await allocation.reload()) as any).status).toBe('waived');
     await pay(allocation.id, '1000').expect(400);
   });
+
+  it('deletes only an activity that never took effect', async () => {
+    const { activity, allocation } = await call('CC-DELETE');
+    const path = `/api/capital-activities/${activity.id}`;
+    const remove = () => request(app).delete(path).set('Authorization', bearer.admin);
+    await request(app).delete(path).set('Authorization', bearer.viewer).expect(403);
+    await remove().expect(400); // approved
+    await send('put', `/capital-activities/${activity.id}/cancel`).expect(200);
+    await remove().expect(200);
+    expect(await CapitalActivity.findByPk(activity.id)).toBeNull();
+    expect(await CapitalAllocation.findByPk(allocation.id)).toBeNull();
+    await remove().expect(404);
+  });
+});
+
+describe('entity directory', () => {
+  it('totals each investor across funds', async () => {
+    const reply = await request(app).get('/api/global-entities/directory').set('Authorization', bearer.viewer).expect(200);
+    expect(reply.body.data).toEqual([
+      expect.objectContaining({
+        name: 'I',
+        entityType: 'institution',
+        relationshipSummary: expect.objectContaining({ totalCommitments: '100000.00', activeFunds: expect.any(Number) }),
+      }),
+    ]);
+  });
 });

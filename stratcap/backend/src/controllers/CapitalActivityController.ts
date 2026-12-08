@@ -470,6 +470,21 @@ class CapitalActivityController {
   }
 
   /**
+   * Delete a capital activity that never took effect
+   */
+  async deleteCapitalActivity(req: Request, res: Response) {
+    try {
+      await this.allocationService.deleteCapitalActivity(parseInt(req.params.id));
+      return res.json({ message: 'Capital activity deleted successfully' });
+    } catch (error) {
+      console.error('Error deleting capital activity:', error);
+      return res.status(statusOf(error)).json({ 
+        error: error instanceof Error ? error.message : 'Failed to delete activity' 
+      });
+    }
+  }
+
+  /**
    * Cancel a capital activity
    */
   async cancelCapitalActivity(req: Request, res: Response) {

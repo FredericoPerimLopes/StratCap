@@ -235,6 +235,7 @@ const CapitalActivityList: React.FC = () => {
   };
 
   const handleDelete = async (id: number) => {
+    setNotice(null);
     try {
       await capitalActivityAPI.delete(id);
       setActivities(activities.filter(a => a.id !== id));
@@ -243,10 +244,11 @@ const CapitalActivityList: React.FC = () => {
         newSet.delete(id);
         return newSet;
       });
-      setShowDeleteModal(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to delete capital activity:', error);
+      setNotice(error.response?.data?.error ?? 'Failed to delete capital activity');
     }
+    setShowDeleteModal(null);
   };
 
   const handleSelectAll = (checked: boolean) => {
@@ -271,19 +273,20 @@ const CapitalActivityList: React.FC = () => {
     if (selectedItems.size === 0) return;
     
     setProcessing(true);
-    try {
-      const deletePromises = Array.from(selectedItems).map(id => 
-        capitalActivityAPI.delete(id)
-      );
-      
-      await Promise.all(deletePromises);
-      setActivities(activities.filter(a => !selectedItems.has(a.id)));
-      setSelectedItems(new Set());
-    } catch (error) {
-      console.error('Failed to delete capital activities:', error);
-    } finally {
-      setProcessing(false);
-    }
+    setNotice(null);
+    const ids = Array.from(selectedItems);
+    const results = await Promise.allSettled(ids.map(id => capitalActivityAPI.delete(id)));
+    const deleted = new Set(ids.filter((_, i) => results[i].status === 'fulfilled'));
+
+    setActivities(activities.filter(a => !deleted.has(a.id)));
+    const refusals = results.flatMap((result, i) => {
+      if (result.status === 'fulfilled') return [];
+      const name = activities.find(a => a.id === ids[i])?.eventNumber;
+      return [`${name}: ${result.reason.response?.data?.error ?? result.reason.message}`];
+    });
+    if (refusals.length) setNotice(refusals.join('. '));
+    setSelectedItems(new Set());
+    setProcessing(false);
   };
   
   const handleBulkStatusChange = async (newStatus: 'approved' | 'completed' | 'cancelled') => {
