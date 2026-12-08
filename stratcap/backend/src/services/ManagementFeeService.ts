@@ -6,6 +6,7 @@ import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import Fund from '../models/Fund';
 import Commitment from '../models/Commitment';
+import InvestorEntity from '../models/InvestorEntity';
 
 interface ManagementFeeCalculationParams {
   fundId: number;
@@ -14,6 +15,21 @@ interface ManagementFeeCalculationParams {
   basisType?: 'nav' | 'commitments' | 'invested_capital';
   customBasisAmount?: string;
   isAccrual?: boolean;
+}
+
+interface BasisSources {
+  kind: 'commitments' | 'fee_basis' | 'custom';
+  items: Array<{
+    label: string;
+    amount: string;
+    date?: string;
+    reference?: string;
+  }>;
+}
+
+interface BasisResult {
+  amount: Decimal;
+  sources: BasisSources;
 }
 
 interface ManagementFeeResult {
@@ -45,10 +61,17 @@ class ManagementFeeService {
       throw new Error(`Fund with ID ${fundId} not found`);
     }
 
-    // Determine the basis amount
-    const basisAmount = customBasisAmount 
-      ? new Decimal(customBasisAmount)
+    // Determine the basis amount, with the sources it was built from
+    const basis = customBasisAmount
+      ? {
+          amount: new Decimal(customBasisAmount),
+          sources: {
+            kind: 'custom' as const,
+            items: [{ label: 'Custom basis amount', amount: new Decimal(customBasisAmount).toString() }],
+          },
+        }
       : await this.getBasisAmount(fundId, basisType, periodEndDate);
+    const basisAmount = basis.amount;
 
     // Calculate gross management fee
     const feeRate = new Decimal(fund.managementFeeRate);
@@ -56,7 +79,8 @@ class ManagementFeeService {
     const annualizedRate = this.calculateAnnualizedRate(feeRate, periodDays);
     const grossFeeAmount = basisAmount.times(annualizedRate);
 
-    // Create fee calculation record
+    // Create fee calculation record. The trail is completed after offsets
+    // and waivers are applied, then stored with the record.
     const calculation = await FeeCalculation.create({
       fundId,
       periodStartDate,
@@ -79,13 +103,77 @@ class ManagementFeeService {
     });
 
     // Apply offsets and waivers
-    const { netAmount, totalOffsets, totalWaivers } = await this.applyOffsetsAndWaivers(
+    const { netAmount, totalOffsets, totalWaivers, offsetItems, waiverItems } = await this.applyOffsetsAndWaivers(
       calculation.id,
       grossFeeAmount
     );
 
-    // Update net fee amount
-    await calculation.update({ netFeeAmount: netAmount.toString() });
+    // The working: every number this fee rests on, with its formula and sources.
+    const trail = {
+      headline: 'net fee = (basis × annualized rate) − approved offsets − approved waivers',
+      inputs: {
+        fund: { id: fundId, name: fund.name, managementFeeRate: fund.managementFeeRate },
+        feeType: 'management',
+        period: {
+          startDate: periodStartDate.toISOString().split('T')[0],
+          endDate: periodEndDate.toISOString().split('T')[0],
+          dayCount: 'actual/365, inclusive of both period dates',
+        },
+      },
+      steps: [
+        {
+          label: 'Basis',
+          formula: basis.sources.kind === 'commitments'
+            ? 'sum of commitments dated on or before the period end'
+            : basis.sources.kind === 'custom'
+            ? 'custom basis amount provided at calculation time'
+            : `latest ${basisType} basis snapshot on or before the period end`,
+          result: basisAmount.toString(),
+          sources: basis.sources.items,
+        },
+        {
+          label: 'Period days',
+          formula: 'period end − period start + 1 (both dates inclusive)',
+          result: periodDays,
+        },
+        {
+          label: 'Annualized rate',
+          formula: `${feeRate.toString()} × ${periodDays} / 365`,
+          result: annualizedRate.toString(),
+        },
+        {
+          label: 'Gross fee',
+          formula: `${basisAmount.toString()} × ${annualizedRate.toString()}`,
+          result: grossFeeAmount.toString(),
+        },
+        {
+          label: 'Approved offsets',
+          formula: 'sum of approved fee offsets against this calculation',
+          result: totalOffsets.toString(),
+          sources: offsetItems,
+        },
+        {
+          label: 'Approved waivers',
+          formula: 'sum of approved active fee waivers against this calculation',
+          result: totalWaivers.toString(),
+          sources: waiverItems,
+        },
+        {
+          label: 'Net fee',
+          formula: 'gross fee − offsets − waivers (not below zero)',
+          result: netAmount.toString(),
+        },
+      ],
+    };
+
+    // Update net fee amount and store the trail
+    await calculation.update({
+      netFeeAmount: netAmount.toString(),
+      metadata: {
+        ...(calculation.metadata || {}),
+        trail,
+      },
+    });
 
     return {
       calculation,
@@ -182,15 +270,13 @@ class ManagementFeeService {
   }
 
   /**
-   * Get basis amount for fee calculation
+   * Get basis amount for fee calculation, with the sources it was built from
    */
   private async getBasisAmount(
     fundId: number,
     basisType: 'nav' | 'commitments' | 'invested_capital',
     asOfDate: Date
-  ): Promise<Decimal> {
-    let basisAmount: Decimal;
-
+  ): Promise<BasisResult> {
     if (basisType === 'commitments') {
       // Total commitments as of date: those dated on or before the date,
       // regardless of when the row was entered into the system.
@@ -199,24 +285,47 @@ class ManagementFeeService {
           fundId,
           commitmentDate: { [Op.lte]: asOfDate },
         },
+        include: [{ model: InvestorEntity, as: 'investorEntity' }],
       });
 
-      basisAmount = commitments.reduce(
+      const basisAmount = commitments.reduce(
         (sum, commitment) => sum.plus(new Decimal(commitment.commitmentAmount)),
         new Decimal(0)
       );
-    } else {
-      // Get from fee basis table
-      const feeBasis = await FeeBasis.getLatestBasis(fundId, basisType, asOfDate);
-      
-      if (!feeBasis) {
-        throw new Error(`No ${basisType} basis data found for fund ${fundId} as of ${asOfDate}`);
-      }
 
-      basisAmount = feeBasis.adjustedBasisAmountDecimal;
+      return {
+        amount: basisAmount,
+        sources: {
+          kind: 'commitments',
+          items: commitments.map((commitment) => ({
+            label: `Commitment ${commitment.id} — ${(commitment as any).investorEntity?.legalName || (commitment as any).investorEntity?.name || 'unknown investor'}`,
+            amount: commitment.commitmentAmount,
+            date: commitment.commitmentDate.toISOString().split('T')[0],
+          })),
+        },
+      };
     }
 
-    return basisAmount;
+    // Get from fee basis table
+    const feeBasis = await FeeBasis.getLatestBasis(fundId, basisType, asOfDate);
+
+    if (!feeBasis) {
+      throw new Error(`No ${basisType} basis data found for fund ${fundId} as of ${asOfDate}`);
+    }
+
+    return {
+      amount: feeBasis.adjustedBasisAmountDecimal,
+      sources: {
+        kind: 'fee_basis',
+        items: [
+          {
+            label: `${basisType} basis snapshot ${feeBasis.id}`,
+            amount: feeBasis.adjustedBasisAmountDecimal.toString(),
+            date: (feeBasis.asOfDate instanceof Date ? feeBasis.asOfDate : new Date(feeBasis.asOfDate)).toISOString().split('T')[0],
+          },
+        ],
+      },
+    };
   }
 
   /**
@@ -246,7 +355,13 @@ class ManagementFeeService {
   private async applyOffsetsAndWaivers(
     calculationId: number,
     grossAmount: Decimal
-  ): Promise<{ netAmount: Decimal; totalOffsets: Decimal; totalWaivers: Decimal }> {
+  ): Promise<{
+    netAmount: Decimal;
+    totalOffsets: Decimal;
+    totalWaivers: Decimal;
+    offsetItems: Array<{ label: string; amount: string }>;
+    waiverItems: Array<{ label: string; amount: string }>;
+  }> {
     const offsets = await FeeOffset.findAll({
       where: {
         feeCalculationId: calculationId,
@@ -278,6 +393,14 @@ class ManagementFeeService {
       netAmount: netAmount.isPositive() ? netAmount : new Decimal(0),
       totalOffsets,
       totalWaivers,
+      offsetItems: offsets.map((offset) => ({
+        label: `Offset ${offset.id} — ${offset.description || 'fee offset'}`,
+        amount: offset.offsetAmountDecimal.toString(),
+      })),
+      waiverItems: waivers.map((waiver) => ({
+        label: `Waiver ${waiver.id} — ${waiver.waiverType || 'fee waiver'}`,
+        amount: waiver.calculateWaiverAmount(grossAmount.toString()).toString(),
+      })),
     };
   }
 

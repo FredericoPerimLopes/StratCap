@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { feeAPI, fundAPI } from '../../services/api';
+import CalculationTrail, { CalculationTrailData } from './CalculationTrail';
 import {
   CalculatorIcon,
   CurrencyDollarIcon,
@@ -29,6 +31,8 @@ import {
 
 interface FeeCalculation {
   id: number;
+  fundId: number;
+  trail?: CalculationTrailData;
   fundName: string;
   feeType: 'management' | 'carried_interest' | 'other';
   periodStartDate: string;
@@ -58,6 +62,13 @@ interface FeePosting {
   };
 }
 
+// The quarter a calculation's period starts in, such as 2026-Q3, for the period filter.
+const periodOf = (calc: FeeCalculation) => {
+  const date = new Date(calc.periodStartDate);
+  if (Number.isNaN(date.getTime())) return 'unknown';
+  return `${date.getFullYear()}-Q${Math.floor(date.getMonth() / 3) + 1}`;
+};
+
 const FeeManagementDashboard: React.FC = () => {
   const [feeCalculations, setFeeCalculations] = useState<FeeCalculation[]>([]);
   const [feePostings, setFeePostings] = useState<FeePosting[]>([]);
@@ -65,7 +76,9 @@ const FeeManagementDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'calculations' | 'postings' | 'reports'>('dashboard');
-  const [selectedPeriod, setSelectedPeriod] = useState('2023-Q4');
+  const [selectedPeriod, setSelectedPeriod] = useState('all');
+  const [viewing, setViewing] = useState<FeeCalculation | null>(null);
+  const navigate = useNavigate();
   const [selectedFund, setSelectedFund] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [showCalculationModal, setShowCalculationModal] = useState(false);
@@ -90,24 +103,23 @@ const FeeManagementDashboard: React.FC = () => {
         for (const fund of fundsData.slice(0, 5)) { // Limit to first 5 funds for performance
           try {
             // Get fee calculations for this fund
-            const calcResponse = await feeAPI.getFeeCalculations(fund.id, {
-              startDate: '2023-01-01',
-              endDate: '2023-12-31'
-            });
+            const calcResponse = await feeAPI.getFeeCalculations(fund.id);
             
             const calculations = calcResponse.data.data || [];
             
             // Transform API data to match our interface
             const transformedCalcs: FeeCalculation[] = calculations.map((calc: any) => ({
               id: calc.id,
+              fundId: calc.fundId ?? fund.id,
+              trail: calc.metadata?.trail as CalculationTrailData | undefined,
               fundName: fund.name,
               feeType: calc.feeType || 'management',
               periodStartDate: calc.periodStartDate,
               periodEndDate: calc.periodEndDate,
               basisAmount: parseFloat(calc.basisAmount || '0'),
               feeRate: parseFloat(calc.feeRate || '0'),
-              grossFeeAmount: parseFloat(calc.grossAmount || '0'),
-              netFeeAmount: parseFloat(calc.netAmount || '0'),
+              grossFeeAmount: parseFloat(calc.grossFeeAmount || '0'),
+              netFeeAmount: parseFloat(calc.netFeeAmount || '0'),
               status: calc.status || 'calculated',
               isAccrual: calc.isAccrual || false,
               calculationDate: calc.calculatedAt || calc.createdAt,
@@ -214,37 +226,9 @@ const FeeManagementDashboard: React.FC = () => {
     setShowCalculationModal(true);
   };
   
-  const executeCalculation = async () => {
+  const executeCalculation = () => {
     setShowCalculationModal(false);
-    setLoading(true);
-    
-    try {
-      // Run calculations for all funds
-      const calculationPromises = funds.slice(0, 3).map(async (fund) => {
-        try {
-          return await feeAPI.calculateManagementFee(fund.id, {
-            periodStartDate: '2023-10-01',
-            periodEndDate: '2023-12-31',
-            basisType: 'commitments',
-            isAccrual: false
-          });
-        } catch (error) {
-          console.warn(`Failed to calculate fees for ${fund.name}:`, error);
-          return null;
-        }
-      });
-      
-      await Promise.allSettled(calculationPromises);
-      
-      // Refresh data after calculations
-      window.location.reload(); // Simple refresh for now
-      
-    } catch (error) {
-      console.error('Error running fee calculations:', error);
-      alert('Failed to run fee calculations');
-    } finally {
-      setLoading(false);
-    }
+    navigate('/fee-management/calculations/new');
   };
 
   const processPostings = async () => {
@@ -288,9 +272,8 @@ const FeeManagementDashboard: React.FC = () => {
     }
   };
   
-  const handleViewCalculation = (calculationId: number) => {
-    // Navigate to detailed view (placeholder for now)
-    alert(`View calculation details for ID: ${calculationId}`);
+  const handleViewCalculation = (calculation: FeeCalculation) => {
+    setViewing(calculation);
   };
   
   const handlePostCalculation = async (calculationId: number) => {
@@ -388,10 +371,12 @@ const FeeManagementDashboard: React.FC = () => {
     const matchesSearch = calc.fundName.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          calc.description?.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesFund = selectedFund === 'all' || calc.fundName === selectedFund;
-    return matchesSearch && matchesFund;
+    const matchesPeriod = selectedPeriod === 'all' || periodOf(calc) === selectedPeriod;
+    return matchesSearch && matchesFund && matchesPeriod;
   });
 
   const uniqueFunds = funds.map(fund => fund.name);
+  const periods = Array.from(new Set(feeCalculations.map(periodOf))).sort().reverse();
 
   if (loading) {
     return (
@@ -635,10 +620,10 @@ const FeeManagementDashboard: React.FC = () => {
                   onChange={(e) => setSelectedPeriod(e.target.value)}
                   className="block w-full sm:w-48 border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
                 >
-                  <option value="2023-Q4">Q4 2023</option>
-                  <option value="2023-Q3">Q3 2023</option>
-                  <option value="2023-Q2">Q2 2023</option>
-                  <option value="2023-Q1">Q1 2023</option>
+                  <option value="all">All Periods</option>
+                  {periods.map(period => (
+                    <option key={period} value={period}>{period}</option>
+                  ))}
                 </select>
               </div>
 
@@ -710,10 +695,10 @@ const FeeManagementDashboard: React.FC = () => {
                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                           <div className="flex justify-end space-x-2">
                             <button 
-                              onClick={() => handleViewCalculation(calculation.id)}
+                              onClick={() => handleViewCalculation(calculation)}
                               className="text-indigo-600 hover:text-indigo-900"
                             >
-                              View
+                              Working
                             </button>
                             {calculation.status === 'calculated' && (
                               <button 
@@ -874,6 +859,27 @@ const FeeManagementDashboard: React.FC = () => {
       </div>
 
       {/* Modals */}
+      {viewing && (
+        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
+          <div className="relative top-20 mx-auto p-5 border w-full max-w-2xl shadow-lg rounded-md bg-white">
+            <div className="mt-3">
+              <h3 className="text-lg font-medium text-gray-900">{viewing.fundName}</h3>
+              <p className="text-sm text-gray-500">{new Date(viewing.periodStartDate).toLocaleDateString()} to {new Date(viewing.periodEndDate).toLocaleDateString()}, {viewing.description}</p>
+              <div className="mt-4 max-h-[60vh] overflow-y-auto">
+                <CalculationTrail trail={viewing.trail as CalculationTrailData} />
+              </div>
+              <div className="flex justify-end pt-4">
+                <button
+                  onClick={() => setViewing(null)}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {showCalculationModal && (
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
           <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
@@ -881,7 +887,7 @@ const FeeManagementDashboard: React.FC = () => {
               <h3 className="text-lg font-medium text-gray-900">Run Fee Calculation</h3>
               <div className="mt-2 px-7 py-3">
                 <p className="text-sm text-gray-500">
-                  This will run fee calculations for all funds for the selected period.
+                  A calculation runs from the form, for one fund and one period, and keeps its working.
                 </p>
               </div>
               <div className="flex justify-center space-x-3 pt-4">
@@ -895,7 +901,7 @@ const FeeManagementDashboard: React.FC = () => {
                   onClick={executeCalculation}
                   className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
                 >
-                  Run Calculation
+                  Open the form
                 </button>
               </div>
             </div>

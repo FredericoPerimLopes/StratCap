@@ -46,18 +46,61 @@ class CarriedInterestFeeService {
 
     // Calculate fund performance
     const fundPerformance = await this.calculateFundPerformance(fundId, asOfDate);
-    
+
     // Calculate preferred return
-    const preferredReturn = await this.calculatePreferredReturn(fundId, asOfDate);
-    
+    const preferred = await this.calculatePreferredReturn(fundId, asOfDate);
+    const preferredReturn = preferred.amount;
+
     // Calculate excess returns
     const excessReturns = fundPerformance.totalReturn.minus(preferredReturn);
-    
+
     // Calculate carried interest
     const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const carriedInterestAmount = excessReturns.isPositive() 
+    const carriedInterestAmount = excessReturns.isPositive()
       ? excessReturns.times(carriedInterestRate)
       : new Decimal(0);
+
+    // The working: every number this calculation rests on, with its formula and sources.
+    const trail = {
+      headline: 'carried interest = (total returns − preferred return) × carried interest rate',
+      inputs: {
+        fund: { id: fundId, name: fund.name, carriedInterestRate: fund.carriedInterestRate },
+        feeType: 'carried_interest',
+        asOfDate: asOfDate.toISOString().split('T')[0],
+        method: useAccrualMethod ? 'accrual' : 'cash',
+      },
+      steps: [
+        {
+          label: 'Total returns',
+          formula: 'realized value + unrealized value of the fund\'s investments',
+          result: fundPerformance.totalReturn.toString(),
+          sources: fundPerformance.investments.map((p) => ({
+            label: `Investment ${p.investment.id} — ${p.investment.name}`,
+            amount: p.totalReturn.toString(),
+          })),
+        },
+        {
+          label: 'Preferred return',
+          formula: 'per approved capital call: amount × preferred return rate × days / 365',
+          result: preferredReturn.toString(),
+          sources: preferred.items.map((item) => ({
+            label: `${item.label} — ${item.amount} × ${fund.preferredReturnRate} × ${item.days}/365`,
+            amount: item.accrual,
+            date: item.date,
+          })),
+        },
+        {
+          label: 'Excess returns',
+          formula: 'total returns − preferred return',
+          result: excessReturns.toString(),
+        },
+        {
+          label: 'Carried interest',
+          formula: 'excess returns × carried interest rate (only when positive)',
+          result: carriedInterestAmount.toString(),
+        },
+      ],
+    };
 
     // Create fee calculation record
     const calculation = await FeeCalculation.create({
@@ -81,6 +124,7 @@ class CarriedInterestFeeService {
         distributionAmount: distributionAmount || '0',
         returnMultiple: fundPerformance.returnMultiple.toString(),
         investmentCount: fundPerformance.investments.length,
+        trail,
       },
     });
 
@@ -109,22 +153,70 @@ class CarriedInterestFeeService {
 
     // Get current fund performance
     const fundPerformance = await this.calculateFundPerformance(fundId, distributionDate);
-    
+
     // Add the distribution to total returns
     const distributionDecimal = new Decimal(distributionAmount);
     const totalReturnsWithDistribution = fundPerformance.totalReturn.plus(distributionDecimal);
-    
+
     // Calculate preferred return
-    const preferredReturn = await this.calculatePreferredReturn(fundId, distributionDate);
-    
+    const preferred = await this.calculatePreferredReturn(fundId, distributionDate);
+    const preferredReturn = preferred.amount;
+
     // Calculate excess returns
     const excessReturns = totalReturnsWithDistribution.minus(preferredReturn);
-    
+
     // Calculate carried interest
     const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const carriedInterestAmount = excessReturns.isPositive() 
+    const carriedInterestAmount = excessReturns.isPositive()
       ? excessReturns.times(carriedInterestRate)
       : new Decimal(0);
+
+    const trail = {
+      headline: 'carried interest on distribution = (total returns + distribution − preferred return) × carried interest rate',
+      inputs: {
+        fund: { id: fundId, name: fund.name, carriedInterestRate: fund.carriedInterestRate },
+        feeType: 'carried_interest',
+        asOfDate: distributionDate.toISOString().split('T')[0],
+        distributionAmount,
+        method: 'distribution_triggered',
+      },
+      steps: [
+        {
+          label: 'Total returns before this distribution',
+          formula: 'realized value + unrealized value of the fund\'s investments',
+          result: fundPerformance.totalReturn.toString(),
+          sources: fundPerformance.investments.map((p) => ({
+            label: `Investment ${p.investment.id} — ${p.investment.name}`,
+            amount: p.totalReturn.toString(),
+          })),
+        },
+        {
+          label: 'Total returns with this distribution',
+          formula: 'total returns + distribution amount',
+          result: totalReturnsWithDistribution.toString(),
+        },
+        {
+          label: 'Preferred return',
+          formula: 'per approved capital call: amount × preferred return rate × days / 365',
+          result: preferredReturn.toString(),
+          sources: preferred.items.map((item) => ({
+            label: `${item.label} — ${item.amount} × ${fund.preferredReturnRate} × ${item.days}/365`,
+            amount: item.accrual,
+            date: item.date,
+          })),
+        },
+        {
+          label: 'Excess returns',
+          formula: 'total returns with distribution − preferred return',
+          result: excessReturns.toString(),
+        },
+        {
+          label: 'Carried interest',
+          formula: 'excess returns × carried interest rate (only when positive)',
+          result: carriedInterestAmount.toString(),
+        },
+      ],
+    };
 
     // Create fee calculation record
     const calculation = await FeeCalculation.create({
@@ -146,6 +238,7 @@ class CarriedInterestFeeService {
         totalReturnsWithDistribution: totalReturnsWithDistribution.toString(),
         preferredReturn: preferredReturn.toString(),
         excessReturns: excessReturns.toString(),
+        trail,
       },
     });
 
@@ -235,9 +328,12 @@ class CarriedInterestFeeService {
   }
 
   /**
-   * Calculate preferred return for the fund
+   * Calculate preferred return for the fund, with the per-call working
    */
-  private async calculatePreferredReturn(fundId: number, asOfDate: Date): Promise<Decimal> {
+  private async calculatePreferredReturn(fundId: number, asOfDate: Date): Promise<{
+    amount: Decimal;
+    items: Array<{ label: string; amount: string; date: string; days: number; accrual: string }>;
+  }> {
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
       throw new Error(`Fund with ID ${fundId} not found`);
@@ -257,17 +353,25 @@ class CarriedInterestFeeService {
 
     const preferredReturnRate = new Decimal(fund.preferredReturnRate);
     let preferredReturn = new Decimal(0);
+    const items: Array<{ label: string; amount: string; date: string; days: number; accrual: string }> = [];
 
     for (const capitalCall of capitalCalls) {
       const capitalAmount = new Decimal(capitalCall.totalAmount);
       const daysInvested = this.calculateDaysBetween(capitalCall.eventDate, asOfDate);
       const yearlyReturn = capitalAmount.times(preferredReturnRate);
       const periodReturn = yearlyReturn.times(daysInvested).dividedBy(365);
-      
+
       preferredReturn = preferredReturn.plus(periodReturn);
+      items.push({
+        label: `Capital call ${capitalCall.eventNumber} (${capitalCall.status})`,
+        amount: capitalAmount.toString(),
+        date: capitalCall.eventDate.toISOString().split('T')[0],
+        days: daysInvested,
+        accrual: periodReturn.toString(),
+      });
     }
 
-    return preferredReturn;
+    return { amount: preferredReturn, items };
   }
 
   /**
@@ -347,7 +451,7 @@ class CarriedInterestFeeService {
 
     const distributions = new Decimal(totalDistributions);
     const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const preferredReturn = await this.calculatePreferredReturn(fundId, asOfDate);
+    const preferredReturn = (await this.calculatePreferredReturn(fundId, asOfDate)).amount;
 
     // After preferred return, GP gets catch-up until reaching carried interest percentage
     const excessOverPreferred = distributions.minus(preferredReturn);
