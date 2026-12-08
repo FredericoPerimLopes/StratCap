@@ -7,8 +7,9 @@ const fs = require('fs');
 const path = require('path');
 const L = require('./lib');
 
-const LISTS = ['/api/fund-families', '/api/funds', '/api/investors', '/api/commitments', '/api/capital-activities'];
-const TABLES = ['FundFamilies', 'Funds', 'InvestorEntities', 'InvestorClasses', 'Commitments', 'CapitalActivities', 'CapitalAllocations', 'Transactions', 'Users'];
+const LISTS = ['/api/fund-families', '/api/funds', '/api/investors', '/api/commitments', '/api/capital-activities', '/api/credit-facilities'];
+const TABLES = ['FundFamilies', 'Funds', 'InvestorEntities', 'InvestorClasses', 'Commitments', 'CapitalActivities', 'CapitalAllocations', 'Transactions', 'Users',
+  'WaterfallCalculations', 'WaterfallTiers', 'DistributionEvents', 'WaterfallScenarios', 'CreditFacilities', 'CreditDrawdowns', 'CreditPaydowns'];
 
 // List endpoints wrap their items differently (`data`, `data.funds`, `data.investors`); find the array.
 function items(body) {

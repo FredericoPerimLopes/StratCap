@@ -1,0 +1,32 @@
+#!/usr/bin/env node
+'use strict';
+// Reads the run's own database, as a second view of what the app reports. The session is read-only.
+//   sql "$RUN" 'select id, status from "CapitalActivities"'
+const path = require('path');
+const L = require('./lib');
+
+(async () => {
+  const runDir = L.runDir(process.argv[2]);
+  const text = process.argv[3];
+  if (!text) L.die('usage: sql "$RUN" \'select …\'   (table names are quoted: "Funds", columns are mostly snake_case)');
+  const state = L.readState(runDir);
+  const { Client } = require(path.join(L.WORK, 'node_modules', 'pg'));
+  const client = new Client({ host: state.pg.host, port: state.pg.port, user: state.pg.user, password: state.pg.password, database: state.pg.database });
+  let out;
+  let code = 0;
+  try {
+    await client.connect();
+    await client.query('set session characteristics as transaction read only');
+    const result = await client.query(text);
+    const rows = Array.isArray(result) ? result[result.length - 1].rows : result.rows;
+    out = `${rows.map((row) => JSON.stringify(row)).join('\n')}${rows.length ? '\n' : ''}(${rows.length} rows)`;
+  } catch (e) {
+    out = e.message;
+    code = 1;
+  } finally {
+    await client.end().catch(() => {});
+  }
+  console.log(out);
+  L.log(runDir, `sql ${text.replace(/\s+/g, ' ').slice(0, 400)}`, out.slice(0, 4000), code);
+  process.exit(code);
+})().catch((e) => L.die(`sql failed: ${e.message}`));

@@ -29,6 +29,8 @@ A user lists a fund's credit lines, creates one, edits it, and draws down or pay
 - A payment goes to fees, then interest, then principal. The upfront fee is not part of this: it is charged separately.
 - A change of rate or commitment applies from the day of the edit (`termsHistory`).
 - Funding and payment dates cannot be in the future, before the effective date, or before the latest funding or payment.
+- A backdated funding must also fit the commitment in force from that day on. Raising the commitment does not allow a larger draw dated before the raise.
+- A terminated facility refuses every edit and a second termination (`400`), and has no Edit button.
 
 ## Driving it with ui
 

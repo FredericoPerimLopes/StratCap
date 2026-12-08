@@ -1,0 +1,3 @@
+#!/bin/sh
+# Checks the credit facility balance rules. See ../SKILL.md.
+exec node "$(dirname "$0")/verify.mjs" "$@"

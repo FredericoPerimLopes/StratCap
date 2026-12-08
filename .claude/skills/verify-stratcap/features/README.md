@@ -11,18 +11,19 @@
 | Fee management | [fee-management.md](fee-management.md) |
 | General ledger | [general-ledger.md](general-ledger.md) |
 | Waterfall | [waterfall.md](waterfall.md) |
+| Scenarios | [scenarios.md](scenarios.md) |
 
 Not mapped yet: commitments, global entities, data analysis, documents, reports, configuration.
 
 ## Known failures
 
-Observed 2026-12-08 on branch `fix/forms`. A journey below failing **in the way described** is the known bug. Anything else is new.
+Seen 2026-12-08 on branch `feat/calculation-trails`. A journey below failing **in the way described** is the known bug. Anything else is new.
 
 | Journey | What happens |
 |---|---|
-| Create a fee calculation | `writes: none`: the form never calls the API, then navigates as if it saved |
+| **Complete** an approved activity on `/capital-activities` | The button posts to `/complete`, which is an alias for approve, so it answers 400 "must be in draft status". The page shows nothing |
 
-Every other create and edit journey in this map passes.
+The other journeys were last run on earlier branches; each feature file says what it expects.
 
 ## Numbers on screen that are not data
 

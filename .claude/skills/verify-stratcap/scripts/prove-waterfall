@@ -1,0 +1,400 @@
+#!/usr/bin/env node
+'use strict';
+// Checks every waterfall type against answers worked out by hand, on a launched and seeded run.
+//   prove-waterfall "$RUN"
+// Part 1 runs the scenario engine (POST /api/scenarios/run). Part 2 runs the fund waterfall
+// (POST /api/waterfall/calculate) on the seeded fund at 20% and 15% carry (putting 20% back), checks it
+// against the scenarios base case, and runs a second distribution after a recorded first one.
+// Exit 0 when every check passes, 1 when any fails, 2 when the run cannot be reached.
+const L = require('./lib');
+
+const runDir = L.runDir(process.argv[2]);
+const state = L.readState(runDir);
+const results = [];
+
+async function call(method, apiPath, body) {
+  const r = await L.apiCall(runDir, state, method, apiPath, body);
+  let json;
+  try { json = JSON.parse(r.body); } catch { json = undefined; }
+  L.log(runDir, `prove-waterfall ${method} ${apiPath}`, `HTTP ${r.status}`, r.status < 300 ? 0 : 1);
+  return { status: r.status, json, body: r.body };
+}
+
+const near = (actual, expected) => actual !== undefined && actual !== null && Math.abs(Number(actual) - expected) <= 0.011;
+function check(name, actual, expected, ok = near(actual, expected)) {
+  results.push({ name, ok, actual, expected });
+}
+
+const flow = (date, type, amount, deal) => ({ date, type, amount: String(amount), ...(deal ? { deal } : {}) });
+const terms = (hurdles, { style = 'european', compounding = 'simple' } = {}) => ({
+  style, compounding, hurdles: hurdles.map(([rate, carry, catchUp]) => ({ rate: String(rate), carry: String(carry), catchUp: String(catchUp) })),
+});
+
+async function scenario(label, t, cashFlows) {
+  const r = await call('POST', '/api/scenarios/run', { terms: t, cashFlows });
+  if (r.status !== 200) {
+    results.push({ name: `${label}: runs`, ok: false, actual: `HTTP ${r.status} ${r.body.slice(0, 200)}`, expected: 'HTTP 200' });
+    return null;
+  }
+  const d = r.json.data;
+  // Every dollar distributed goes to an LP or the GP, in every period and in total.
+  const leaks = d.periods.filter((p) => !near(Number(p.lp.total) + Number(p.gp.total), Number(p.distributions)));
+  check(`${label}: LP + GP = distributions in every period`, leaks.length, 0, leaks.length === 0);
+  check(`${label}: LP + GP = distributions in total`, Number(d.totals.lp) + Number(d.totals.gp), Number(d.totals.distributions));
+  return d;
+}
+
+const M = 1e6;
+
+async function partScenarios() {
+  const hurdle8 = [[0.08, 0.2, 1]];
+  const oneYear = [flow('2025-01-01', 'contribution', 100 * M), flow('2026-01-01', 'distribution', 150 * M)];
+
+  // European, 8% simple hurdle, 20% carry, full catch-up. 100M in, 150M out a year later.
+  // Capital 100, preferred 100 x 8% = 8, catch-up 8 x 0.2/0.8 = 2 (GP), rest 40 split 80/20: LP 32, GP 8.
+  let d = await scenario('European 8% / 20% full catch-up', terms(hurdle8), oneYear);
+  if (d) {
+    check('European 8% / 20%: LP total', d.totals.lp, 140 * M);
+    check('European 8% / 20%: GP total', d.totals.gp, 10 * M);
+    check('European 8% / 20%: preferred return', d.totals.preferredReturn, 8 * M);
+    check('European 8% / 20%: GP catch-up', d.totals.catchUp, 2 * M);
+    check('European 8% / 20%: GP carry', d.totals.carry, 8 * M);
+  }
+
+  // 15% carry. Catch-up until GP holds 15% of profit: 8 x 0.15/0.85 = 1.41176; rest 40.58824 split 85/15.
+  // GP 1.41176 + 6.08824 = 7.5, which is 15% of the 50 profit.
+  d = await scenario('European 8% / 15% full catch-up', terms([[0.08, 0.15, 1]]), oneYear);
+  if (d) {
+    check('European 8% / 15%: GP total = 15% of profit', d.totals.gp, 7.5 * M);
+    check('European 8% / 15%: GP catch-up', d.totals.catchUp, 1411764.71);
+  }
+
+  // No catch-up: GP gets 20% of what is left after capital and preferred: 20% x 42 = 8.4.
+  d = await scenario('European 8% / 20% no catch-up', terms([[0.08, 0.2, 0]]), oneYear);
+  if (d) {
+    check('No catch-up: GP total', d.totals.gp, 8.4 * M);
+    check('No catch-up: LP total', d.totals.lp, 141.6 * M);
+  }
+
+  // 110M out: after 100 capital and 8 preferred, 2 is left for the catch-up.
+  // Full catch-up: the GP takes all 2. A 50% catch-up: the GP takes half, 1 (it needs 1.6/0.3 = 5.33 to finish).
+  const small = [flow('2025-01-01', 'contribution', 100 * M), flow('2026-01-01', 'distribution', 110 * M)];
+  d = await scenario('Full catch-up, 110M out', terms(hurdle8), small);
+  if (d) check('Full catch-up, 110M out: GP total', d.totals.gp, 2 * M);
+  d = await scenario('50% catch-up, 110M out', terms([[0.08, 0.2, 0.5]]), small);
+  if (d) {
+    check('50% catch-up, 110M out: GP total', d.totals.gp, 1 * M);
+    check('50% catch-up, 110M out: LP total', d.totals.lp, 109 * M);
+  }
+
+  // Lowering the hurdle, over three distributions: 100 in on 2025-01-01, then 40, 70 and 30 a year apart.
+  // 8%: year 1 returns 40 (8 accrued). Year 2: +60 x 8% = 12.8 accrued; returns 60, pays 10 preferred.
+  //     Year 3: pays the 2.8 left, catch-up 12.8 x 0.25 = 3.2, rest 24 split: GP 4.8. GP 8, first GP money in year 3.
+  // 6%: year 2: 9.6 accrued; returns 60, pays 9.6, the last 0.4 goes to the GP catch-up. First GP money in year 2.
+  //     Year 3: catch-up 0.2 x 10 - 0.4 = 1.6 short, so 2 more to the GP; rest 28 split: GP 5.6. GP 8 in total.
+  const timeline = [
+    flow('2025-01-01', 'contribution', 100 * M),
+    flow('2026-01-01', 'distribution', 40 * M),
+    flow('2027-01-01', 'distribution', 70 * M),
+    flow('2028-01-01', 'distribution', 30 * M),
+  ];
+  d = await scenario('Hurdle 8%, three distributions', terms(hurdle8), timeline);
+  if (d) {
+    check('Hurdle 8%: GP total', d.totals.gp, 8 * M);
+    check('Hurdle 8%: GP in year 2', d.periods[2].gp.total, 0);
+    check('Hurdle 8%: years to the first GP money', d.milestones.firstCarry && d.milestones.firstCarry.years, 3);
+    check('Hurdle 8%: years until capital is back', d.milestones.capitalReturned && d.milestones.capitalReturned.years, 2);
+  }
+  d = await scenario('Hurdle 6%, three distributions', terms([[0.06, 0.2, 1]]), timeline);
+  if (d) {
+    check('Hurdle 6%: GP total', d.totals.gp, 8 * M);
+    check('Hurdle 6%: GP in year 2', d.periods[2].gp.total, 0.4 * M);
+    check('Hurdle 6%: years to the first GP money', d.milestones.firstCarry && d.milestones.firstCarry.years, 2);
+    check('Hurdle 6%: GP in year 3', d.periods[3].gp.total, 7.6 * M);
+  }
+
+  // Compound vs simple, 100 in, 120 out two years later.
+  // Simple: preferred 16, catch-up 4 (16 x 0.25), GP 4. Compound: 100 x (1.08^2 - 1) = 16.64, 3.36 left, all catch-up.
+  const twoYears = [flow('2025-01-01', 'contribution', 100 * M), flow('2027-01-01', 'distribution', 120 * M)];
+  d = await scenario('Simple hurdle, two years', terms(hurdle8), twoYears);
+  if (d) {
+    check('Simple: preferred return', d.totals.preferredReturn, 16 * M);
+    check('Simple: GP total', d.totals.gp, 4 * M);
+  }
+  d = await scenario('Compound hurdle, two years', terms(hurdle8, { compounding: 'compound' }), twoYears);
+  if (d) {
+    check('Compound: preferred return', d.totals.preferredReturn, 16.64 * M);
+    check('Compound: GP total', d.totals.gp, 3.36 * M);
+  }
+
+  // Two hurdles: 8% then 20% carry; 12% then 30% carry; full catch-up at each. 100 in, 150 out a year later.
+  // Preferred 8 (also counts toward the 12% hurdle, 4 left). Catch-up 2. Split 80/20 until LPs have 4 more: 5 (LP 4, GP 1).
+  // Catch-up to 30%: 0.3 x 15 - 3 = 1.5 short, 1.5/0.7 = 2.142857. Rest 32.857143 split 70/30: GP 9.857143.
+  // GP 15 = 30% of the 50 profit; LP 135.
+  d = await scenario('Two hurdles 8%/20% then 12%/30%', terms([[0.08, 0.2, 1], [0.12, 0.3, 1]]), oneYear);
+  if (d) {
+    check('Two hurdles: GP total = 30% of profit', d.totals.gp, 15 * M);
+    check('Two hurdles: LP total', d.totals.lp, 135 * M);
+    const steps = d.periods[1].steps;
+    const gpOf = (tier, hurdle) => steps.filter((s) => s.tier === tier && s.hurdle === hurdle).reduce((t, s) => t + Number(s.gp), 0);
+    check('Two hurdles: catch-up to 20%', gpOf('catch_up', 1), 2 * M);
+    check('Two hurdles: 80/20 split up to 12%', gpOf('carry_split', 1), 1 * M);
+    check('Two hurdles: catch-up to 30%', gpOf('catch_up', 2), 2142857.14);
+    check('Two hurdles: 70/30 split', gpOf('carry_split', 2), 9857142.86);
+  }
+
+  // Deal by deal vs whole fund. Deal A: 50 in, 80 out a year later. Deal B: 50 in, 30 out two years later.
+  // American: deal A pays 50, 4 preferred, 1 catch-up, then 25 split (GP 5): GP 6. Deal B returns 30, GP 0.
+  // European: year 1 returns 80 (8 accrued); year 2: +20 x 8% = 9.6 accrued; returns 20, pays 9.6, 0.4 to GP.
+  // Clawback exposure: 6 - 0.4 = 5.6.
+  const deals = [
+    flow('2025-01-01', 'contribution', 50 * M, 'Deal A'),
+    flow('2025-01-01', 'contribution', 50 * M, 'Deal B'),
+    flow('2026-01-01', 'distribution', 80 * M, 'Deal A'),
+    flow('2027-01-01', 'distribution', 30 * M, 'Deal B'),
+  ];
+  d = await scenario('American, two deals', terms(hurdle8, { style: 'american' }), deals);
+  if (d) {
+    check('American: GP total', d.totals.gp, 6 * M);
+    check('American: LP total', d.totals.lp, 104 * M);
+    check('American: whole-fund GP', d.clawback && d.clawback.wholeFundGp, 0.4 * M);
+    check('American: clawback exposure', d.clawback && d.clawback.exposure, 5.6 * M);
+  }
+  d = await scenario('European, same two deals', terms(hurdle8), deals);
+  if (d) {
+    check('European, same deals: GP total', d.totals.gp, 0.4 * M);
+    check('European, same deals: LP total', d.totals.lp, 109.6 * M);
+  }
+
+  // A loss: 100 in, 90 out. All to LPs, no carry, capital never back.
+  d = await scenario('Loss', terms(hurdle8), [flow('2025-01-01', 'contribution', 100 * M), flow('2026-01-01', 'distribution', 90 * M)]);
+  if (d) {
+    check('Loss: GP total', d.totals.gp, 0);
+    check('Loss: LP total', d.totals.lp, 90 * M);
+    check('Loss: capital never back', String(d.milestones.capitalReturned), 'null', d.milestones.capitalReturned === null);
+  }
+
+  // Terms that cannot work are refused, not run.
+  const bad = await call('POST', '/api/scenarios/run', { terms: terms([[0.08, 0.2, 0.1]]), cashFlows: oneYear });
+  check('A catch-up below the carry is refused', `HTTP ${bad.status}`, 'HTTP 400', bad.status === 400);
+}
+
+// The fund waterfall on the seeded fund AGF1. Its history is the seeded 10M capital call dated 2026-02-01,
+// approved here. A 15M distribution on 2026-12-01 is 303 days later.
+async function partFundWaterfall() {
+  // Approve and pay the seeded call once. The payment endpoint accepts a second payment of the same
+  // allocation, so a rerun must not pay again.
+  const called = async () => {
+    const r = await call('GET', '/api/commitments?fundId=1');
+    return r.json.data.commitments.reduce((t, c) => t + Number(c.capitalCalled), 0);
+  };
+  if ((await called()) === 0) {
+    await call('PUT', '/api/capital-activities/1/approve', {});
+    await call('PUT', '/api/capital-allocations/1/payment', { paidAmount: '10000000.00', paidDate: '2026-02-15' });
+  }
+  const total = await called();
+  if (total !== 10 * M) throw new Error(`AGF1 has ${total} capital called, not 10,000,000. Launch and seed a fresh run.`);
+
+  const body = (amount, date) => ({ fundId: 1, distributionAmount: amount, distributionDate: date, calculationType: 'distribution' });
+  const tier = (r, type) => {
+    const t = r.json && r.json.data && (r.json.data.tiers || []).find((x) => x.tierType === type);
+    return t ? Number(t.distributedAmount) : 0;
+  };
+  const summary = (r, key) => (r.json && r.json.data && r.json.data.summary ? r.json.data.summary[key] : undefined);
+
+  // 20%: preferred 10M x 0.08 x 303/365 = 664,109.59; catch-up x 0.25 = 166,027.40;
+  // rest 4,169,863.01 split 80/20, GP 833,972.60. GP 1,000,000 = 20% of the 5M profit.
+  await setCarry('0.2');
+  let r = await call('POST', '/api/waterfall/calculate', body('15000000.00', '2026-12-01'));
+  check('Fund waterfall, 20% carry: answers', `HTTP ${r.status}`, 'HTTP 201', r.status === 201);
+  check('Fund waterfall, 20%: return of capital', tier(r, 'distribution'), 10 * M);
+  check('Fund waterfall, 20%: preferred return from the call date', tier(r, 'preferred_return'), 664109.59);
+  check('Fund waterfall, 20%: catch-up', tier(r, 'catch_up'), 166027.40);
+  check('Fund waterfall, 20%: GP total = 20% of profit', summary(r, 'gpTotalDistribution'), 1 * M);
+  check('Fund waterfall, 20%: LP total', summary(r, 'lpTotalDistribution'), 14 * M);
+
+  // The scenarios base case of the same fund, plus the same distribution, must give the same tiers.
+  const base = await call('GET', '/api/scenarios?fundId=1');
+  // The fund waterfall counts history up to the distribution date, so compare with the same history.
+  const history = base.json.data.baseCase.cashFlows.filter((f) => f.date <= '2026-12-01');
+  const flows = history.concat([flow('2026-12-01', 'distribution', 15 * M)]);
+  const s = await scenario('Scenario run of the fund base case', terms(hurdle8OfFund(0.2)), flows);
+  if (s) {
+    check('Scenario engine agrees: preferred return', s.totals.preferredReturn, tier(r, 'preferred_return'));
+    check('Scenario engine agrees: catch-up', s.totals.catchUp, tier(r, 'catch_up'));
+    check('Scenario engine agrees: GP total', s.totals.gp, Number(summary(r, 'gpTotalDistribution')));
+  }
+
+  // 15%: catch-up 664,109.59 x 0.15/0.85 = 117,195.81; rest 4,218,694.60 at 15% = 632,804.19. GP 750,000.
+  await setCarry('0.15');
+  r = await call('POST', '/api/waterfall/calculate', body('15000000.00', '2026-12-01'));
+  check('Fund waterfall, 15%: catch-up', tier(r, 'catch_up'), 117195.81);
+  check('Fund waterfall, 15%: GP total = 15% of profit', summary(r, 'gpTotalDistribution'), 0.75 * M);
+  check('Fund waterfall, 15%: split is 85/15', r.json && r.json.data.tiers.filter((t) => t.tierType === 'carried_interest').map((t) => `${Number(t.lpAllocation)}/${Number(t.gpAllocation)}`).join(), '85/15',
+    r.json && r.json.data.tiers.some((t) => t.tierType === 'carried_interest' && Number(t.gpAllocation) === 15 && Number(t.lpAllocation) === 85));
+  await setCarry('0.2');
+
+  // Amounts with fractions of a cent: 12M on 2026-12-08, 310 days. Preferred 10M x 0.08 x 310/365 = 679,452.05,
+  // catch-up 169,863.01, split 1,150,684.94 at 20%. GP 400,000 = 20% of 2M. The stored tiers must add up to
+  // the distribution to the cent, pass the audit checks, and the calculation must be approvable.
+  r = await call('POST', '/api/waterfall/calculate', body('12000000.00', '2026-12-08'));
+  check('Fractional cents: GP total', summary(r, 'gpTotalDistribution'), 400000);
+  check('Fractional cents: LP total', summary(r, 'lpTotalDistribution'), 11.6 * M);
+  const tierSum = r.json ? r.json.data.tiers.reduce((t, x) => t + Math.round(Number(x.distributedAmount) * 100), 0) : 0;
+  check('Fractional cents: tiers add up to the distribution', tierSum / 100, 12 * M, tierSum === 1200000000);
+  if (r.json && r.json.data.calculation) {
+    const id = r.json.data.calculation.id;
+    const v = await call('GET', `/api/waterfall/${id}/validate`);
+    check('Fractional cents: audit checks pass', String(v.json && v.json.data.issues), 'no issues', v.json && v.json.data.isValid === true);
+    const a = await call('POST', `/api/waterfall/${id}/approve`, {});
+    check('Fractional cents: the calculation can be approved', `HTTP ${a.status}`, 'HTTP 200', a.status === 200);
+  }
+
+  // A second distribution. Record and approve 15M on 2026-12-10 (once), then calculate 5M on 2026-12-15.
+  // The first returned all capital, paid the preferred return and finished the catch-up, so the 5M is
+  // all carry split: GP 1,000,000, LP 4,000,000, and no return of capital or preferred return tiers.
+  const findRecorded = async () => {
+    const list = await call('GET', '/api/capital-activities?fundId=1');
+    const activities = (list.json && (list.json.data.activities || list.json.data.capitalActivities || list.json.data)) || [];
+    return Array.isArray(activities) ? activities.find((a) => a.eventNumber === 'DIST-PROOF-1') : undefined;
+  };
+  let recorded = await findRecorded();
+  if (!recorded) {
+    const created = await call('POST', '/api/capital-activities/distributions', {
+      fundId: 1, eventNumber: 'DIST-PROOF-1', description: 'First exit', eventDate: '2026-12-10',
+      totalDistributionAmount: '15000000.00',
+      distributionBreakdown: { returnOfCapital: '15000000.00', gain: '0.00', carriedInterest: '0.00', managementFees: '0.00', otherFees: '0.00', expenses: '0.00' },
+    });
+    if (created.status >= 300) throw new Error(`could not record the distribution: HTTP ${created.status} ${created.body.slice(0, 200)}`);
+    recorded = await findRecorded();
+    if (!recorded) throw new Error('the recorded distribution is not in the capital activities list');
+  }
+  if (recorded.status !== 'approved') {
+    const ok = await call('PUT', `/api/capital-activities/${recorded.id}/approve`, {});
+    if (ok.status >= 300) throw new Error(`could not approve the distribution: HTTP ${ok.status} ${ok.body.slice(0, 200)}`);
+  }
+  r = await call('POST', '/api/waterfall/calculate', body('5000000.00', '2026-12-15'));
+  check('Second distribution: no return of capital', tier(r, 'distribution'), 0);
+  check('Second distribution: no preferred return', tier(r, 'preferred_return'), 0);
+  check('Second distribution: GP total = 20% of it', summary(r, 'gpTotalDistribution'), 1 * M);
+  check('Second distribution: LP total', summary(r, 'lpTotalDistribution'), 4 * M);
+}
+// AGF2 with three investors of equal size: what each one is actually paid. A 3,000,000 call dated 2026-03-01,
+// paid in steps. 2026-12-01 is 275 days later.
+async function partInvestors() {
+  const ok = (r, what) => { if (r.status >= 300) throw new Error(`${what}: HTTP ${r.status} ${r.body.slice(0, 200)}`); return r; };
+  const commitments = async () => (await call('GET', '/api/commitments?fundId=2')).json.data.commitments;
+  const have = await commitments();
+  const seeded = have.find((c) => Number(c.commitmentAmount) > 0);
+  const others = (await call('GET', '/api/investors')).json.data;
+  const list = Array.isArray(others) ? others : others.investors;
+  for (const name of ['Maple Family Office', 'Lindqvist Holdings AB']) {
+    const investor = list.find((i) => i.legalName === name);
+    if (!have.some((c) => c.investorEntityId === investor.id)) {
+      ok(await call('POST', '/api/commitments', { fundId: 2, investorEntityId: investor.id, investorClassId: seeded.investorClassId, commitmentAmount: '80000000', commitmentDate: '2026-01-15' }), 'commitment');
+    }
+  }
+  const activity = async () => (await call('GET', '/api/capital-activities?fundId=2')).json.data.find((a) => a.eventNumber === 'CC-PROOF-3');
+  if (!(await activity())) {
+    ok(await call('POST', '/api/capital-activities/capital-calls', { fundId: 2, eventNumber: 'CC-PROOF-3', description: 'Three investors', eventDate: '2026-03-01', dueDate: '2026-03-15', totalAmount: '3000000.00', baseAmount: '3000000.00', feeAmount: '0.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' }), 'capital call');
+    ok(await call('PUT', `/api/capital-activities/${(await activity()).id}/approve`, {}), 'approve call');
+  }
+  const id = (await activity()).id;
+  const allocations = await L.sql(runDir, state, `SELECT id, investor_entity_id AS investor, status FROM "CapitalAllocations" WHERE capital_activity_id = ${Number(id)} ORDER BY investor_entity_id`);
+  const pay = async (a) => ok(await call('PUT', `/api/capital-allocations/${a.id}/payment`, { paidAmount: '1000000.00', paidDate: '2026-03-15' }), 'payment');
+  const run = async (amount) => {
+    const r = await call('POST', '/api/waterfall/calculate', { fundId: 2, distributionAmount: amount, distributionDate: '2026-12-01', calculationType: 'distribution' });
+    if (r.status !== 201) return { status: r.status, body: r.body };
+    const d = (await call('GET', `/api/waterfall/${r.json.data.calculation.id}`)).json.data;
+    const cents = d.distributionEvents.reduce((t, e) => t + Math.round(Number(e.distributionAmount) * 100), 0);
+    const to = (investor) => d.distributionEvents.filter((e) => e.investorEntityId === investor).reduce((t, e) => t + Math.round(Number(e.distributionAmount) * 100), 0) / 100;
+    return { status: 201, id: d.id, data: r.json.data, total: cents / 100, to };
+  };
+  const [first, second, third] = allocations;
+
+  if (allocations.every((a) => a.status !== 'paid')) {
+    const none = await run('1000000.00');
+    check('Nothing paid in: refused, not paid to nobody', `HTTP ${none.status}`, 'HTTP 400 naming paid-in capital', none.status === 400 && /paid in capital/.test(none.body));
+
+    await pay(first);
+    const one = await run('2000000.00');
+    const roc = one.data.tiers.find((t) => t.tierType === 'distribution').distributedAmount;
+    check('1 of 3 paid: only paid capital is returned', roc, 1 * M);
+    check('1 of 3 paid: GP total = 20% of the 1M profit', one.data.summary.gpTotalDistribution, 200000);
+    check('1 of 3 paid: the payer gets all LP money', one.to(first.investor), 1.8 * M);
+    check('1 of 3 paid: rows add up', one.total, 2 * M, one.total === 2 * M);
+    await pay(second);
+    await pay(third);
+  } else {
+    console.log('note: AGF2 is already paid, so the unpaid and part-paid checks need a fresh run');
+  }
+
+  const thirds = await run('1000000.00');
+  check('Equal thirds: rows add up to the cent', thirds.total, 1 * M, thirds.total === 1 * M);
+  const shares = allocations.map((a) => thirds.to(a.investor)).sort().join(' ');
+  check('Equal thirds: shares differ by one cent at most', shares, '333333.33 333333.33 333333.34', shares === '333333.33 333333.33 333333.34');
+  const approved = await call('POST', `/api/waterfall/${thirds.id}/approve`, {});
+  check('Equal thirds: can be approved', `HTTP ${approved.status}`, 'HTTP 200', approved.status === 200);
+
+  // 5M: capital 3M, preferred 3M x 0.08 x 275/365 = 180,821.92. GP 400,000 = 20% of the 2M profit.
+  const big = await run('5000000.00');
+  check('Three investors, 5M: GP total', big.data.summary.gpTotalDistribution, 400000);
+  check('Three investors, 5M: rows add up to the cent', big.total, 5 * M, big.total === 5 * M);
+  for (const a of allocations) check(`Three investors, 5M: investor ${a.investor} share`, big.to(a.investor), 4.6 * M / 3, Math.abs(big.to(a.investor) - 4.6 * M / 3) < 0.03);
+  check('Three investors, 5M: validation clean', big.data.validation.errors.join(';') || 'none', 'none', big.data.validation.isValid);
+
+  // A calculation whose rows no longer add up must not be approvable.
+  await L.sql(runDir, state, `DELETE FROM "${await eventTable()}" WHERE id = (SELECT min(id) FROM "${await eventTable()}" WHERE ${await calcColumn()} = ${Number(big.id)})`);
+  const short = await call('POST', `/api/waterfall/${big.id}/approve`, {});
+  check('A calculation with a missing row is not approvable', `HTTP ${short.status}`, 'HTTP 400', short.status === 400);
+
+  // A saved calculation reruns in Scenarios from the terms and cash flows it stored.
+  const saved = (await call('GET', `/api/waterfall/${thirds.id}`)).json.data;
+  const rerun = await scenario('Rerun of a saved calculation', saved.auditTrail.engine.terms, saved.auditTrail.engine.cashFlows);
+  if (rerun) check('Rerun of a saved calculation: same distribution to LPs', rerun.periods[rerun.periods.length - 1].lp.total, 1 * M);
+
+  const hypo = await call('POST', '/api/waterfall/hypothetical', { fundId: 2, scenarios: [{ distributionAmount: '5000000.00', date: '2026-12-01' }] });
+  const found = JSON.stringify(hypo.json || {}).match(/"gpTotalDistribution":"?([0-9.]+)/);
+  check('Hypothetical endpoint: GP total', found && found[1], 400000);
+}
+
+let eventsInfo;
+async function events() {
+  if (!eventsInfo) {
+    const rows = await L.sql(runDir, state, "SELECT table_name, column_name FROM information_schema.columns WHERE table_name ILIKE 'distribution%event%' AND column_name ILIKE 'waterfall%calculation%id'");
+    eventsInfo = { table: rows[0].table_name, column: rows[0].column_name };
+  }
+  return eventsInfo;
+}
+const eventTable = async () => (await events()).table;
+const calcColumn = async () => `"${(await events()).column}"`;
+
+const hurdle8OfFund = (carry) => [[0.08, carry, 1]];
+
+// Sets AGF1's carry and confirms the fund now holds it, so a check never runs on terms it did not set.
+async function setCarry(rate) {
+  const r = await call('PATCH', '/api/funds/1', { carriedInterestRate: rate });
+  const g = await call('GET', '/api/funds/1');
+  const fund = g.json && g.json.data && (g.json.data.fund || g.json.data);
+  if (r.status !== 200 || !fund || Number(fund.carriedInterestRate) !== Number(rate)) {
+    throw new Error(`could not set AGF1 carry to ${rate}: PATCH answered ${r.status}, the fund holds ${fund && fund.carriedInterestRate}`);
+  }
+}
+
+(async () => {
+  try {
+    await partScenarios();
+    await partFundWaterfall();
+    await partInvestors();
+  } catch (e) {
+    console.error(`cannot reach the run: ${e.message}`);
+    process.exit(2);
+  }
+  const fmt = (v) => (typeof v === 'number' ? v.toLocaleString('en-US', { maximumFractionDigits: 2 }) : String(v));
+  for (const c of results) {
+    console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name}${c.ok ? '' : `\n        expected ${fmt(c.expected)}, got ${fmt(c.actual)}`}`);
+  }
+  const failed = results.filter((c) => !c.ok).length;
+  console.log(`\n${results.length - failed} of ${results.length} checks pass.`);
+  process.exit(failed ? 1 : 0);
+})();

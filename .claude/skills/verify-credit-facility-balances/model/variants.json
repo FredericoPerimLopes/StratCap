@@ -1,0 +1,79 @@
+{
+  "comment": "Self-test. Each break mirrors a small change to the code and must make its rule fail. Each edit replaces one exact piece of CreditFacilityBalances.tla.",
+  "breaks": [
+    {
+      "rule": "NeverOverdrawn",
+      "code": "fundDrawdown loses both of its overdraw checks, assertCanDraw and lowestCommitmentFrom (either one alone still holds the line)",
+      "edits": [
+        [
+          "  /\\ CanDraw(draws[i].amount)\n",
+          "  /\\ TRUE\n"
+        ],
+        [
+          "  /\\ \\A x \\in d..today : outstanding + draws[i].amount <= CommitmentOn(x)   \\* lowestCommitmentFrom\n",
+          "  /\\ TRUE\n"
+        ]
+      ]
+    },
+    {
+      "rule": "StoredBalanceMatchesHistory",
+      "code": "processPaydown takes the whole payment off the balance, not split.principal",
+      "edits": [
+        [
+          "     /\\ outstanding' = outstanding - p\n     /\\ available' = commitment - (outstanding - p)",
+          "     /\\ outstanding' = outstanding - pays[j].amount\n     /\\ available' = commitment - (outstanding - pays[j].amount)"
+        ]
+      ]
+    },
+    {
+      "rule": "AvailableIsHeadroom",
+      "code": "updateFacility no longer sets changes.availableAmount when the commitment changes",
+      "edits": [
+        [
+          "  /\\ available' = k - outstanding\n",
+          "  /\\ available' = available\n"
+        ]
+      ]
+    },
+    {
+      "rule": "TermsMatchCommitment",
+      "code": "updateFacility stops amending termsHistory",
+      "edits": [
+        [
+          "  /\\ terms' = AmendTerms(terms, today, k)\n",
+          "  /\\ terms' = terms\n"
+        ]
+      ]
+    },
+    {
+      "rule": "NeverOverdrawn",
+      "code": "updateFacility no longer refuses a commitment below the outstanding balance",
+      "edits": [
+        [
+          "  /\\ k >= outstanding\n",
+          "  /\\ TRUE\n"
+        ]
+      ]
+    },
+    {
+      "rule": "HistoryWithinCommitment",
+      "code": "fundDrawdown no longer checks lowestCommitmentFrom",
+      "edits": [
+        [
+          "  /\\ \\A x \\in d..today : outstanding + draws[i].amount <= CommitmentOn(x)   \\* lowestCommitmentFrom\n",
+          "  /\\ TRUE\n"
+        ]
+      ]
+    },
+    {
+      "rule": "TerminationIsFinal",
+      "code": "updateFacility accepts a facilityStatus on a terminated facility",
+      "edits": [
+        [
+          "Reactivate ==\n  /\\ status = \"suspended\"",
+          "Reactivate ==\n  /\\ status # \"active\""
+        ]
+      ]
+    }
+  ]
+}

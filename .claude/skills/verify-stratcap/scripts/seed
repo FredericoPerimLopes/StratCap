@@ -138,6 +138,25 @@ const list = (body) => {
     else show(`created credit facility   ${created.id}  ${CREDIT_FACILITY.facilityName}`);
   }
 
+  // --paid: approve the seeded call and record its payments, so there is paid-in capital to distribute.
+  if (process.argv.includes('--paid')) {
+    const call = list((await L.apiCall(runDir, s, 'GET', '/api/capital-activities')).body).find((a) => a.eventNumber === CAPITAL_CALL.eventNumber);
+    const rows = call ? await L.sql(runDir, s, `select id, allocation_amount, status from "CapitalAllocations" where capital_activity_id = ${Number(call.id)}`) : [];
+    if (!rows.length) { blocked++; show('blocked payment           the seeded capital call has no allocations'); }
+    else if (rows.every((row) => row.status === 'paid')) show(`exists  payment           ${CAPITAL_CALL.eventNumber} is paid`);
+    else {
+      if (call.status !== 'approved') {
+        const r = await L.apiCall(runDir, s, 'PUT', `/api/capital-activities/${call.id}/approve`, {});
+        if (r.status >= 400) { blocked++; show(`blocked approve call      HTTP ${r.status} ${L.json(r.body)?.error || ''}`); }
+      }
+      for (const row of rows.filter((x) => x.status !== 'paid')) {
+        const r = await L.apiCall(runDir, s, 'PUT', `/api/capital-allocations/${row.id}/payment`, { paidAmount: String(row.allocation_amount), paidDate: CAPITAL_CALL.dueDate });
+        if (r.status >= 400) { blocked++; show(`blocked payment           allocation ${row.id}  HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
+        else show(`created payment           ${row.allocation_amount} on ${CAPITAL_CALL.eventNumber}`);
+      }
+    }
+  }
+
   L.log(runDir, 'seed', lines.join('\n'), blocked ? 1 : 0);
   process.exit(blocked ? 1 : 0);
 })().catch((e) => L.die(`seed failed: ${e.message}`));

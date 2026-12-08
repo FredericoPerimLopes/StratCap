@@ -1,0 +1,143 @@
+{
+  "comment": "Code each part of CreditFacilityBalances.tla describes. Paths are from the repo root. Each anchor's text must appear, whitespace aside, inside the named declaration; with \"absent\" it must not. When one stops matching, the model no longer describes that code: read the change, update the model, then update the anchor.",
+  "anchors": [
+    { "model": "Each action is one locked transaction", "file": "stratcap/backend/src/services/creditLedger.ts", "scope": "export async function lockFacility(", "text": ["lock: transaction.LOCK.UPDATE"] },
+    { "model": "CanDraw", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "function assertCanDraw(", "text": [
+      "if (facility.facilityStatus !== 'active')",
+      "if (toDay(new Date()) > toDay(facility.maturityDate))",
+      "const available = facility.getAvailableAmountDecimal();",
+      "if (amount.greaterThan(available))"
+    ] },
+    { "model": "RequestDrawdown", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async requestDrawdown(", "text": [
+      "const facility = await lockFacility(request.facilityId, transaction);",
+      "assertCanDraw(facility, new Decimal(request.drawdownAmount));",
+      "status: 'pending',"
+    ] },
+    { "model": "ApproveDrawdown", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async approveDrawdown(", "text": ["await this.lock(id, ['pending'], 'approved', transaction);"] },
+    { "model": "RejectDrawdown", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async rejectDrawdown(", "text": ["await this.lock(id, ['pending'], 'rejected', transaction);"] },
+    { "model": "CancelDrawdown", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async cancelDrawdown(", "text": ["await this.lock(id, ['pending', 'approved'], 'cancelled', transaction);"] },
+    { "model": "FundDrawdown", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async fundDrawdown(", "text": [
+      "await this.lock(id, ['approved'], 'funded', transaction);",
+      "assertCanDraw(facility, amount);",
+      "const day = toDay(funding.fundingDate ?? new Date());",
+      "assertNotFuture(day, 'Funding');",
+      "assertActivityDay(facility, ledger, day, 'Funding');",
+      "const commitmentSince = lowestCommitmentFrom(ledger.terms, day);",
+      "if (outstanding.greaterThan(commitmentSince))",
+      "const outstanding = facility.getOutstandingBalanceDecimal().plus(amount);",
+      "outstandingBalance: outstanding.toFixed(2),",
+      "availableAmount: facility.getTotalCommitmentDecimal().minus(outstanding).toFixed(2),",
+      "status: 'funded',",
+      "fundingDate: fromDay(day),"
+    ] },
+    { "model": "Drawdown status is read again under the lock", "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "private async lock(", "text": [
+      "const facility = await lockFacility(drawdown.facilityId, transaction);",
+      "await drawdown.reload({ transaction });",
+      "if (!from.includes(drawdown.status))"
+    ] },
+    { "model": "InitiatePaydown", "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async initiatePaydown(", "text": [
+      "const facility = await lockFacility(request.facilityId, transaction);",
+      "assertActivityDay(facility, ledger, day, 'Payment');",
+      "const split = allocatePayment(computePosition(ledger), amount);",
+      "status: 'pending',"
+    ] },
+    { "model": "ProcessPaydown", "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async processPaydown(", "text": [
+      "await this.lock(id, 'completed', transaction);",
+      "assertNotFuture(day, 'Payment');",
+      "const ledger = await loadLedger(facility, day, transaction);",
+      "assertActivityDay(facility, ledger, day, 'Payment');",
+      "const split = allocatePayment(computePosition(ledger), amount);",
+      "const outstanding = facility.getOutstandingBalanceDecimal().minus(split.principal);",
+      "const available = facility.getTotalCommitmentDecimal().minus(outstanding);",
+      "await facility.update({ outstandingBalance: outstanding.toFixed(2), availableAmount: available.toFixed(2) }, { transaction });",
+      "status: 'completed',",
+      "...splitColumns(split, amount),"
+    ] },
+    { "model": "CancelPaydown", "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async cancelPaydown(", "text": ["await this.lock(id, 'cancelled', transaction);"] },
+    { "model": "Paydown status is read again under the lock", "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "private async lock(", "text": [
+      "const facility = await lockFacility(paydown.facilityId, transaction);",
+      "await paydown.reload({ transaction });",
+      "if (paydown.status !== 'pending')"
+    ] },
+    { "model": "LedgerOutstandingOn reads funded draws and completed paydowns", "file": "stratcap/backend/src/services/creditLedger.ts", "scope": "export async function loadLedger(", "text": [
+      "where: { facilityId: facility.id, status: 'funded' }",
+      "where: { facilityId: facility.id, status: 'completed' }",
+      "draws: draws.map((d) => ({ date: toDay(d.fundingDate!), amount: String(d.drawdownAmount) })),",
+      "principal: String(p.principalAmount),"
+    ] },
+    { "model": "OnOrAfterLastActivity", "file": "stratcap/backend/src/services/creditLedger.ts", "scope": "export function assertActivityDay(", "text": [
+      "if (day < effective)",
+      "if (last && day < last)"
+    ] },
+    { "model": "d <= today", "file": "stratcap/backend/src/services/creditLedger.ts", "scope": "export function assertNotFuture(", "text": ["if (day > toDay(new Date()))"] },
+    { "model": "AmendTerms", "file": "stratcap/backend/src/services/creditAccrual.ts", "scope": "export function amendTerms(", "text": [
+      "if (sameTerms(last, current)) return history;",
+      "const date = current.date < history[0].date ? history[0].date : current.date;",
+      "return [...history.filter((t) => t.date < date), { ...current, date }];"
+    ] },
+    { "model": "LedgerOutstandingOn and CommitmentOn", "file": "stratcap/backend/src/services/creditAccrual.ts", "scope": "export function computePosition(", "text": [
+      "const termsOn = (day: string) => history.filter((t) => t.date <= day).pop() ?? history[0];",
+      "total(draws.filter((d) => d.date <= day).map((d) => d.amount))",
+      ".minus(total(payments.filter((p) => p.date <= day).map((p) => p.principal)));",
+      "outstanding: outstandingOn(asOf),"
+    ] },
+    { "model": "Payable and Principal", "file": "stratcap/backend/src/services/creditAccrual.ts", "scope": "export function allocatePayment(", "text": [
+      "if (payment.greaterThan(owed))",
+      "const fees = Decimal.min(payment, position.feesDue);",
+      "const interest = Decimal.min(payment.minus(fees), position.interestDue);",
+      "return { fees, interest, principal: payment.minus(fees).minus(interest) };"
+    ] },
+    { "model": "Init", "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async createFacility(", "text": [
+      "const availableAmount = totalCommitment;",
+      "termsHistory: [termsOf(request, toDay(request.effectiveDate))],",
+      "outstandingBalance: '0.00',",
+      "availableAmount: availableAmount.toString(),",
+      "facilityStatus: 'active',"
+    ] },
+    { "model": "ChangeCommitment, Suspend, Reactivate", "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async updateFacility(", "text": [
+      "? await lockFacility(facilityId, transaction)",
+      "if (newTotalCommitment.lessThan(currentOutstanding))",
+      "changes.availableAmount = newTotalCommitment.minus(currentOutstanding).toFixed(2);",
+      ": amendTerms(history, termsOf(facility, toDay(new Date()))),"
+    ] },
+    { "model": "A terminated facility refuses every update", "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async updateFacility(", "text": ["if (facility.facilityStatus === 'terminated')"] },
+    { "model": "lowestCommitmentFrom", "file": "stratcap/backend/src/services/creditAccrual.ts", "scope": "export function lowestCommitmentFrom(", "text": [
+      "const inForce = history.filter((t) => t.date <= day).pop() ?? history[0];",
+      "return Decimal.min(inForce.commitment, ...history.filter((t) => t.date > day).map((t) => t.commitment));"
+    ] },
+    { "model": "Terminate", "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async terminateFacility(", "text": [
+      "? await lockFacility(facilityId, transaction)",
+      "if (facility.facilityStatus === 'terminated')",
+      "if (currentOutstanding.greaterThan(0))",
+      "facilityStatus: 'terminated',"
+    ] },
+    { "model": "updateFacility runs in a locked transaction", "file": "stratcap/backend/src/controllers/creditFacilityController.ts", "scope": "updateFacility = async (", "text": ["await this.creditFacilityService.updateFacility(facilityId, updates, transaction);"] },
+    { "model": "terminateFacility runs in a locked transaction", "file": "stratcap/backend/src/controllers/creditFacilityController.ts", "scope": "terminateFacility = async (", "text": ["reason, transaction );"] },
+    { "model": "Drawdown and paydown requests each run in one transaction", "file": "stratcap/backend/src/controllers/creditFacilityController.ts", "scope": "export class CreditFacilityController", "text": [
+      "requestDrawdown = inTransaction(",
+      "approveDrawdown = inTransaction(",
+      "rejectDrawdown = inTransaction(",
+      "cancelDrawdown = inTransaction(",
+      "fundDrawdown = inTransaction(",
+      "initiatePaydown = inTransaction(",
+      "processPaydown = inTransaction(",
+      "cancelPaydown = inTransaction("
+    ] },
+    { "model": "Suspend and Reactivate: the update route accepts only these statuses", "file": "stratcap/backend/src/routes/creditFacilityRoutes.ts", "scope": "const updateFacilitySchema = Joi.object({", "text": ["facilityStatus: Joi.string().valid('active', 'suspended'),"] },
+    { "model": "Requests cannot set the stored balances", "file": "stratcap/backend/src/routes/creditFacilityRoutes.ts", "scope": "const facilityFields = {", "absent": true, "text": ["outstandingBalance", "availableAmount", "termsHistory"] }
+  ],
+  "writers": {
+    "comment": "Every call that writes a credit facility row. A new one is a path the model does not have.",
+    "dir": "stratcap/backend/src",
+    "exclude": ["stratcap/backend/src/models/", "stratcap/backend/src/tests/"],
+    "pattern": "\\bfacility\\.(update|save|increment|decrement|set)\\(|\\bCreditFacility\\.(update|upsert|increment|decrement|bulkCreate|create)\\(|UPDATE\\s+\"?credit_facilities",
+    "allowed": [
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async fundDrawdown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async processPaydown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async createFacility(", "count": 1 },
+      { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async updateFacility(", "count": 2 },
+      { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async terminateFacility(", "count": 1 },
+      { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async updateBorrowingBaseLimit(", "count": 1, "why": "writes only borrowingBaseLimit, which the model leaves out" }
+    ]
+  }
+}

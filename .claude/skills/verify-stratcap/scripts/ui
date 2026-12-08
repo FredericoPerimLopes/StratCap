@@ -7,7 +7,7 @@
 //   ui "$RUN" click "button[data-testid=create-fund]" fill "#name" "Aurora III" press Enter report after-save
 //   ui "$RUN" set "#eventDate" 2026-02-01 count "table tr"
 // Steps: login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value>
-//        | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>
+//        | press <key> | count <selector> | text | expect <text> | absent <text> | shot <name> | report <label> | wait <ms>
 // `open` and `report` print one summary line each. Exit code is 1 when any of those lines is not `ok`.
 // `report` also lists every write the page sent since the last `open`, with the answer. `writes: none` after a
 // submit means the form never reached the API.
@@ -16,7 +16,7 @@ const os = require('os');
 const path = require('path');
 const L = require('./lib');
 
-const USAGE = 'usage: ui "$RUN" <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>> …';
+const USAGE = 'usage: ui "$RUN" <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | expect <text> | absent <text> | shot <name> | report <label> | wait <ms>> …';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CLEAN = /Error loading|Something went wrong|Failed to (load|fetch|save)|Network Error|not authenticated|error occurred/i;
 
@@ -68,6 +68,8 @@ function findChrome(args) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1366, height: 900 });
   const events = { js: [], api: new Set(), writes: [] };
+  // A confirm box would hang the page. Accept it, and say so, so the transcript shows what was agreed to.
+  page.on('dialog', async (d) => { say(`dialog: "${d.message()}" accepted`); await d.accept(); });
   const reset = () => { events.js = []; events.api = new Set(); events.writes = []; };
   page.on('pageerror', (e) => events.js.push(String(e.message).slice(0, 200)));
   page.on('console', (m) => {
@@ -155,12 +157,20 @@ function findChrome(args) {
       await page.screenshot({ path: file });
       say(`screenshot ${file}`);
     } else if (step === 'report') await report(next());
+    else if (step === 'expect' || step === 'absent') {
+      // `expect` waits up to 10 s for the text to show; `absent` waits for it to go.
+      const wanted = next();
+      const want = step === 'expect';
+      let there = (await pageText()).includes(wanted);
+      for (let tries = 0; there !== want && tries < 40; tries++) { await sleep(250); there = (await pageText()).includes(wanted); }
+      say(`${step} "${wanted}": ${there === want ? 'ok' : 'FAILED'}`);
+    }
     else if (step === 'wait') await sleep(Number(next()) || 1000);
     else L.die(`unknown step "${step}". ${USAGE}`);
   }
   await browser.close();
   if (note) lines.push(note);
-  const bad = lines.some((l) => /-> .*\| (SHOWS ERROR|API ERROR|NOT SIGNED IN) \||login -> .*NOT SIGNED IN/.test(l));
+  const bad = lines.some((l) => /-> .*\| (SHOWS ERROR|API ERROR|NOT SIGNED IN) \||login -> .*NOT SIGNED IN|^(expect|absent) ".*": FAILED$/.test(l));
   L.log(runDir, `ui ${steps.join(' ')}`, `${note ? `${note}\n` : ''}${lines.join('\n')}`, bad ? 1 : 0);
   process.exit(bad ? 1 : 0);
 })().catch((e) => L.die(`ui failed: ${e.message}`));
