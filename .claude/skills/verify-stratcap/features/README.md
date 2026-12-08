@@ -16,7 +16,6 @@ Observed 2026-12-07 at commit `614f6d3`. A journey below failing **in the way de
 
 | Journey | What happens |
 |---|---|
-| Create a fund | `400` for an empty Hard Cap, then `500 numeric field overflow` with the form's own rate defaults |
 | Create an investor | nothing is sent and no message appears when Tax Residence is empty |
 | Create a fund family | `400`: the API wants `MM-DD`, the date field sends `YYYY-MM-DD` |
 | Create a capital activity | `404`: the form posts to a route that does not exist |

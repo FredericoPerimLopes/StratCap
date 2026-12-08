@@ -28,32 +28,32 @@ interface FundAttributes {
 interface FundCreationAttributes extends Optional<FundAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class Fund extends Model<FundAttributes, FundCreationAttributes> implements FundAttributes {
-  public id!: number;
-  public fundFamilyId!: number;
-  public name!: string;
-  public code!: string;
-  public type!: 'master' | 'feeder' | 'parallel' | 'subsidiary';
-  public vintage!: number;
-  public targetSize!: string;
-  public hardCap?: string;
-  public managementFeeRate!: string;
-  public carriedInterestRate!: string;
-  public preferredReturnRate!: string;
-  public investmentPeriodEnd?: Date;
-  public termEnd?: Date;
-  public extensionPeriods?: number;
-  public extensionLength?: number;
-  public currency!: string;
-  public status!: 'fundraising' | 'investing' | 'harvesting' | 'closed';
-  public settings?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundFamilyId: number;
+  public declare name: string;
+  public declare code: string;
+  public declare type: 'master' | 'feeder' | 'parallel' | 'subsidiary';
+  public declare vintage: number;
+  public declare targetSize: string;
+  public declare hardCap?: string;
+  public declare managementFeeRate: string;
+  public declare carriedInterestRate: string;
+  public declare preferredReturnRate: string;
+  public declare investmentPeriodEnd?: Date;
+  public declare termEnd?: Date;
+  public declare extensionPeriods?: number;
+  public declare extensionLength?: number;
+  public declare currency: string;
+  public declare status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
+  public declare settings?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly fundFamily?: any;
-  public readonly commitments?: any[];
-  public readonly investments?: any[];
-  public readonly capitalActivities?: any[];
+  public declare readonly fundFamily?: any;
+  public declare readonly commitments?: any[];
+  public declare readonly investments?: any[];
+  public declare readonly capitalActivities?: any[];
 
   // Virtual getters for Decimal values
   get targetSizeDecimal(): Decimal {
