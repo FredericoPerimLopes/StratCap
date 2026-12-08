@@ -7,7 +7,7 @@ A user lists capital calls and distributions and creates one.
 - `activities-list` with totals.
 - `activity-create`.
 - `activity-edit`.
-- `activity-approve` and `activity-payments` (not driven).
+- `activity-approve` and `activity-payments` (driven through the API; the UI buttons were not driven).
 
 ## How to get to it (user POV)
 
@@ -24,6 +24,8 @@ Preconditions: launched, seeded, signed in.
 - **Edit.** `$S/ui "$RUN" open /capital-activities/2/edit wait 1500 fill "#description" "Q1 call, revised" click "button[type=submit]" wait 2000 report after-edit`. Expected: `writes: 200 PUT /api/capital-activities/2` and the page on `/capital-activities`.
 - **Refusal.** `$S/api "$RUN" POST /api/capital-activities/capital-calls '{"fundId":2,"eventNumber":"CC-X-1","description":"x","eventDate":"2026-03-01","dueDate":"2026-03-15","baseAmount":"1000","totalAmount":"1000","includeClasses":[999],"allocationMethod":"pro_rata"}'`. Expected: `400 No eligible commitments found for this capital call`, and no new `CapitalActivities` row.
 - **Proof.** `$S/snapshot "$RUN" after-create`: `CapitalActivities` gains one row per create (the seed adds `CC-2026-001`), and `CapitalAllocations` gains a row per eligible commitment for a capital call.
+- **Approve.** `$S/api "$RUN" PUT /api/capital-activities/1/approve '{}'`. Expected `200 Capital activity approved successfully`. (The service included `CapitalAllocation` with the wrong alias, so this route used to answer `500 … alias (allocations) … does not match … (capitalAllocations)`; fixed 2026-12-08.)
+- **Pay.** `$S/api "$RUN" PUT /api/capital-allocations/1/payment '{"paidAmount":"10000000.00","paidDate":"2026-02-15"}'`. Expected `200`, and the commitment's `capitalCalled` becomes the paid amount, which the waterfall and carry math then count as contributed capital.
 
 ## Gotchas
 

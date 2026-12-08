@@ -424,7 +424,7 @@ class CapitalCallService {
       include: [
         {
           model: CapitalAllocation,
-          as: 'allocations',
+          as: 'capitalAllocations',
         },
       ],
     });

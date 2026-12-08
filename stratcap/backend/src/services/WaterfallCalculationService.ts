@@ -10,6 +10,7 @@ import PreferredReturnService from './PreferredReturnService';
 import CarriedInterestService from './CarriedInterestService';
 import TierAuditService from './TierAuditService';
 import DistributionAllocationService from './DistributionAllocationService';
+import { catchUp, returnOfCapital } from './waterfallMath';
 
 interface WaterfallConfig {
   tiers: Array<{
@@ -139,6 +140,7 @@ class WaterfallCalculationService {
     const tiers: WaterfallTier[] = [];
     let remainingAmount = distributionAmount;
     let cumulativeDistributed = new Decimal(0);
+    let preferredPaidNow = new Decimal(0);
 
     // Sort tiers by priority/level
     const sortedTiers = config.tiers.sort((a, b) => a.level - b.level);
@@ -149,12 +151,16 @@ class WaterfallCalculationService {
         tierConfig,
         remainingAmount,
         cumulativeDistributed,
+        preferredPaidNow,
         fundData
       );
 
       tiers.push(tier);
       remainingAmount = remainingAmount.minus(tier.distributedAmountDecimal);
       cumulativeDistributed = cumulativeDistributed.plus(tier.distributedAmountDecimal);
+      if (tierConfig.type === 'preferred_return') {
+        preferredPaidNow = preferredPaidNow.plus(tier.distributedAmountDecimal);
+      }
 
       // If no more amount to distribute, break
       if (remainingAmount.lte(0)) {
@@ -172,7 +178,8 @@ class WaterfallCalculationService {
     calculation: WaterfallCalculation,
     tierConfig: any,
     availableAmount: Decimal,
-    cumulativeDistributed: Decimal,
+    _cumulativeDistributed: Decimal,
+    preferredPaidNow: Decimal,
     fundData: any
   ): Promise<WaterfallTier> {
     let distributedAmount = new Decimal(0);
@@ -192,14 +199,16 @@ class WaterfallCalculationService {
         break;
 
       case 'catch_up':
-        const catchUpResult = this.calculateCatchUp(
-          cumulativeDistributed,
-          fundData.carriedInterestRate,
-          availableAmount,
-          tierConfig
-        );
-        distributedAmount = catchUpResult.amountToDistribute;
-        calculations = catchUpResult.calculations;
+        const catchUpResult = catchUp(preferredPaidNow, fundData.carriedInterestRate, availableAmount);
+        distributedAmount = catchUpResult.toDistribute;
+        calculations = {
+          type: 'catch_up',
+          preferredPaidNow: preferredPaidNow.toString(),
+          carriedInterestRate: fundData.carriedInterestRate.toString(),
+          catchUpTarget: catchUpResult.target.toString(),
+          catchUpDistributed: catchUpResult.toDistribute.toString(),
+          formula: 'catchUp = preferredPaid * carriedRate / (1 - carriedRate), limited to available',
+        };
         break;
 
       case 'carried_interest':
@@ -214,12 +223,15 @@ class WaterfallCalculationService {
         break;
 
       case 'distribution':
-        // Standard pro-rata distribution
-        distributedAmount = availableAmount;
+        // Return of capital: limited to the capital still unpaid, so the
+        // preferred, catch-up and carry tiers below actually run.
+        distributedAmount = returnOfCapital(availableAmount, new Decimal(fundData.remainingCapital));
         calculations = {
-          type: 'pro_rata_distribution',
-          lpAllocation: availableAmount.mul(tierConfig.lpAllocation).div(100),
-          gpAllocation: availableAmount.mul(tierConfig.gpAllocation).div(100),
+          type: 'return_of_capital',
+          available: availableAmount.toString(),
+          remainingCapital: new Decimal(fundData.remainingCapital).toString(),
+          distributed: distributedAmount.toString(),
+          formula: 'min(available, remainingCapital)',
         };
         break;
 
@@ -248,35 +260,6 @@ class WaterfallCalculationService {
     });
 
     return tier;
-  }
-
-  /**
-   * Calculate catch-up provision
-   */
-  private calculateCatchUp(
-    cumulativeDistributed: Decimal,
-    carriedInterestRate: Decimal,
-    availableAmount: Decimal,
-    tierConfig: any
-  ): { amountToDistribute: Decimal; calculations: Record<string, any> } {
-    // Catch-up allows GP to receive distributions until they have their carried interest percentage
-    const targetGPAmount = cumulativeDistributed.mul(carriedInterestRate).div(100);
-    const currentGPAmount = cumulativeDistributed.mul(tierConfig.gpAllocation).div(100);
-    const catchUpNeeded = targetGPAmount.minus(currentGPAmount);
-
-    const amountToDistribute = Decimal.min(availableAmount, catchUpNeeded.gt(0) ? catchUpNeeded : new Decimal(0));
-
-    return {
-      amountToDistribute,
-      calculations: {
-        type: 'catch_up',
-        targetGPAmount: targetGPAmount.toString(),
-        currentGPAmount: currentGPAmount.toString(),
-        catchUpNeeded: catchUpNeeded.toString(),
-        cumulativeDistributed: cumulativeDistributed.toString(),
-        carriedInterestRate: carriedInterestRate.toString(),
-      },
-    };
   }
 
   /**
@@ -494,12 +477,12 @@ class WaterfallCalculationService {
       return sum.plus(tier.distributedAmountDecimal);
     }, new Decimal(0));
 
-    const lpTotalDistribution = distributions
-      .filter(d => d.eventType !== 'carried_interest')
+    const gpTotalDistribution = distributions
+      .filter(d => d.eventType === 'carried_interest' || d.eventType === 'catch_up')
       .reduce((sum, dist) => sum.plus(dist.distributionAmountDecimal), new Decimal(0));
 
-    const gpTotalDistribution = distributions
-      .filter(d => d.eventType === 'carried_interest')
+    const lpTotalDistribution = distributions
+      .filter(d => d.eventType !== 'carried_interest' && d.eventType !== 'catch_up')
       .reduce((sum, dist) => sum.plus(dist.distributionAmountDecimal), new Decimal(0));
 
     const returnOfCapital = distributions
@@ -518,12 +501,17 @@ class WaterfallCalculationService {
       .filter(d => d.eventType === 'carried_interest')
       .reduce((sum, dist) => sum.plus(dist.distributionAmountDecimal), new Decimal(0));
 
+    const catchUpAmount = distributions
+      .filter(d => d.eventType === 'catch_up')
+      .reduce((sum, dist) => sum.plus(dist.distributionAmountDecimal), new Decimal(0));
+
     return {
       totalDistributed,
       returnOfCapital,
       capitalGains,
       preferredReturnPaid,
       carriedInterestAmount,
+      catchUpAmount,
       lpTotalDistribution,
       gpTotalDistribution,
     };
@@ -543,6 +531,7 @@ class WaterfallCalculationService {
       capitalGains: summary.capitalGains.toString(),
       preferredReturnPaid: summary.preferredReturnPaid.toString(),
       carriedInterestAmount: summary.carriedInterestAmount.toString(),
+      catchUpAmount: summary.catchUpAmount.toString(),
       tierResults: {
         tiers: tiers.map(t => ({
           level: t.tierLevel,

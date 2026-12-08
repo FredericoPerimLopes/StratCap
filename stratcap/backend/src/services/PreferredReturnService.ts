@@ -88,8 +88,9 @@ class PreferredReturnService {
     annualRate: Decimal,
     days: number
   ): Decimal {
-    const dailyRate = annualRate.div(this.DAYS_PER_YEAR);
-    return capitalBase.mul(dailyRate).mul(days).div(100);
+    // Multiply before dividing: capital * rate * days / 365 keeps full precision,
+    // where dividing the rate first loses it (0.08/365 is a repeating decimal).
+    return capitalBase.mul(annualRate).mul(days).div(this.DAYS_PER_YEAR);
   }
 
   /**
@@ -175,7 +176,7 @@ class PreferredReturnService {
         break;
     }
 
-    const ratePerPeriod = annualRate.div(100).div(periodsPerYear);
+    const ratePerPeriod = annualRate.div(periodsPerYear);
     const totalPeriods = years.mul(periodsPerYear);
 
     // A = P(1 + r/n)^(nt)
@@ -303,8 +304,8 @@ class PreferredReturnService {
       errors.push('Capital base cannot be negative');
     }
 
-    if (annualRate.lt(0) || annualRate.gt(100)) {
-      errors.push('Annual rate must be between 0% and 100%');
+    if (annualRate.lt(0) || annualRate.gt(1)) {
+      errors.push('Annual rate must be between 0 and 1 (fractions, not percentages)');
     }
 
     if (days < 0) {
@@ -345,8 +346,8 @@ class PreferredReturnService {
         break;
     }
 
-    const ratePerPeriod = nominalRate.div(100).div(periodsPerYear);
-    const effectiveRate = ratePerPeriod.plus(1).pow(periodsPerYear).minus(1).mul(100);
+    const ratePerPeriod = nominalRate.div(periodsPerYear);
+    const effectiveRate = ratePerPeriod.plus(1).pow(periodsPerYear).minus(1);
 
     return effectiveRate;
   }

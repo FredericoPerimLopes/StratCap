@@ -45,7 +45,7 @@ class CarriedInterestService {
       }
 
       // Calculate carried interest on the distribution
-      const carriedInterestEarned = distributionAmount.mul(carriedInterestRate).div(100);
+      const carriedInterestEarned = distributionAmount.mul(carriedInterestRate);
       
       // Split between LP and GP
       const gpAmount = carriedInterestEarned;
@@ -65,7 +65,7 @@ class CarriedInterestService {
           carriedInterestEarned: carriedInterestEarned.toString(),
           gpAmount: gpAmount.toString(),
           lpAmount: lpAmount.toString(),
-          formula: 'distributionAmount * (carriedInterestRate / 100)',
+          formula: 'distributionAmount * carriedInterestRate',
         },
       };
 
@@ -89,7 +89,7 @@ class CarriedInterestService {
     totalContributions: Decimal,
     hurdleRate: Decimal
   ): HurdleCalculation {
-    const hurdleAmount = totalContributions.mul(hurdleRate).div(100);
+    const hurdleAmount = totalContributions.mul(hurdleRate);
     const hurdleMet = totalReturned.gte(hurdleAmount);
     const excessAmount = totalReturned.minus(hurdleAmount);
 
@@ -100,7 +100,7 @@ class CarriedInterestService {
       hurdleAmount: hurdleAmount.toString(),
       hurdleMet,
       excessAmount: excessAmount.toString(),
-      formula: 'hurdleAmount = totalContributions * (hurdleRate / 100)',
+      formula: 'hurdleAmount = totalContributions * hurdleRate',
     };
 
     return {
@@ -168,10 +168,14 @@ class CarriedInterestService {
       if (!hurdleResult.hurdleMet) {
         return this.createZeroCarriedInterestResult(new Decimal(0), hurdleResult);
       }
-      carriedInterestBase = hurdleResult.excessAmount;
+      // Carry on the profit above the hurdle, not on the proceeds above it.
+      carriedInterestBase = Decimal.max(
+        totalProfit.minus(hurdleResult.hurdleAmount),
+        new Decimal(0)
+      );
     }
 
-    const carriedInterestEarned = carriedInterestBase.mul(carriedInterestRate).div(100);
+    const carriedInterestEarned = carriedInterestBase.mul(carriedInterestRate);
     const lpAmount = totalProfit.minus(carriedInterestEarned);
 
     const calculations = {
@@ -187,7 +191,7 @@ class CarriedInterestService {
         carriedInterestBase: carriedInterestBase.toString(),
         carriedInterestEarned: carriedInterestEarned.toString(),
         lpAmount: lpAmount.toString(),
-        formula: 'carriedInterest = totalProfit * (carriedInterestRate / 100)',
+        formula: 'carriedInterest = totalProfit * carriedInterestRate',
       },
     };
 
@@ -215,7 +219,7 @@ class CarriedInterestService {
     calculations: Record<string, any>;
   }> {
     // Calculate target carried interest based on cumulative distributions
-    const targetCarriedInterest = cumulativeDistributions.mul(carriedInterestRate).div(100);
+    const targetCarriedInterest = cumulativeDistributions.mul(carriedInterestRate);
     
     // Calculate catch-up needed
     const catchUpNeeded = targetCarriedInterest.minus(cumulativeCarriedPaid);
@@ -223,7 +227,7 @@ class CarriedInterestService {
     
     // Remaining amount after catch-up goes to normal split
     const remainingAmount = distributionAmount.minus(catchUpAmount);
-    const normalCarriedInterest = remainingAmount.mul(carriedInterestRate).div(100);
+    const normalCarriedInterest = remainingAmount.mul(carriedInterestRate);
     
     const totalGPAmount = catchUpAmount.plus(normalCarriedInterest);
     const totalLPAmount = distributionAmount.minus(totalGPAmount);
@@ -275,7 +279,7 @@ class CarriedInterestService {
     // Calculate what carried interest should have been based on final results
     const finalProfit = totalDistributions.minus(totalContributions);
     const correctCarriedInterest = finalProfit.gt(0) 
-      ? finalProfit.mul(carriedInterestRate).div(100) 
+      ? finalProfit.mul(carriedInterestRate) 
       : new Decimal(0);
 
     // Calculate overdistribution
@@ -300,7 +304,7 @@ class CarriedInterestService {
       },
       formulas: {
         finalProfit: 'totalDistributions - totalContributions',
-        correctCarriedInterest: 'finalProfit * (carriedInterestRate / 100)',
+        correctCarriedInterest: 'finalProfit * carriedInterestRate',
         clawbackRequired: 'max(0, totalCarriedInterestPaid - correctCarriedInterest)',
       },
     };
@@ -358,7 +362,7 @@ class CarriedInterestService {
       };
     }
 
-    const carriedInterestEarned = distributionAmount.mul(applicableRate).div(100);
+    const carriedInterestEarned = distributionAmount.mul(applicableRate);
     const lpAmount = distributionAmount.minus(carriedInterestEarned);
 
     const calculations = {
@@ -411,8 +415,8 @@ class CarriedInterestService {
       errors.push('Distribution amount cannot be negative');
     }
 
-    if (carriedInterestRate.lt(0) || carriedInterestRate.gt(100)) {
-      errors.push('Carried interest rate must be between 0% and 100%');
+    if (carriedInterestRate.lt(0) || carriedInterestRate.gt(1)) {
+      errors.push('Carried interest rate must be between 0 and 1 (fractions, not percentages)');
     }
 
     if (totalReturned.lt(0)) {
