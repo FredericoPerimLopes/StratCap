@@ -30,34 +30,34 @@ export interface JournalEntryAttributes {
 interface JournalEntryCreationAttributes extends Optional<JournalEntryAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class JournalEntry extends Model<JournalEntryAttributes, JournalEntryCreationAttributes> implements JournalEntryAttributes {
-  public id!: number;
-  public entryNumber!: string;
-  public entryDate!: Date;
-  public description!: string;
-  public reference?: string;
-  public sourceType!: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
-  public sourceId?: string;
-  public status!: 'draft' | 'posted' | 'reversed';
-  public reversalId?: number;
-  public totalDebitAmount!: string;
-  public totalCreditAmount!: string;
-  public fundId?: number;
-  public createdBy!: number;
-  public postedBy?: number;
-  public postedAt?: Date;
-  public reversedBy?: number;
-  public reversedAt?: Date;
-  public reversalReason?: string;
-  public metadata?: Record<string, any>;
+  public declare id: number;
+  public declare entryNumber: string;
+  public declare entryDate: Date;
+  public declare description: string;
+  public declare reference?: string;
+  public declare sourceType: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
+  public declare sourceId?: string;
+  public declare status: 'draft' | 'posted' | 'reversed';
+  public declare reversalId?: number;
+  public declare totalDebitAmount: string;
+  public declare totalCreditAmount: string;
+  public declare fundId?: number;
+  public declare createdBy: number;
+  public declare postedBy?: number;
+  public declare postedAt?: Date;
+  public declare reversedBy?: number;
+  public declare reversedAt?: Date;
+  public declare reversalReason?: string;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public lineItems?: JournalEntryLineItem[];
-  public fund?: any; // Would be Fund model
-  public reversalEntry?: JournalEntry;
-  public originalEntry?: JournalEntry;
+  public declare lineItems?: JournalEntryLineItem[];
+  public declare fund?: any; // Would be Fund model
+  public declare reversalEntry?: JournalEntry;
+  public declare originalEntry?: JournalEntry;
 
   /**
    * Get total debit amount as Decimal
@@ -127,28 +127,28 @@ export interface JournalEntryLineItemAttributes {
 interface JournalEntryLineItemCreationAttributes extends Optional<JournalEntryLineItemAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class JournalEntryLineItem extends Model<JournalEntryLineItemAttributes, JournalEntryLineItemCreationAttributes> implements JournalEntryLineItemAttributes {
-  public id!: number;
-  public journalEntryId!: number;
-  public lineNumber!: number;
-  public glAccountId!: number;
-  public debitAmount!: string;
-  public creditAmount!: string;
-  public description?: string;
-  public reference?: string;
-  public fundId?: number;
-  public investorId?: number;
-  public investmentId?: number;
-  public metadata?: Record<string, any>;
+  public declare id: number;
+  public declare journalEntryId: number;
+  public declare lineNumber: number;
+  public declare glAccountId: number;
+  public declare debitAmount: string;
+  public declare creditAmount: string;
+  public declare description?: string;
+  public declare reference?: string;
+  public declare fundId?: number;
+  public declare investorId?: number;
+  public declare investmentId?: number;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public journalEntry?: JournalEntry;
-  public glAccount?: GLAccount;
-  public fund?: any;
-  public investor?: any;
-  public investment?: any;
+  public declare journalEntry?: JournalEntry;
+  public declare glAccount?: GLAccount;
+  public declare fund?: any;
+  public declare investor?: any;
+  public declare investment?: any;
 
   /**
    * Get debit amount as Decimal

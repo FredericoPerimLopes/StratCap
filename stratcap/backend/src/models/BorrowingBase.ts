@@ -37,34 +37,34 @@ export interface BorrowingBaseAttributes {
 export interface BorrowingBaseCreationAttributes extends Omit<BorrowingBaseAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class BorrowingBase extends Model<BorrowingBaseAttributes, BorrowingBaseCreationAttributes> implements BorrowingBaseAttributes {
-  public id!: string;
-  public facilityId!: string;
-  public calculatedBy!: string;
-  public approvedBy?: string;
-  public reportingDate!: Date;
-  public calculationDate!: Date;
-  public approvalDate?: Date;
-  public totalBorrowingBase!: string;
-  public eligibleAssets!: string;
-  public ineligibleAssets!: string;
-  public advanceRate!: string;
-  public concentrationLimits!: any;
-  public eligibilityTests!: any;
-  public concentrationTests!: any;
-  public status!: 'draft' | 'submitted' | 'approved' | 'rejected' | 'expired';
-  public version!: number;
-  public previousVersion?: string;
-  public nextReviewDate?: Date;
-  public assetDetails!: any;
-  public exceptions!: any;
-  public complianceChecks!: any;
-  public certifications!: any;
-  public documents!: string[];
-  public auditTrail!: any;
-  public notifications!: any;
-  public metadata!: any;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare facilityId: string;
+  public declare calculatedBy: string;
+  public declare approvedBy?: string;
+  public declare reportingDate: Date;
+  public declare calculationDate: Date;
+  public declare approvalDate?: Date;
+  public declare totalBorrowingBase: string;
+  public declare eligibleAssets: string;
+  public declare ineligibleAssets: string;
+  public declare advanceRate: string;
+  public declare concentrationLimits: any;
+  public declare eligibilityTests: any;
+  public declare concentrationTests: any;
+  public declare status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'expired';
+  public declare version: number;
+  public declare previousVersion?: string;
+  public declare nextReviewDate?: Date;
+  public declare assetDetails: any;
+  public declare exceptions: any;
+  public declare complianceChecks: any;
+  public declare certifications: any;
+  public declare documents: string[];
+  public declare auditTrail: any;
+  public declare notifications: any;
+  public declare metadata: any;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   public static associations: {

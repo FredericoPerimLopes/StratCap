@@ -38,35 +38,35 @@ export interface CreditPaydownAttributes {
 export interface CreditPaydownCreationAttributes extends Omit<CreditPaydownAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditPaydown extends Model<CreditPaydownAttributes, CreditPaydownCreationAttributes> implements CreditPaydownAttributes {
-  public id!: string;
-  public facilityId!: string;
-  public initiatedBy!: string;
-  public processedBy?: string;
-  public paydownAmount!: string;
-  public principalAmount!: string;
-  public interestAmount!: string;
-  public feesAmount!: string;
-  public paymentDate!: Date;
-  public initiatedDate!: Date;
-  public processedDate?: Date;
-  public paydownType!: 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
-  public paymentMethod!: 'wire' | 'ach' | 'check' | 'internal_transfer';
-  public paymentReference?: string;
-  public status!: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
-  public failureReason?: string;
-  public reversalReference?: string;
-  public purpose?: string;
-  public prepaymentPenalty?: string;
-  public outstandingAfterPaydown?: string;
-  public availableAfterPaydown?: string;
-  public allocations!: any;
-  public accountingEntries!: any;
-  public documents!: string[];
-  public approvals!: any;
-  public notifications!: any;
-  public metadata!: any;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare facilityId: string;
+  public declare initiatedBy: string;
+  public declare processedBy?: string;
+  public declare paydownAmount: string;
+  public declare principalAmount: string;
+  public declare interestAmount: string;
+  public declare feesAmount: string;
+  public declare paymentDate: Date;
+  public declare initiatedDate: Date;
+  public declare processedDate?: Date;
+  public declare paydownType: 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
+  public declare paymentMethod: 'wire' | 'ach' | 'check' | 'internal_transfer';
+  public declare paymentReference?: string;
+  public declare status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  public declare failureReason?: string;
+  public declare reversalReference?: string;
+  public declare purpose?: string;
+  public declare prepaymentPenalty?: string;
+  public declare outstandingAfterPaydown?: string;
+  public declare availableAfterPaydown?: string;
+  public declare allocations: any;
+  public declare accountingEntries: any;
+  public declare documents: string[];
+  public declare approvals: any;
+  public declare notifications: any;
+  public declare metadata: any;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   public static associations: {

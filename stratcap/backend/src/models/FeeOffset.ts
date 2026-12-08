@@ -21,19 +21,19 @@ interface FeeOffsetAttributes {
 interface FeeOffsetCreationAttributes extends Optional<FeeOffsetAttributes, 'id' | 'isApproved' | 'createdAt' | 'updatedAt'> {}
 
 class FeeOffset extends Model<FeeOffsetAttributes, FeeOffsetCreationAttributes> implements FeeOffsetAttributes {
-  public id!: number;
-  public feeCalculationId!: number;
-  public offsetType!: 'transaction_fee' | 'monitoring_fee' | 'consulting_fee' | 'expense_reimbursement' | 'other';
-  public offsetAmount!: string;
-  public offsetDate!: Date;
-  public description!: string;
-  public sourceReference?: string;
-  public isApproved!: boolean;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare feeCalculationId: number;
+  public declare offsetType: 'transaction_fee' | 'monitoring_fee' | 'consulting_fee' | 'expense_reimbursement' | 'other';
+  public declare offsetAmount: string;
+  public declare offsetDate: Date;
+  public declare description: string;
+  public declare sourceReference?: string;
+  public declare isApproved: boolean;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get offsetAmountDecimal(): Decimal {

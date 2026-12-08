@@ -28,9 +28,12 @@ const databaseConfig = {
     dialectOptions: databaseEncryptionConfig.dialectOptions,
   }),
   // Query timeout - removed as incompatible with Sequelize Options type
-  // Retry configuration
+  // Retry only when the connection failed. Without `match` every failed query is replayed,
+  // and inside a transaction the replays answer "current transaction is aborted",
+  // which hides the real error (a foreign key or bad value) from the caller.
   retry: {
     max: 3,
+    match: [/ECONNRESET/, /ETIMEDOUT/, /ECONNREFUSED/, /SequelizeConnectionError/, /SequelizeConnectionRefusedError/, /SequelizeConnectionTimedOutError/],
   },
 };
 

@@ -38,36 +38,36 @@ interface WaterfallCalculationAttributes {
 interface WaterfallCalculationCreationAttributes extends Optional<WaterfallCalculationAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class WaterfallCalculation extends Model<WaterfallCalculationAttributes, WaterfallCalculationCreationAttributes> implements WaterfallCalculationAttributes {
-  public id!: number;
-  public fundId!: number;
-  public capitalActivityId?: number;
-  public calculationType!: 'distribution' | 'hypothetical' | 'irr_analysis';
-  public calculationDate!: Date;
-  public totalDistribution!: string;
-  public totalDistributed!: string;
-  public returnOfCapital!: string;
-  public capitalGains!: string;
-  public preferredReturnAccrued!: string;
-  public preferredReturnPaid!: string;
-  public catchUpAmount!: string;
-  public carriedInterestAmount!: string;
-  public cumulativeDistributions!: string;
-  public cumulativeReturned!: string;
-  public remainingCapital!: string;
-  public grossIRR?: string;
-  public netIRR?: string;
-  public multiple?: string;
-  public status!: 'draft' | 'calculated' | 'approved' | 'distributed';
-  public tierResults!: Record<string, any>;
-  public allocationResults!: Record<string, any>;
-  public auditTrail!: Record<string, any>;
-  public calculationInputs!: Record<string, any>;
-  public metadata?: Record<string, any>;
-  public createdBy!: number;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare capitalActivityId?: number;
+  public declare calculationType: 'distribution' | 'hypothetical' | 'irr_analysis';
+  public declare calculationDate: Date;
+  public declare totalDistribution: string;
+  public declare totalDistributed: string;
+  public declare returnOfCapital: string;
+  public declare capitalGains: string;
+  public declare preferredReturnAccrued: string;
+  public declare preferredReturnPaid: string;
+  public declare catchUpAmount: string;
+  public declare carriedInterestAmount: string;
+  public declare cumulativeDistributions: string;
+  public declare cumulativeReturned: string;
+  public declare remainingCapital: string;
+  public declare grossIRR?: string;
+  public declare netIRR?: string;
+  public declare multiple?: string;
+  public declare status: 'draft' | 'calculated' | 'approved' | 'distributed';
+  public declare tierResults: Record<string, any>;
+  public declare allocationResults: Record<string, any>;
+  public declare auditTrail: Record<string, any>;
+  public declare calculationInputs: Record<string, any>;
+  public declare metadata?: Record<string, any>;
+  public declare createdBy: number;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get totalDistributionDecimal(): Decimal {

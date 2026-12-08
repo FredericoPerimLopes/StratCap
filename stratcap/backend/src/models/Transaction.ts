@@ -32,37 +32,37 @@ interface TransactionAttributes {
 interface TransactionCreationAttributes extends Optional<TransactionAttributes, 'id' | 'currency' | 'direction' | 'isReversed' | 'createdAt' | 'updatedAt'> {}
 
 class Transaction extends Model<TransactionAttributes, TransactionCreationAttributes> implements TransactionAttributes {
-  public id!: number;
-  public fundId!: number;
-  public commitmentId!: number;
-  public capitalActivityId?: number;
-  public transactionDate!: Date;
-  public effectiveDate!: Date;
-  public transactionType!: 'capital_call' | 'distribution' | 'fee' | 'expense' | 'equalization' | 'transfer' | 'adjustment';
-  public transactionCode!: string;
-  public description!: string;
-  public amount!: string;
-  public currency!: string;
-  public baseAmount?: string;
-  public exchangeRate?: string;
-  public direction!: 'debit' | 'credit';
-  public category?: string;
-  public subCategory?: string;
-  public glAccountCode?: string;
-  public isReversed!: boolean;
-  public reversalOfId?: number;
-  public batchId?: string;
-  public referenceNumber?: string;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare commitmentId: number;
+  public declare capitalActivityId?: number;
+  public declare transactionDate: Date;
+  public declare effectiveDate: Date;
+  public declare transactionType: 'capital_call' | 'distribution' | 'fee' | 'expense' | 'equalization' | 'transfer' | 'adjustment';
+  public declare transactionCode: string;
+  public declare description: string;
+  public declare amount: string;
+  public declare currency: string;
+  public declare baseAmount?: string;
+  public declare exchangeRate?: string;
+  public declare direction: 'debit' | 'credit';
+  public declare category?: string;
+  public declare subCategory?: string;
+  public declare glAccountCode?: string;
+  public declare isReversed: boolean;
+  public declare reversalOfId?: number;
+  public declare batchId?: string;
+  public declare referenceNumber?: string;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly fund?: any;
-  public readonly commitment?: any;
-  public readonly capitalActivity?: any;
-  public readonly originalTransaction?: any;
+  public declare readonly fund?: any;
+  public declare readonly commitment?: any;
+  public declare readonly capitalActivity?: any;
+  public declare readonly originalTransaction?: any;
 
   // Associations
   static associate(models: any) {

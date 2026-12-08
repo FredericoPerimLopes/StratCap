@@ -1,5 +1,4 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
-import axios from 'axios';
 import { fundAPI } from '../../services/api';
 import { Fund } from '../../types/api';
 
@@ -45,32 +44,19 @@ export const fetchFundById = createAsyncThunk(
   }
 );
 
-const serverError = (error: unknown) =>
-  axios.isAxiosError(error)
-    ? new Error(error.response?.data?.error || error.response?.data?.message || error.message)
-    : error;
-
 export const createFund = createAsyncThunk(
   'fund/createFund',
   async (data: Omit<Fund, 'id' | 'createdAt' | 'updatedAt'>) => {
-    try {
-      const response = await fundAPI.create(data);
-      return response.data;
-    } catch (error) {
-      throw serverError(error);
-    }
+    const response = await fundAPI.create(data);
+    return response.data;
   }
 );
 
 export const updateFund = createAsyncThunk(
   'fund/updateFund',
   async ({ id, data }: { id: number; data: Partial<Omit<Fund, 'id' | 'createdAt' | 'updatedAt'>> }) => {
-    try {
-      const response = await fundAPI.update(id, data);
-      return response.data;
-    } catch (error) {
-      throw serverError(error);
-    }
+    const response = await fundAPI.update(id, data);
+    return response.data;
   }
 );
 

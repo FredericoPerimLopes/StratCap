@@ -26,28 +26,28 @@ interface FeeCalculationAttributes {
 interface FeeCalculationCreationAttributes extends Optional<FeeCalculationAttributes, 'id' | 'status' | 'isAccrual' | 'createdAt' | 'updatedAt'> {}
 
 class FeeCalculation extends Model<FeeCalculationAttributes, FeeCalculationCreationAttributes> implements FeeCalculationAttributes {
-  public id!: number;
-  public fundId!: number;
-  public periodStartDate!: Date;
-  public periodEndDate!: Date;
-  public calculationDate!: Date;
-  public feeType!: 'management' | 'carried_interest' | 'other';
-  public basis!: 'nav' | 'commitments' | 'invested_capital' | 'distributions';
-  public basisAmount!: string;
-  public feeRate!: string;
-  public grossFeeAmount!: string;
-  public netFeeAmount!: string;
-  public status!: 'calculated' | 'posted' | 'paid' | 'reversed';
-  public isAccrual!: boolean;
-  public description?: string;
-  public calculationMethod?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare periodStartDate: Date;
+  public declare periodEndDate: Date;
+  public declare calculationDate: Date;
+  public declare feeType: 'management' | 'carried_interest' | 'other';
+  public declare basis: 'nav' | 'commitments' | 'invested_capital' | 'distributions';
+  public declare basisAmount: string;
+  public declare feeRate: string;
+  public declare grossFeeAmount: string;
+  public declare netFeeAmount: string;
+  public declare status: 'calculated' | 'posted' | 'paid' | 'reversed';
+  public declare isAccrual: boolean;
+  public declare description?: string;
+  public declare calculationMethod?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly offsets?: any[];
-  public readonly waivers?: any[];
+  public declare readonly offsets?: any[];
+  public declare readonly waivers?: any[];
 
   // Virtual getters for Decimal values
   get basisAmountDecimal(): Decimal {

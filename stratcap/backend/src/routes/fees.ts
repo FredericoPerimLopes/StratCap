@@ -1,7 +1,16 @@
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import FeeController from '../controllers/FeeController';
-import { validateQuery } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { body, param, query, validationResult } from 'express-validator';
+
+// Ends the request with the failed checks from the chains before it, or passes on.
+const rejectInvalid = (req: Request, res: Response, next: NextFunction): void => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) {
+    res.status(400).json({ errors: errors.array() });
+    return;
+  }
+  next();
+};
 
 const router = Router();
 const feeController = new FeeController();
@@ -51,14 +60,14 @@ const feeBasisValidation = [
 router.post(
   '/funds/:fundId/management-fees/calculate',
   managementFeeValidation,
-  validateQuery,
+  rejectInvalid,
   feeController.calculateManagementFee
 );
 
 router.post(
   '/calculations/:calculationId/true-up',
   trueUpValidation,
-  validateQuery,
+  rejectInvalid,
   feeController.createManagementFeetrueUp
 );
 
@@ -66,7 +75,7 @@ router.post(
 router.post(
   '/funds/:fundId/carried-interest/calculate',
   carriedInterestValidation,
-  validateQuery,
+  rejectInvalid,
   feeController.calculateCarriedInterest
 );
 
@@ -79,14 +88,14 @@ router.get(
     query('endDate').optional().isISO8601().withMessage('End date must be a valid date'),
     query('feeType').optional().isIn(['management', 'carried_interest', 'other']).withMessage('Invalid fee type'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.getFeeCalculations
 );
 
 router.post(
   '/calculations/:calculationId/post',
   [param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required')],
-  validateQuery,
+  rejectInvalid,
   feeController.postFeeCalculation
 );
 
@@ -96,7 +105,7 @@ router.post(
     param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required'),
     body('reason').isString().isLength({ min: 10 }).withMessage('Reversal reason is required and must be at least 10 characters'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.reverseFeeCalculation
 );
 
@@ -104,7 +113,7 @@ router.post(
 router.post(
   '/calculations/:calculationId/offsets',
   offsetValidation,
-  validateQuery,
+  rejectInvalid,
   feeController.createFeeOffset
 );
 
@@ -114,14 +123,14 @@ router.post(
     param('offsetId').isInt({ min: 1 }).withMessage('Valid offset ID is required'),
     body('userId').optional().isInt({ min: 1 }).withMessage('Valid user ID is required'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.approveFeeOffset
 );
 
 router.get(
   '/offsets/pending',
   [query('fundId').optional().isInt({ min: 1 }).withMessage('Fund ID must be a valid integer')],
-  validateQuery,
+  rejectInvalid,
   feeController.getPendingOffsets
 );
 
@@ -131,7 +140,7 @@ router.get(
     param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
     query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('Year must be a valid year'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.getOffsetSummary
 );
 
@@ -139,7 +148,7 @@ router.get(
 router.post(
   '/funds/:fundId/basis/snapshot',
   feeBasisValidation,
-  validateQuery,
+  rejectInvalid,
   feeController.createFeeBasisSnapshot
 );
 
@@ -151,7 +160,7 @@ router.get(
     query('startDate').optional().isISO8601().withMessage('Start date must be a valid date'),
     query('endDate').optional().isISO8601().withMessage('End date must be a valid date'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.getFeeBasisHistory
 );
 
@@ -162,7 +171,7 @@ router.get(
     param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
     query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('Year must be a valid year'),
   ],
-  validateQuery,
+  rejectInvalid,
   feeController.getFeeSummary
 );
 

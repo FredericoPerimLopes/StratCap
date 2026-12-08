@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import authService from '../services/authService';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, devAuthEnabled, getDevUser, MOCK_TOKEN } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 
 export class AuthController {
@@ -22,20 +22,20 @@ export class AuthController {
       const { email, password, mfaToken } = req.body;
       
       // TESTING BYPASS: Allow any credentials during testing
-      if (process.env.NODE_ENV !== 'production' || process.env.TESTING_MODE === 'true') {
-        // Create mock response for testing
+      if (devAuthEnabled()) {
+        const devUser = await getDevUser();
         const mockResult = {
           user: {
-            id: 1,
-            email: email,
-            firstName: 'Test',
-            lastName: 'User',
-            role: 'admin',
-            isActive: true,
-            mfaEnabled: false,
+            id: devUser.id,
+            email: devUser.email,
+            firstName: devUser.firstName,
+            lastName: devUser.lastName,
+            role: devUser.role,
+            isActive: devUser.isActive,
+            mfaEnabled: devUser.mfaEnabled,
             lastLogin: new Date().toISOString(),
           },
-          token: 'mock-jwt-token-for-testing',
+          token: MOCK_TOKEN,
           refreshToken: 'mock-refresh-token-for-testing'
         };
 

@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
+import { useSnackbar } from 'notistack';
 import { AppDispatch, RootState } from '../../store';
 import { createFundFamily, updateFundFamily, fetchFundFamilyById } from '../../store/slices/fundFamilySlice';
+import { fiscalYearEndFromDateInput, fiscalYearEndToDateInput } from '../../utils/fiscal-year';
 import {
   BuildingOfficeIcon,
   CurrencyDollarIcon,
-  GlobeAltIcon,
-  CheckCircleIcon
+  GlobeAltIcon
 } from '@heroicons/react/24/outline';
 
 interface FundFamilyFormData {
@@ -31,6 +32,7 @@ interface FundFamilyFormData {
 const FundFamilyForm: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch<AppDispatch>();
+  const { enqueueSnackbar } = useSnackbar();
   const { id } = useParams<{ id: string }>();
   const isEdit = !!id;
   
@@ -55,7 +57,6 @@ const FundFamilyForm: React.FC = () => {
   });
 
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [showSuccess, setShowSuccess] = useState(false);
 
   useEffect(() => {
     if (isEdit && id) {
@@ -71,7 +72,7 @@ const FundFamilyForm: React.FC = () => {
         description: currentFundFamily.description || '',
         managementCompany: currentFundFamily.managementCompany || '',
         primaryCurrency: currentFundFamily.primaryCurrency || 'USD',
-        fiscalYearEnd: currentFundFamily.fiscalYearEnd || '',
+        fiscalYearEnd: fiscalYearEndToDateInput(currentFundFamily.fiscalYearEnd || ''),
         status: currentFundFamily.status || 'active',
         settings: (currentFundFamily.settings && typeof currentFundFamily.settings === 'object' && 'autoApproveCapitalCalls' in currentFundFamily.settings) ? currentFundFamily.settings as typeof formData.settings : formData.settings
       });
@@ -122,19 +123,18 @@ const FundFamilyForm: React.FC = () => {
       return;
     }
 
+    const payload = { ...formData, fiscalYearEnd: fiscalYearEndFromDateInput(formData.fiscalYearEnd) };
+
     try {
       if (isEdit && id) {
-        await dispatch(updateFundFamily({ id: Number(id), data: formData })).unwrap();
+        await dispatch(updateFundFamily({ id: Number(id), data: payload })).unwrap();
       } else {
-        await dispatch(createFundFamily(formData)).unwrap();
+        await dispatch(createFundFamily(payload)).unwrap();
       }
-      
-      setShowSuccess(true);
-      setTimeout(() => {
-        navigate('/fund-families');
-      }, 1500);
+      enqueueSnackbar(isEdit ? 'Fund family updated' : 'Fund family created', { variant: 'success' });
+      navigate('/fund-families');
     } catch (error) {
-      console.error('Failed to save fund family:', error);
+      setValidationErrors({ general: (error as Error).message || 'Failed to save fund family. Please try again.' });
     }
   };
 
@@ -169,16 +169,9 @@ const FundFamilyForm: React.FC = () => {
         </p>
       </div>
 
-      {error && (
+      {(validationErrors.general || error) && (
         <div className="mb-4 bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-          {error}
-        </div>
-      )}
-
-      {showSuccess && (
-        <div className="mb-4 bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded flex items-center">
-          <CheckCircleIcon className="h-5 w-5 mr-2" />
-          Fund family {isEdit ? 'updated' : 'created'} successfully! Redirecting...
+          {validationErrors.general || error}
         </div>
       )}
 

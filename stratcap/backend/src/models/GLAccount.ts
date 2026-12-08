@@ -22,26 +22,26 @@ export interface GLAccountAttributes {
 interface GLAccountCreationAttributes extends Optional<GLAccountAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class GLAccount extends Model<GLAccountAttributes, GLAccountCreationAttributes> implements GLAccountAttributes {
-  public id!: number;
-  public accountNumber!: string;
-  public accountName!: string;
-  public accountType!: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
-  public category!: 'current_assets' | 'non_current_assets' | 'current_liabilities' | 'non_current_liabilities' | 'equity' | 'operating_revenue' | 'non_operating_revenue' | 'operating_expenses' | 'non_operating_expenses';
-  public subCategory?: string;
-  public parentAccountId?: number;
-  public isActive!: boolean;
-  public requiresSubAccount!: boolean;
-  public allowsDirectPosting!: boolean;
-  public normalBalance!: 'debit' | 'credit';
-  public description?: string;
-  public metadata?: Record<string, any>;
+  public declare id: number;
+  public declare accountNumber: string;
+  public declare accountName: string;
+  public declare accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
+  public declare category: 'current_assets' | 'non_current_assets' | 'current_liabilities' | 'non_current_liabilities' | 'equity' | 'operating_revenue' | 'non_operating_revenue' | 'operating_expenses' | 'non_operating_expenses';
+  public declare subCategory?: string;
+  public declare parentAccountId?: number;
+  public declare isActive: boolean;
+  public declare requiresSubAccount: boolean;
+  public declare allowsDirectPosting: boolean;
+  public declare normalBalance: 'debit' | 'credit';
+  public declare description?: string;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public children?: GLAccount[];
-  public parent?: GLAccount;
+  public declare children?: GLAccount[];
+  public declare parent?: GLAccount;
 
   /**
    * Get the full account path (including parent accounts)

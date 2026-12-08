@@ -18,21 +18,21 @@ export interface UserPreferenceAttributes {
 interface UserPreferenceCreationAttributes extends Optional<UserPreferenceAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class UserPreference extends Model<UserPreferenceAttributes, UserPreferenceCreationAttributes> implements UserPreferenceAttributes {
-  public id!: string;
-  public userId!: string;
-  public category!: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
-  public preferenceKey!: string;
-  public preferenceValue!: string;
-  public dataType!: 'string' | 'number' | 'boolean' | 'json' | 'array';
-  public description?: string;
-  public isPublic!: boolean;
-  public metadata?: Record<string, any>;
+  public declare id: string;
+  public declare userId: string;
+  public declare category: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
+  public declare preferenceKey: string;
+  public declare preferenceValue: string;
+  public declare dataType: 'string' | 'number' | 'boolean' | 'json' | 'array';
+  public declare description?: string;
+  public declare isPublic: boolean;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public user?: any;
+  public declare user?: any;
 
   /**
    * Get the parsed value based on data type

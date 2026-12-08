@@ -41,40 +41,40 @@ export interface GlobalEntityAttributes {
 export interface GlobalEntityCreationAttributes extends Optional<GlobalEntityAttributes, 'id' | 'createdAt' | 'updatedAt' | 'isActive' | 'lastSyncAt'> {}
 
 class GlobalEntity extends Model<GlobalEntityAttributes, GlobalEntityCreationAttributes> implements GlobalEntityAttributes {
-  public id!: number;
-  public entityType!: 'fund' | 'investor' | 'fund_family' | 'investment' | 'transaction';
-  public entityId!: number;
-  public name!: string;
-  public description?: string;
-  public tags!: string[];
-  public relationships!: Array<{
+  public declare id: number;
+  public declare entityType: 'fund' | 'investor' | 'fund_family' | 'investment' | 'transaction';
+  public declare entityId: number;
+  public declare name: string;
+  public declare description?: string;
+  public declare tags: string[];
+  public declare relationships: Array<{
     entityType: string;
     entityId: number;
     relationshipType: string;
     strength: number;
   }>;
-  public metrics!: Record<string, any>;
-  public performanceData!: Array<{
+  public declare metrics: Record<string, any>;
+  public declare performanceData: Array<{
     date: Date;
     metric: string;
     value: number;
     benchmark?: number;
   }>;
-  public riskProfile!: {
+  public declare riskProfile: {
     riskLevel: 'low' | 'medium' | 'high' | 'very_high';
     factors: string[];
     lastAssessed: Date;
   };
-  public compliance!: {
+  public declare compliance: {
     status: 'compliant' | 'non_compliant' | 'under_review';
     lastChecked: Date;
     issues: string[];
   };
-  public searchVector?: string;
-  public isActive!: boolean;
-  public lastSyncAt!: Date;
-  public createdAt!: Date;
-  public updatedAt!: Date;
+  public declare searchVector?: string;
+  public declare isActive: boolean;
+  public declare lastSyncAt: Date;
+  public declare createdAt: Date;
+  public declare updatedAt: Date;
 
   // Instance methods
   public calculateRelationshipStrength(targetEntity: GlobalEntity): number {

@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/config';
 import { User } from '../models';
@@ -8,6 +9,32 @@ export interface AuthRequest extends Request {
   user?: User;
   userId?: string;
 }
+
+// Outside production any credentials sign in as one development user. It is stored in
+// Users, because tables such as JournalEntries reference the acting user by foreign key.
+export const devAuthEnabled = (): boolean =>
+  process.env.NODE_ENV !== 'production' || process.env.TESTING_MODE === 'true';
+
+export const MOCK_TOKEN = 'mock-jwt-token-for-testing';
+const DEV_USER_EMAIL = 'test@example.com';
+let devUser: Promise<User> | undefined;
+
+export const getDevUser = (): Promise<User> => {
+  devUser ??= User.findOrCreate({
+    where: { email: DEV_USER_EMAIL },
+    defaults: {
+      email: DEV_USER_EMAIL,
+      password: crypto.randomBytes(24).toString('hex'),
+      firstName: 'Test',
+      lastName: 'User',
+      role: 'admin',
+      isActive: true,
+      mfaEnabled: false,
+    },
+  }).then(([user]) => user);
+  devUser.catch(() => { devUser = undefined; });
+  return devUser;
+};
 
 export const generateToken = (user: User): string => {
   return jwt.sign(
@@ -58,25 +85,11 @@ export const protect = async (
       throw new AppError('Not authorized to access this route', 401);
     }
 
-    // TESTING BYPASS: Check for mock token from frontend
-    if (token === 'mock-jwt-token-for-testing') {
-      // Create a mock user for testing
-      const mockUser = {
-        id: 1,
-        email: 'test@example.com',
-        firstName: 'Test',
-        lastName: 'User',
-        role: 'admin',
-        isActive: true,
-        mfaEnabled: false,
-        lastLogin: new Date(),
-        // Add other required User properties as needed
-        save: async () => mockUser,
-        update: async (data: any) => Object.assign(mockUser, data),
-      } as any;
-
-      req.user = mockUser;
-      req.userId = mockUser.id.toString();
+    // Development sign-in: the mock token stands for the stored development user.
+    if (token === MOCK_TOKEN && devAuthEnabled()) {
+      const user = await getDevUser();
+      req.user = user;
+      req.userId = user.id.toString();
       return next();
     }
 
@@ -119,7 +132,10 @@ export const authorize = (...roles: string[]) => {
       return next(new AppError('User not authenticated', 401));
     }
 
-    if (!roles.includes(req.user.role)) {
+    // admin is the top role and passes every check. Several routes list roles that
+    // User.role cannot hold (fund_manager, accountant, credit_admin), so without this
+    // no user could reach them.
+    if (req.user.role !== 'admin' && !roles.includes(req.user.role)) {
       return next(
         new AppError('You do not have permission to perform this action', 403)
       );

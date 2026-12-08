@@ -52,46 +52,46 @@ interface InvestorTransferAttributes {
 interface InvestorTransferCreationAttributes extends Optional<InvestorTransferAttributes, 'id' | 'status' | 'currentStep' | 'createdAt' | 'updatedAt'> {}
 
 class InvestorTransfer extends Model<InvestorTransferAttributes, InvestorTransferCreationAttributes> implements InvestorTransferAttributes {
-  public id!: number;
-  public fundId!: number;
-  public transferorId!: number;
-  public transfereeId?: number;
-  public commitmentId!: number;
-  public transferType!: 'full' | 'partial';
-  public transferAmount?: string;
-  public transferPercentage?: string;
-  public transferDate!: Date;
-  public effectiveDate!: Date;
-  public status!: 'draft' | 'submitted' | 'under_review' | 'approved' | 'completed' | 'rejected' | 'cancelled';
-  public currentStep!: 'initiation' | 'transferee_details' | 'documentation' | 'review' | 'completion';
+  public declare id: number;
+  public declare fundId: number;
+  public declare transferorId: number;
+  public declare transfereeId?: number;
+  public declare commitmentId: number;
+  public declare transferType: 'full' | 'partial';
+  public declare transferAmount?: string;
+  public declare transferPercentage?: string;
+  public declare transferDate: Date;
+  public declare effectiveDate: Date;
+  public declare status: 'draft' | 'submitted' | 'under_review' | 'approved' | 'completed' | 'rejected' | 'cancelled';
+  public declare currentStep: 'initiation' | 'transferee_details' | 'documentation' | 'review' | 'completion';
   
-  public transferReason?: string;
-  public pricePerUnit?: string;
-  public totalConsideration?: string;
+  public declare transferReason?: string;
+  public declare pricePerUnit?: string;
+  public declare totalConsideration?: string;
   
-  public transfereeDetails?: Record<string, any>;
-  public kycDocuments?: Record<string, any>;
-  public amlDocuments?: Record<string, any>;
+  public declare transfereeDetails?: Record<string, any>;
+  public declare kycDocuments?: Record<string, any>;
+  public declare amlDocuments?: Record<string, any>;
   
-  public transferAgreement?: Record<string, any>;
-  public consentDocuments?: Record<string, any>;
-  public otherDocuments?: Record<string, any>;
+  public declare transferAgreement?: Record<string, any>;
+  public declare consentDocuments?: Record<string, any>;
+  public declare otherDocuments?: Record<string, any>;
   
-  public submittedBy?: number;
-  public submittedAt?: Date;
-  public reviewedBy?: number;
-  public reviewedAt?: Date;
-  public approvedBy?: number;
-  public approvedAt?: Date;
-  public completedAt?: Date;
-  public rejectionReason?: string;
+  public declare submittedBy?: number;
+  public declare submittedAt?: Date;
+  public declare reviewedBy?: number;
+  public declare reviewedAt?: Date;
+  public declare approvedBy?: number;
+  public declare approvedAt?: Date;
+  public declare completedAt?: Date;
+  public declare rejectionReason?: string;
   
-  public notificationsSent?: Record<string, any>;
+  public declare notificationsSent?: Record<string, any>;
   
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

@@ -23,22 +23,22 @@ interface NotificationTemplateAttributes {
 interface NotificationTemplateCreationAttributes extends Optional<NotificationTemplateAttributes, 'id' | 'isActive' | 'version' | 'createdAt' | 'updatedAt'> {}
 
 class NotificationTemplate extends Model<NotificationTemplateAttributes, NotificationTemplateCreationAttributes> implements NotificationTemplateAttributes {
-  public id!: number;
-  public name!: string;
-  public type!: 'capital_call' | 'distribution' | 'notice' | 'reminder' | 'confirmation';
-  public subject!: string;
-  public bodyTemplate!: string;
-  public variables!: Record<string, any>;
-  public defaultRecipients?: Record<string, any>;
-  public settings?: Record<string, any>;
-  public isActive!: boolean;
-  public createdBy!: number;
-  public lastModifiedBy?: number;
-  public version!: number;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare name: string;
+  public declare type: 'capital_call' | 'distribution' | 'notice' | 'reminder' | 'confirmation';
+  public declare subject: string;
+  public declare bodyTemplate: string;
+  public declare variables: Record<string, any>;
+  public declare defaultRecipients?: Record<string, any>;
+  public declare settings?: Record<string, any>;
+  public declare isActive: boolean;
+  public declare createdBy: number;
+  public declare lastModifiedBy?: number;
+  public declare version: number;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

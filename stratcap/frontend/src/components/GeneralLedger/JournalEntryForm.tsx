@@ -66,6 +66,9 @@ const validationSchema = Yup.object({
   sourceType: Yup.string().required('Source type is required'),
   lineItems: Yup.array()
     .min(2, 'At least two line items are required')
+    .test('accounts', 'Every line needs a GL account', (lineItems) =>
+      (lineItems || []).every((item: any) => !!item.glAccountId)
+    )
     .test('balanced', 'Journal entry must be balanced', function(lineItems) {
       if (!lineItems || lineItems.length < 2) return false;
       
@@ -190,10 +193,10 @@ const JournalEntryForm: React.FC = () => {
         }
         
         navigate('/general-ledger/journal-entries');
-      } catch (error: any) {
+      } catch (error) {
         console.error('Error saving journal entry:', error);
         enqueueSnackbar(
-          error.response?.data?.message || 'Failed to save journal entry',
+          (error as Error).message || 'Failed to save journal entry',
           { variant: 'error' }
         );
       } finally {
@@ -410,6 +413,9 @@ const JournalEntryForm: React.FC = () => {
                     </Button>
                   </Box>
 
+                  {formik.submitCount > 0 && typeof formik.errors.lineItems === 'string' && (
+                    <Alert severity="error" sx={{ mb: 2 }}>{formik.errors.lineItems}</Alert>
+                  )}
                   <TableContainer component={Paper} variant="outlined">
                     <Table>
                       <TableHead>

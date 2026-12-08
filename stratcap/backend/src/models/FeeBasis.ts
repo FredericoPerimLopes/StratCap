@@ -20,18 +20,18 @@ interface FeeBasisAttributes {
 interface FeeBasisCreationAttributes extends Optional<FeeBasisAttributes, 'id' | 'adjustedBasisAmount' | 'isSnapshot' | 'createdAt' | 'updatedAt'> {}
 
 class FeeBasis extends Model<FeeBasisAttributes, FeeBasisCreationAttributes> implements FeeBasisAttributes {
-  public id!: number;
-  public fundId!: number;
-  public asOfDate!: Date;
-  public basisType!: 'nav' | 'commitments' | 'invested_capital' | 'distributions';
-  public totalBasisAmount!: string;
-  public adjustedBasisAmount!: string;
-  public currency!: string;
-  public isSnapshot!: boolean;
-  public adjustments?: Record<string, any>;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare asOfDate: Date;
+  public declare basisType: 'nav' | 'commitments' | 'invested_capital' | 'distributions';
+  public declare totalBasisAmount: string;
+  public declare adjustedBasisAmount: string;
+  public declare currency: string;
+  public declare isSnapshot: boolean;
+  public declare adjustments?: Record<string, any>;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Virtual getters for Decimal values
   get totalBasisAmountDecimal(): Decimal {

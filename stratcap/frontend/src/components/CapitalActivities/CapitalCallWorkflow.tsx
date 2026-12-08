@@ -264,7 +264,7 @@ const CapitalCallWorkflow: React.FC = () => {
         status: 'draft' as const
       };
 
-      await capitalActivityAPI.create(submitData);
+      await capitalActivityAPI.createCapitalCall(submitData);
       navigate('/capital-activities', { 
         state: { message: 'Capital call created successfully' }
       });

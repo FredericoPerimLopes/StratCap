@@ -6,6 +6,7 @@ import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
+import { AppError } from '../middleware/errorHandler';
 
 export interface DistributionRequest {
   fundId: number;
@@ -64,7 +65,17 @@ class DistributionService {
     // Validate fund exists and is active
     const fund = await Fund.findByPk(request.fundId);
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
+    }
+
+    // Check before the insert, so a refusal leaves no draft row behind.
+    const eligible = await this.getEligibleCommitments(
+      request.fundId,
+      request.includeClasses,
+      request.excludeInvestors
+    );
+    if (eligible.length === 0) {
+      throw new AppError('No eligible commitments found for this distribution', 400);
     }
 
     // Create the capital activity
@@ -94,7 +105,7 @@ class DistributionService {
     );
 
     if (commitments.length === 0) {
-      throw new Error('No eligible commitments found for this distribution');
+      throw new AppError('No eligible commitments found for this distribution', 400);
     }
 
     // Calculate waterfall distributions
@@ -324,11 +335,11 @@ class DistributionService {
   async approveDistribution(capitalActivityId: number, approvedBy: number): Promise<void> {
     const capitalActivity = await CapitalActivity.findByPk(capitalActivityId);
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     if (capitalActivity.status !== 'draft') {
-      throw new Error('Distribution must be in draft status to approve');
+      throw new AppError('Distribution must be in draft status to approve', 400);
     }
 
     // Update capital activity status
@@ -417,7 +428,7 @@ class DistributionService {
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     const allocations = await DistributionAllocation.findAll({

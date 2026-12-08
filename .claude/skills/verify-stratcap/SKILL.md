@@ -23,7 +23,7 @@ $S/seed "$RUN"                # baseline data through the API
 - Needs Node 18 or later, `npm ci` done in `stratcap/`, and Docker (or `--pg-url postgresql://user:password@host:5432/postgres`).
 - The database, API and frontend all listen on 127.0.0.1, on ports the OS picks. Every launch starts with empty tables.
 - Ready means `launch` ran `doctor` and every line was `ok`.
-- `seed` creates one fund family, two funds and four investors. It **exits 1 today**: it cannot create commitments or capital activities (see the feature map), and prints those two as `blocked`. Any other `blocked` line is a new failure.
+- `seed` creates one fund family, two funds, four investors, an investor class and a commitment per fund, one capital call and two GL accounts (`6100` Audit Fees, `2100` Accrued Expenses). It exits 0 and is safe to repeat. Any `blocked` line is a new failure.
 - Shell variables do not survive between separate tool calls. Set `S` and `RUN` again in each one.
 - Never drive ports 3000, 5000, 8000 or 5432. Those belong to the user's own instance.
 

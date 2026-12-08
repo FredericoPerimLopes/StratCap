@@ -7,19 +7,23 @@
 | Investors | [investors.md](investors.md) |
 | Fund families | [fund-families.md](fund-families.md) |
 | Capital activities | [capital-activities.md](capital-activities.md) |
+| Credit facilities | [credit-facilities.md](credit-facilities.md) |
+| Fee management | [fee-management.md](fee-management.md) |
+| General ledger | [general-ledger.md](general-ledger.md) |
 
-Not mapped yet: commitments, waterfall, fee management, credit facilities, global entities, data analysis, general ledger, documents, reports, configuration.
+Not mapped yet: commitments, waterfall, global entities, data analysis, documents, reports, configuration.
 
 ## Known failures
 
-Observed 2026-12-07 at commit `614f6d3`. A journey below failing **in the way described** is the known bug. Anything else is new.
+Observed 2026-12-08 on branch `fix/forms`. A journey below failing **in the way described** is the known bug. Anything else is new.
 
 | Journey | What happens |
 |---|---|
-| Create an investor | nothing is sent and no message appears when Tax Residence is empty |
-| Create a fund family | `400`: the API wants `MM-DD`, the date field sends `YYYY-MM-DD` |
-| Create a capital activity | `404`: the form posts to a route that does not exist |
-| View an investor | the page shows only the word `InvestorDetails` |
+| Create a credit facility | `400 [DecimalError] Invalid argument: undefined`: the form's fields do not match the API, and the database has no credit facility tables |
+| Credit facility list, drawdown, paydown | `404` on the list, `Loading...` forever on drawdown and paydown |
+| Create a fee calculation | `writes: none`: the form never calls the API, then navigates as if it saved |
+
+Every other create and edit journey in this map passes.
 
 ## Numbers on screen that are not data
 

@@ -14,12 +14,22 @@ const api: AxiosInstance = axios.create({
   withCredentials: true,
 });
 
+// A blank string means the user left the field empty. The API's schemas refuse "" and treat an absent key as empty, so blank keys are left out of every write.
+const isBlank = (value: unknown) => typeof value === 'string' && value.trim() === '';
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Object.prototype.toString.call(value) === '[object Object]';
+const dropBlanks = (body: Record<string, unknown>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(body).filter(([, value]) => !isBlank(value)));
+
 // Request interceptor
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
+    }
+    if (['post', 'put', 'patch'].includes((config.method || '').toLowerCase()) && isPlainObject(config.data)) {
+      config.data = dropBlanks(config.data);
     }
     return config;
   },
@@ -35,6 +45,13 @@ api.interceptors.response.use(
   },
   async (error: AxiosError) => {
     const originalRequest = error.config as any;
+
+    // The API states its reason in `error` or `message`, and express-validator refusals in `errors[].msg`. Put it on the Error so Redux Toolkit's serialization, which keeps only name, message, and stack, carries it to unwrap().
+    const body = error.response?.data as { error?: unknown; message?: unknown; errors?: Array<{ msg?: unknown }> } | undefined;
+    const reason = body?.error || body?.message || body?.errors?.[0]?.msg;
+    if (typeof reason === 'string' && reason) {
+      error.message = reason;
+    }
 
     if (error.response?.status === 401 && !originalRequest._retry) {
       originalRequest._retry = true;
@@ -185,9 +202,8 @@ export const capitalActivityAPI = {
 
   getById: (id: number) => api.get<APIResponse<any>>(`/capital-activities/${id}`),
 
-  create: (data: any) => api.post<APIResponse<any>>('/capital-activities', data),
-
-  update: (id: number, data: any) => api.patch<APIResponse<any>>(`/capital-activities/${id}`, data),
+  // The API serves updates with PUT, not PATCH.
+  update: (id: number, data: any) => api.put<APIResponse<any>>(`/capital-activities/${id}`, data),
 
   delete: (id: number) => api.delete<APIResponse>(`/capital-activities/${id}`),
 

@@ -25,30 +25,30 @@ export interface GLAccountMappingAttributes {
 interface GLAccountMappingCreationAttributes extends Optional<GLAccountMappingAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class GLAccountMapping extends Model<GLAccountMappingAttributes, GLAccountMappingCreationAttributes> implements GLAccountMappingAttributes {
-  public id!: number;
-  public sourceSystem!: string;
-  public sourceType!: 'capital_activity' | 'fee' | 'expense' | 'investment' | 'distribution' | 'commitment' | 'credit_facility' | 'custom';
-  public sourceSubType?: string;
-  public glAccountId!: number;
-  public debitAccountId?: number;
-  public creditAccountId?: number;
-  public fundId?: number;
-  public priority!: number;
-  public isActive!: boolean;
-  public conditions?: Record<string, any>;
-  public description?: string;
-  public createdBy!: number;
-  public lastModifiedBy?: number;
-  public metadata?: Record<string, any>;
+  public declare id: number;
+  public declare sourceSystem: string;
+  public declare sourceType: 'capital_activity' | 'fee' | 'expense' | 'investment' | 'distribution' | 'commitment' | 'credit_facility' | 'custom';
+  public declare sourceSubType?: string;
+  public declare glAccountId: number;
+  public declare debitAccountId?: number;
+  public declare creditAccountId?: number;
+  public declare fundId?: number;
+  public declare priority: number;
+  public declare isActive: boolean;
+  public declare conditions?: Record<string, any>;
+  public declare description?: string;
+  public declare createdBy: number;
+  public declare lastModifiedBy?: number;
+  public declare metadata?: Record<string, any>;
 
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
-  public glAccount?: GLAccount;
-  public debitAccount?: GLAccount;
-  public creditAccount?: GLAccount;
-  public fund?: any;
+  public declare glAccount?: GLAccount;
+  public declare debitAccount?: GLAccount;
+  public declare creditAccount?: GLAccount;
+  public declare fund?: any;
 
   /**
    * Check if mapping conditions are met

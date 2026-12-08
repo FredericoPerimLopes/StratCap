@@ -25,24 +25,24 @@ interface InvestorClassAttributes {
 interface InvestorClassCreationAttributes extends Optional<InvestorClassAttributes, 'id' | 'isDefault' | 'priority' | 'createdAt' | 'updatedAt'> {}
 
 class InvestorClass extends Model<InvestorClassAttributes, InvestorClassCreationAttributes> implements InvestorClassAttributes {
-  public id!: number;
-  public fundId!: number;
-  public name!: string;
-  public code!: string;
-  public description?: string;
-  public managementFeeRate!: string;
-  public carriedInterestRate!: string;
-  public preferredReturnRate!: string;
-  public catchUpRate?: string;
-  public feeSchedule?: Record<string, any>;
-  public waterfallStructure?: Record<string, any>;
-  public minCommitment?: string;
-  public maxCommitment?: string;
-  public isDefault!: boolean;
-  public priority!: number;
-  public settings?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare name: string;
+  public declare code: string;
+  public declare description?: string;
+  public declare managementFeeRate: string;
+  public declare carriedInterestRate: string;
+  public declare preferredReturnRate: string;
+  public declare catchUpRate?: string;
+  public declare feeSchedule?: Record<string, any>;
+  public declare waterfallStructure?: Record<string, any>;
+  public declare minCommitment?: string;
+  public declare maxCommitment?: string;
+  public declare isDefault: boolean;
+  public declare priority: number;
+  public declare settings?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

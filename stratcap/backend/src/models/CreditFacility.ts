@@ -34,32 +34,32 @@ export interface CreditFacilityAttributes {
 export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAttributes, 'id' | 'createdAt' | 'updatedAt'> {}
 
 export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacilityCreationAttributes> implements CreditFacilityAttributes {
-  public id!: string;
-  public fundId!: string;
-  public facilityName!: string;
-  public lender!: string;
-  public facilityType!: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
-  public totalCommitment!: string;
-  public outstandingBalance!: string;
-  public availableAmount!: string;
-  public interestRate!: string;
-  public rateType!: 'fixed' | 'floating';
-  public benchmarkRate?: string;
-  public margin?: string;
-  public commitmentFeeRate?: string;
-  public utilizationFeeRate?: string;
-  public maturityDate!: Date;
-  public effectiveDate!: Date;
-  public terminationDate?: Date;
-  public facilityStatus!: 'active' | 'terminated' | 'matured' | 'suspended';
-  public borrowingBaseRequired!: boolean;
-  public borrowingBaseLimit?: string;
-  public covenants!: any;
-  public securityInterest!: any;
-  public guarantors!: string[];
-  public keyTerms!: any;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: string;
+  public declare fundId: string;
+  public declare facilityName: string;
+  public declare lender: string;
+  public declare facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
+  public declare totalCommitment: string;
+  public declare outstandingBalance: string;
+  public declare availableAmount: string;
+  public declare interestRate: string;
+  public declare rateType: 'fixed' | 'floating';
+  public declare benchmarkRate?: string;
+  public declare margin?: string;
+  public declare commitmentFeeRate?: string;
+  public declare utilizationFeeRate?: string;
+  public declare maturityDate: Date;
+  public declare effectiveDate: Date;
+  public declare terminationDate?: Date;
+  public declare facilityStatus: 'active' | 'terminated' | 'matured' | 'suspended';
+  public declare borrowingBaseRequired: boolean;
+  public declare borrowingBaseLimit?: string;
+  public declare covenants: any;
+  public declare securityInterest: any;
+  public declare guarantors: string[];
+  public declare keyTerms: any;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   public static associations: {

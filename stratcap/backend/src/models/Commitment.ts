@@ -27,33 +27,33 @@ interface CommitmentAttributes {
 interface CommitmentCreationAttributes extends Optional<CommitmentAttributes, 'id' | 'status' | 'capitalCalled' | 'capitalReturned' | 'unfundedCommitment' | 'preferredReturn' | 'carriedInterest' | 'createdAt' | 'updatedAt'> {}
 
 class Commitment extends Model<CommitmentAttributes, CommitmentCreationAttributes> implements CommitmentAttributes {
-  public id!: number;
-  public fundId!: number;
-  public investorEntityId!: number;
-  public investorClassId!: number;
-  public commitmentAmount!: string;
-  public commitmentDate!: Date;
-  public closingId?: number;
-  public status!: 'pending' | 'active' | 'suspended' | 'terminated';
-  public sideLetterTerms?: Record<string, any>;
-  public feeOverrides?: Record<string, any>;
-  public capitalCalled!: string;
-  public capitalReturned!: string;
-  public unfundedCommitment!: string;
-  public preferredReturn!: string;
-  public carriedInterest!: string;
-  public lastUpdated?: Date;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare investorEntityId: number;
+  public declare investorClassId: number;
+  public declare commitmentAmount: string;
+  public declare commitmentDate: Date;
+  public declare closingId?: number;
+  public declare status: 'pending' | 'active' | 'suspended' | 'terminated';
+  public declare sideLetterTerms?: Record<string, any>;
+  public declare feeOverrides?: Record<string, any>;
+  public declare capitalCalled: string;
+  public declare capitalReturned: string;
+  public declare unfundedCommitment: string;
+  public declare preferredReturn: string;
+  public declare carriedInterest: string;
+  public declare lastUpdated?: Date;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly fund?: any;
-  public readonly investorEntity?: any;
-  public readonly investorClass?: any;
-  public readonly closing?: any;
-  public readonly transactions?: any[];
+  public declare readonly fund?: any;
+  public declare readonly investorEntity?: any;
+  public declare readonly investorClass?: any;
+  public declare readonly closing?: any;
+  public declare readonly transactions?: any[];
 
   // Associations
   static associate(models: any) {

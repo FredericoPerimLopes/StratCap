@@ -50,6 +50,17 @@ interface CapitalActivity {
   description: string;
 }
 
+// The API sends decimals as strings, the fund as a nested object, and no investor count.
+const toActivity = (a: any): CapitalActivity => ({
+  ...a,
+  fundName: a.fundName ?? a.fund?.name ?? '',
+  totalAmount: Number(a.totalAmount ?? 0),
+  baseAmount: Number(a.baseAmount ?? a.calculations?.distributionBreakdown?.returnOfCapital ?? 0),
+  feeAmount: Number(a.feeAmount ?? 0),
+  expenseAmount: Number(a.expenseAmount ?? 0),
+  investorCount: a.investorCount ?? a.allocations?.length ?? a.capitalAllocations?.length ?? 0,
+});
+
 const CapitalActivityList: React.FC = () => {
   
   const [activities, setActivities] = useState<CapitalActivity[]>([]);
@@ -75,7 +86,7 @@ const CapitalActivityList: React.FC = () => {
     setError(null);
     try {
       const response = await capitalActivityAPI.getAll();
-      setActivities(response.data.data || []);
+      setActivities((response.data.data || []).map(toActivity));
     } catch (err: any) {
       setError(err.response?.data?.message || 'Failed to fetch capital activities');
       // Fallback to mock data on error
@@ -767,7 +778,7 @@ const CapitalActivityList: React.FC = () => {
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {new Date(activity.dueDate).toLocaleDateString()}
+                      {activity.dueDate ? new Date(activity.dueDate).toLocaleDateString() : '—'}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex justify-end space-x-2">

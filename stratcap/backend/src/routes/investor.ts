@@ -1,3 +1,4 @@
+import Joi from 'joi';
 import { Router } from 'express';
 import investorController from '../controllers/InvestorController';
 import { validate, validateParams, validateQuery, schemas } from '../middleware/validation';
@@ -6,7 +7,14 @@ const router = Router();
 
 // Investor CRUD operations
 router.post('/', validate(schemas.createInvestor), investorController.createInvestor);
-router.get('/', validateQuery(schemas.pagination), investorController.getInvestors);
+// The controller filters on these, so the query schema must let them through.
+const listInvestorsQuery = schemas.pagination.keys({
+  type: Joi.string(),
+  kycStatus: Joi.string(),
+  amlStatus: Joi.string(),
+  search: Joi.string().allow(''),
+});
+router.get('/', validateQuery(listInvestorsQuery), investorController.getInvestors);
 router.get('/:id', validateParams(schemas.id), investorController.getInvestorById);
 router.patch('/:id', validateParams(schemas.id), investorController.updateInvestor);
 router.delete('/:id', validateParams(schemas.id), investorController.deleteInvestor);

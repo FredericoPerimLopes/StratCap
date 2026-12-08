@@ -160,6 +160,19 @@ export const schemas = {
     metadata: Joi.object(),
   }),
 
+  createInvestorClass: Joi.object({
+    name: Joi.string().required(),
+    code: Joi.string().required(),
+    description: Joi.string(),
+    managementFeeRate: Joi.string().required(),
+    carriedInterestRate: Joi.string().required(),
+    preferredReturnRate: Joi.string().required(),
+    catchUpRate: Joi.string(),
+    minCommitment: Joi.string(),
+    maxCommitment: Joi.string(),
+    settings: Joi.object(),
+  }),
+
   // Capital Activity schemas
   createCapitalActivity: Joi.object({
     fundId: Joi.number().integer().positive().required(),

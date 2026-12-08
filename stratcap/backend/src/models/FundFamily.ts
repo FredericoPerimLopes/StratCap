@@ -18,21 +18,21 @@ interface FundFamilyAttributes {
 interface FundFamilyCreationAttributes extends Optional<FundFamilyAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class FundFamily extends Model<FundFamilyAttributes, FundFamilyCreationAttributes> implements FundFamilyAttributes {
-  public id!: number;
-  public name!: string;
-  public code!: string;
-  public description?: string;
-  public managementCompany!: string;
-  public primaryCurrency!: string;
-  public fiscalYearEnd!: string;
-  public status!: 'active' | 'inactive' | 'archived';
-  public settings?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare name: string;
+  public declare code: string;
+  public declare description?: string;
+  public declare managementCompany: string;
+  public declare primaryCurrency: string;
+  public declare fiscalYearEnd: string;
+  public declare status: 'active' | 'inactive' | 'archived';
+  public declare settings?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Association properties
-  public readonly funds?: any[];
-  public readonly users?: any[];
+  public declare readonly funds?: any[];
+  public declare readonly users?: any[];
 
   // Associations
   static associate(models: any) {

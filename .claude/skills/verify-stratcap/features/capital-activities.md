@@ -6,7 +6,8 @@ A user lists capital calls and distributions and creates one.
 
 - `activities-list` with totals.
 - `activity-create`.
-- `activity-approve` and `activity-payments` (not reachable yet: nothing can be created).
+- `activity-edit`.
+- `activity-approve` and `activity-payments` (not driven).
 
 ## How to get to it (user POV)
 
@@ -18,13 +19,15 @@ A user lists capital calls and distributions and creates one.
 Preconditions: launched, seeded, signed in.
 
 - **List.** `$S/ui "$RUN" open /capital-activities text shot activities`. The summary line is `ok` and the text has `Total Calls`.
-- **Create.** `$S/ui "$RUN" open /capital-activities/new set "#fundId" 1 fill "#eventNumber" CC-2026-001 fill "#description" "Initial capital call" set "#eventDate" 2026-03-01 set "#dueDate" 2026-03-15 fill "#baseAmount" 1000000 click "button[type=submit]" wait 3000 report after-create`. Expected: `writes: 201 …`.
-- **Proof.** `$S/snapshot "$RUN" after-create`: `CapitalActivities` has one row and `CapitalAllocations` has a row per commitment.
+- **Create a capital call.** `$S/ui "$RUN" open /capital-activities/new set "#fundId" 1 fill "#description" "Initial capital call" set "#eventDate" 2026-03-01 set "#dueDate" 2026-03-15 fill "#baseAmount" 1000000 click "button[type=submit]" wait 1500 report after-create`. The form fills the event number itself. It posts to `/api/capital-activities/capital-calls`. Expected with commitments: `writes: 201 …`, a `Capital activity created` toast and the page on `/capital-activities`.
+- **Create a distribution.** Same, with `set "#eventType" distribution` and no due date (the field hides). It posts to `/api/capital-activities/distributions`. Base, fee and expense become return of capital, management fees and expenses in the breakdown.
+- **Edit.** `$S/ui "$RUN" open /capital-activities/2/edit wait 1500 fill "#description" "Q1 call, revised" click "button[type=submit]" wait 2000 report after-edit`. Expected: `writes: 200 PUT /api/capital-activities/2` and the page on `/capital-activities`.
+- **Refusal.** `$S/api "$RUN" POST /api/capital-activities/capital-calls '{"fundId":2,"eventNumber":"CC-X-1","description":"x","eventDate":"2026-03-01","dueDate":"2026-03-15","baseAmount":"1000","totalAmount":"1000","includeClasses":[999],"allocationMethod":"pro_rata"}'`. Expected: `400 No eligible commitments found for this capital call`, and no new `CapitalActivities` row.
+- **Proof.** `$S/snapshot "$RUN" after-create`: `CapitalActivities` gains one row per create (the seed adds `CC-2026-001`), and `CapitalAllocations` gains a row per eligible commitment for a capital call.
 
 ## Gotchas
 
-- **Create fails today** with `404`: the form posts to `/api/capital-activities`, which only serves `GET`.
-- The API's own create routes (`/api/capital-activities/capital-calls`, `…/distributions`) answer `401 User not authenticated` even with a token, because no login step runs on those routes. Approve does the same.
-- Commitments cannot be created on a fresh instance: they need an investor class and no endpoint makes one.
-- So a seeded instance has no activities, and the list, totals, approve and payment journeys cannot be proven with data. Do not insert rows with SQL to get around it.
+- The seed gives each fund one commitment, so a capital call on fund 1 allocates to Northwind Pension Plan. A call on a fund or class with no active commitment is refused with `400` and leaves no row.
+- The form offers Equalization and Reallocation only when editing. The API has no create route for them.
+- A distribution has no due date. The list shows `—` for it, and `Base` shows its return of capital.
 - The two charts do not come from the data.

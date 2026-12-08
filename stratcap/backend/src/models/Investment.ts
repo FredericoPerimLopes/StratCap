@@ -31,30 +31,30 @@ interface InvestmentAttributes {
 interface InvestmentCreationAttributes extends Optional<InvestmentAttributes, 'id' | 'currentValue' | 'realizedValue' | 'unrealizedValue' | 'totalValue' | 'multiple' | 'status' | 'createdAt' | 'updatedAt'> {}
 
 class Investment extends Model<InvestmentAttributes, InvestmentCreationAttributes> implements InvestmentAttributes {
-  public id!: number;
-  public fundId!: number;
-  public name!: string;
-  public code!: string;
-  public investmentType!: 'equity' | 'debt' | 'hybrid' | 'other';
-  public sector?: string;
-  public subSector?: string;
-  public geography?: string;
-  public investmentDate!: Date;
-  public initialCost!: string;
-  public currentValue!: string;
-  public realizedValue!: string;
-  public unrealizedValue!: string;
-  public totalValue!: string;
-  public multiple!: string;
-  public irr?: string;
-  public status!: 'active' | 'partially_exited' | 'fully_exited' | 'written_off';
-  public exitDate?: Date;
-  public holdingPeriod?: number;
-  public description?: string;
-  public notes?: string;
-  public metadata?: Record<string, any>;
-  public readonly createdAt!: Date;
-  public readonly updatedAt!: Date;
+  public declare id: number;
+  public declare fundId: number;
+  public declare name: string;
+  public declare code: string;
+  public declare investmentType: 'equity' | 'debt' | 'hybrid' | 'other';
+  public declare sector?: string;
+  public declare subSector?: string;
+  public declare geography?: string;
+  public declare investmentDate: Date;
+  public declare initialCost: string;
+  public declare currentValue: string;
+  public declare realizedValue: string;
+  public declare unrealizedValue: string;
+  public declare totalValue: string;
+  public declare multiple: string;
+  public declare irr?: string;
+  public declare status: 'active' | 'partially_exited' | 'fully_exited' | 'written_off';
+  public declare exitDate?: Date;
+  public declare holdingPeriod?: number;
+  public declare description?: string;
+  public declare notes?: string;
+  public declare metadata?: Record<string, any>;
+  public declare readonly createdAt: Date;
+  public declare readonly updatedAt: Date;
 
   // Associations
   static associate(models: any) {

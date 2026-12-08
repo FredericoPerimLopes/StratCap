@@ -12,6 +12,7 @@ import logger from './utils/logger';
 import authRoutes from './routes/auth';
 import fundFamilyRoutes from './routes/fundFamily';
 import capitalActivityRoutes from './routes/capitalActivity';
+import investorClassRoutes from './routes/investorClass';
 import fundRoutes from './routes/fund';
 import investorRoutes from './routes/investor';
 import commitmentRoutes from './routes/commitment';
@@ -87,6 +88,7 @@ app.get('/health/secrets', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/fund-families', fundFamilyRoutes);
 app.use('/api', capitalActivityRoutes); // Keep for backward compatibility but will be deprecated
+app.use('/api', investorClassRoutes);
 app.use('/api/funds', fundRoutes);
 app.use('/api/investors', investorRoutes);
 app.use('/api/commitments', commitmentRoutes);

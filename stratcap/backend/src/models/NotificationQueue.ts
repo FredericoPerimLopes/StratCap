@@ -35,34 +35,34 @@ export interface NotificationQueueAttributes {
 export interface NotificationQueueCreationAttributes extends Optional<NotificationQueueAttributes, 'id' | 'createdAt' | 'updatedAt' | 'status' | 'retryCount' | 'maxRetries'> {}
 
 class NotificationQueue extends Model<NotificationQueueAttributes, NotificationQueueCreationAttributes> implements NotificationQueueAttributes {
-  public id!: number;
-  public type!: 'email' | 'sms' | 'push' | 'in_app' | 'webhook';
-  public priority!: 'low' | 'medium' | 'high' | 'urgent';
-  public status!: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
-  public recipientId!: number;
-  public recipientType!: 'user' | 'investor' | 'group';
-  public subject?: string;
-  public message!: string;
-  public templateId?: string;
-  public templateData?: Record<string, any>;
-  public channel!: {
+  public declare id: number;
+  public declare type: 'email' | 'sms' | 'push' | 'in_app' | 'webhook';
+  public declare priority: 'low' | 'medium' | 'high' | 'urgent';
+  public declare status: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
+  public declare recipientId: number;
+  public declare recipientType: 'user' | 'investor' | 'group';
+  public declare subject?: string;
+  public declare message: string;
+  public declare templateId?: string;
+  public declare templateData?: Record<string, any>;
+  public declare channel: {
     email?: string;
     phone?: string;
     deviceToken?: string;
     webhookUrl?: string;
   };
-  public metadata?: Record<string, any>;
-  public entityType?: string;
-  public entityId?: number;
-  public scheduledAt?: Date;
-  public sentAt?: Date;
-  public failedAt?: Date;
-  public failureReason?: string;
-  public retryCount!: number;
-  public maxRetries!: number;
-  public createdBy!: number;
-  public createdAt!: Date;
-  public updatedAt!: Date;
+  public declare metadata?: Record<string, any>;
+  public declare entityType?: string;
+  public declare entityId?: number;
+  public declare scheduledAt?: Date;
+  public declare sentAt?: Date;
+  public declare failedAt?: Date;
+  public declare failureReason?: string;
+  public declare retryCount: number;
+  public declare maxRetries: number;
+  public declare createdBy: number;
+  public declare createdAt: Date;
+  public declare updatedAt: Date;
 
   // Instance methods
   public async markAsSent(): Promise<void> {

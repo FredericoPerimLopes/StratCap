@@ -18,10 +18,17 @@ const INVESTORS = [
   { legalName: 'Maple Family Office', type: 'trust', domicile: 'CA' },
   { legalName: 'Lindqvist Holdings AB', type: 'fund', domicile: 'SE' },
 ];
-// Sent once each, to record why the baseline stops there.
-const TRIALS = [
-  { label: 'commitment', path: '/api/commitments', body: { fundId: 1, investorEntityId: 1, investorClassId: 1, commitmentAmount: '60000000', commitmentDate: '2024-01-15' } },
-  { label: 'capital call', path: '/api/capital-activities/capital-calls', body: { fundId: 1, eventNumber: 'CC-2026-001', eventDate: '2026-02-01', dueDate: '2026-02-15', description: 'Initial capital call', totalAmount: '25000000.00', baseAmount: '24500000.00', feeAmount: '500000.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' } },
+// Each fund gets one investor class and one commitment, and fund 1 one capital call, so the activities journeys have data.
+const INVESTOR_CLASS = { name: 'Class A', code: 'A', description: 'Seed class A', managementFeeRate: '0.02', carriedInterestRate: '0.2', preferredReturnRate: '0.08' };
+const COMMITMENTS = [
+  { fundCode: 'AGF1', legalName: 'Northwind Pension Plan', amount: '60000000', date: '2024-01-15' },
+  { fundCode: 'AGF2', legalName: 'Helios Endowment', amount: '80000000', date: '2026-01-15' },
+];
+const CAPITAL_CALL = { fundCode: 'AGF1', eventNumber: 'CC-2026-001', eventDate: '2026-02-01', dueDate: '2026-02-15', description: 'Initial capital call', totalAmount: '10000000.00', baseAmount: '9800000.00', feeAmount: '200000.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' };
+// Two GL accounts, so a journal entry has a debit and a credit side to post against.
+const GL_ACCOUNTS = [
+  { accountNumber: '6100', accountName: 'Audit Fees', accountType: 'expense', category: 'operating_expenses', allowsDirectPosting: true },
+  { accountNumber: '2100', accountName: 'Accrued Expenses', accountType: 'liability', category: 'current_liabilities', allowsDirectPosting: true },
 ];
 // Items of a list answer: `data` is the list for funds and families, and `{ investors, pagination }` for investors.
 const list = (body) => {
@@ -48,34 +55,73 @@ const list = (body) => {
     else show(`created fund family      ${family.id}  ${family.name}`);
   }
 
+  const funds = [];
   for (const fund of FUNDS) {
-    const funds = list((await L.apiCall(runDir, s, 'GET', '/api/funds')).body);
-    const existing = funds.find((f) => f.code === fund.code);
-    if (existing) { show(`exists  fund             ${existing.id}  ${existing.name}`); continue; }
+    const all = list((await L.apiCall(runDir, s, 'GET', '/api/funds')).body);
+    const existing = all.find((f) => f.code === fund.code);
+    if (existing) { funds.push(existing); show(`exists  fund             ${existing.id}  ${existing.name}`); continue; }
     if (!family) { blocked++; show(`skipped fund             ${fund.code}  (no fund family to put it in)`); continue; }
     const r = await L.apiCall(runDir, s, 'POST', '/api/funds', { ...fund, fundFamilyId: family.id, currency: 'USD' });
     // The API answers 201 with `data: null` here, so the new fund is found in the list instead.
     const created = list((await L.apiCall(runDir, s, 'GET', '/api/funds')).body).find((f) => f.code === fund.code);
     if (r.status >= 400 || !created) { blocked++; show(`blocked fund             ${fund.code}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
-    else show(`created fund             ${created.id}  ${created.name}   (POST answered ${r.status} with data: ${L.json(r.body).data === null ? 'null' : 'object'})`);
+    else { funds.push(created); show(`created fund             ${created.id}  ${created.name}   (POST answered ${r.status} with data: ${L.json(r.body).data === null ? 'null' : 'object'})`); }
   }
 
+  const investors = [];
   for (const investor of INVESTORS) {
-    const investors = list((await L.apiCall(runDir, s, 'GET', '/api/investors')).body);
-    const existing = investors.find((i) => i.legalName === investor.legalName);
-    if (existing) { show(`exists  investor         ${existing.id}  ${existing.legalName}`); continue; }
+    const all = list((await L.apiCall(runDir, s, 'GET', '/api/investors')).body);
+    const existing = all.find((i) => i.legalName === investor.legalName);
+    if (existing) { investors.push(existing); show(`exists  investor         ${existing.id}  ${existing.legalName}`); continue; }
     const r = await L.apiCall(runDir, s, 'POST', '/api/investors', { ...investor, name: investor.legalName });
     const created = L.json(r.body).data;
     if (r.status >= 400 || !created) { blocked++; show(`blocked investor         ${investor.legalName}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
-    else show(`created investor         ${created.id}  ${created.legalName}`);
+    else { investors.push(created); show(`created investor         ${created.id}  ${created.legalName}`); }
   }
 
-  // Commitments need an investor class, and capital calls need a signed-in user. There is no endpoint for the first,
-  // and no route sets one up for the second, so both are tried once to put the API's answer on record.
-  for (const trial of TRIALS) {
-    const r = await L.apiCall(runDir, s, 'POST', trial.path, trial.body);
-    if (r.status >= 400) { blocked++; show(`blocked ${trial.label.padEnd(14)} POST ${trial.path} answers HTTP ${r.status}: ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
-    else show(`created ${trial.label.padEnd(14)} POST ${trial.path} HTTP ${r.status}`);
+  // Commitments need an investor class, and capital calls need commitments. Each goes through the API as a user would.
+  const classOf = {};
+  for (const fund of funds) {
+    const existing = list((await L.apiCall(runDir, s, 'GET', `/api/funds/${fund.id}/investor-classes`)).body).find((c) => c.code === INVESTOR_CLASS.code);
+    if (existing) { classOf[fund.id] = existing; show(`exists  investor class   ${existing.id}  fund ${fund.id}  ${existing.name}`); continue; }
+    const r = await L.apiCall(runDir, s, 'POST', `/api/funds/${fund.id}/investor-classes`, INVESTOR_CLASS);
+    const created = L.json(r.body).data;
+    if (r.status >= 400 || !created) { blocked++; show(`blocked investor class   fund ${fund.id}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
+    else { classOf[fund.id] = created; show(`created investor class   ${created.id}  fund ${fund.id}  ${created.name}`); }
+  }
+
+  for (const commitment of COMMITMENTS) {
+    const fund = funds.find((f) => f.code === commitment.fundCode);
+    const investor = investors.find((i) => i.legalName === commitment.legalName);
+    const investorClass = fund && classOf[fund.id];
+    if (!fund || !investor || !investorClass) { blocked++; show(`skipped commitment        ${commitment.fundCode}  ${commitment.legalName}  (needs fund, investor and class)`); continue; }
+    const existing = list((await L.apiCall(runDir, s, 'GET', `/api/commitments?fundId=${fund.id}`)).body).find((c) => c.investorEntityId === investor.id);
+    if (existing) { show(`exists  commitment        ${existing.id}  ${commitment.fundCode}  ${commitment.legalName}`); continue; }
+    const r = await L.apiCall(runDir, s, 'POST', '/api/commitments', { fundId: fund.id, investorEntityId: investor.id, investorClassId: investorClass.id, commitmentAmount: commitment.amount, commitmentDate: commitment.date });
+    const created = L.json(r.body).data;
+    if (r.status >= 400 || !created) { blocked++; show(`blocked commitment        ${commitment.fundCode}  ${commitment.legalName}  HTTP ${r.status} ${r.body.slice(0, 160)}`); }
+    else show(`created commitment        ${created.id}  ${commitment.fundCode}  ${commitment.legalName}`);
+  }
+
+  const callFund = funds.find((f) => f.code === CAPITAL_CALL.fundCode);
+  const callExists = list((await L.apiCall(runDir, s, 'GET', '/api/capital-activities')).body).some((a) => a.eventNumber === CAPITAL_CALL.eventNumber);
+  if (callExists) show(`exists  capital call      ${CAPITAL_CALL.eventNumber}`);
+  else if (!callFund) { blocked++; show(`skipped capital call      (no fund ${CAPITAL_CALL.fundCode})`); }
+  else {
+    const { fundCode, ...body } = CAPITAL_CALL;
+    const r = await L.apiCall(runDir, s, 'POST', '/api/capital-activities/capital-calls', { ...body, fundId: callFund.id });
+    if (r.status >= 400) { blocked++; show(`blocked capital call      POST /api/capital-activities/capital-calls answers HTTP ${r.status}: ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
+    else show(`created capital call      ${CAPITAL_CALL.eventNumber}  HTTP ${r.status}`);
+  }
+
+  const accounts = list((await L.apiCall(runDir, s, 'GET', '/api/general-ledger/accounts')).body);
+  for (const account of GL_ACCOUNTS) {
+    const existing = accounts.find((a) => a.accountNumber === account.accountNumber);
+    if (existing) { show(`exists  GL account        ${existing.id}  ${account.accountNumber}  ${account.accountName}`); continue; }
+    const r = await L.apiCall(runDir, s, 'POST', '/api/general-ledger/accounts', account);
+    const created = L.json(r.body).data;
+    if (r.status >= 400 || !created) { blocked++; show(`blocked GL account        ${account.accountNumber}  HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 120)}`); }
+    else show(`created GL account        ${created.id}  ${account.accountNumber}  ${account.accountName}`);
   }
 
   L.log(runDir, 'seed', lines.join('\n'), blocked ? 1 : 0);
