@@ -455,40 +455,26 @@ class CapitalActivityController {
   }
 
   /**
+   * Complete a capital activity
+   */
+  async completeCapitalActivity(req: Request, res: Response) {
+    try {
+      await this.allocationService.completeCapitalActivity(parseInt(req.params.id));
+      return res.json({ message: 'Capital activity completed successfully' });
+    } catch (error) {
+      console.error('Error completing capital activity:', error);
+      return res.status(statusOf(error)).json({ 
+        error: error instanceof Error ? error.message : 'Failed to complete activity' 
+      });
+    }
+  }
+
+  /**
    * Cancel a capital activity
    */
   async cancelCapitalActivity(req: Request, res: Response) {
     try {
-      const { id } = req.params;
-      const { reason } = req.body;
-
-      const activity = await CapitalActivity.findByPk(parseInt(id));
-      if (!activity) {
-        return res.status(404).json({ error: 'Capital activity not found' });
-      }
-
-      if (activity.status === 'completed') {
-        return res.status(400).json({ error: 'Cannot cancel completed activity' });
-      }
-
-      await activity.update({
-        status: 'cancelled',
-        notes: reason || 'Activity cancelled',
-      });
-
-      // Update related allocations
-      if (activity.eventType === 'capital_call') {
-        await CapitalAllocation.update(
-          { status: 'cancelled' as any },
-          { where: { capitalActivityId: activity.id } }
-        );
-      } else if (activity.eventType === 'distribution') {
-        await DistributionAllocation.update(
-          { status: 'cancelled' },
-          { where: { capitalActivityId: activity.id } }
-        );
-      }
-
+      await this.allocationService.cancelCapitalActivity(parseInt(req.params.id), req.body.reason);
       return res.json({ message: 'Capital activity cancelled successfully' });
     } catch (error) {
       console.error('Error cancelling capital activity:', error);
@@ -513,6 +499,9 @@ class CapitalActivityController {
 
       if (activity.status === 'completed') {
         return res.status(400).json({ error: 'Cannot update completed activity' });
+      }
+      if (updates.status !== undefined && updates.status !== activity.status) {
+        return res.status(400).json({ error: 'Status changes only through approve, complete or cancel' });
       }
 
       await activity.update(updates);

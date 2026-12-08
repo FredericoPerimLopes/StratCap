@@ -326,14 +326,14 @@ router.post(
 
 /**
  * @route POST /api/capital-activities/:id/complete
- * @desc Complete a capital activity (alias for approve)
+ * @desc Complete an approved capital activity whose allocations are settled
  * @access Private
  */
 router.post(
   '/capital-activities/:id/complete',
   protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
-  capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
+  capitalActivityController.completeCapitalActivity.bind(capitalActivityController)
 );
 
 /**

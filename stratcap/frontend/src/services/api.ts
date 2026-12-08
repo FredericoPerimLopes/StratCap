@@ -210,6 +210,8 @@ export const capitalActivityAPI = {
   approve: (id: number) => api.post<APIResponse>(`/capital-activities/${id}/approve`),
 
   complete: (id: number) => api.post<APIResponse>(`/capital-activities/${id}/complete`),
+
+  cancel: (id: number) => api.put<APIResponse>(`/capital-activities/${id}/cancel`),
   
   // Capital Call specific endpoints
   createCapitalCall: (data: any) => 

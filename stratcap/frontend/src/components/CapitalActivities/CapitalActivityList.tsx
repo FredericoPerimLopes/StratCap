@@ -286,26 +286,34 @@ const CapitalActivityList: React.FC = () => {
     }
   };
   
-  const handleBulkStatusChange = async (newStatus: string) => {
+  const handleBulkStatusChange = async (newStatus: 'approved' | 'completed' | 'cancelled') => {
     if (selectedItems.size === 0) return;
     
     setProcessing(true);
-    try {
-      const updatePromises = Array.from(selectedItems).map(id => 
-        capitalActivityAPI.update(id, { status: newStatus })
-      );
-      
-      await Promise.all(updatePromises);
-      
-      setActivities(activities.map(a => 
-        selectedItems.has(a.id) ? { ...a, status: newStatus as any } : a
-      ));
-      setSelectedItems(new Set());
-    } catch (error) {
-      console.error('Failed to update capital activities:', error);
-    } finally {
-      setProcessing(false);
-    }
+    setNotice(null);
+    const change = {
+      approved: capitalActivityAPI.approve,
+      completed: capitalActivityAPI.complete,
+      cancelled: capitalActivityAPI.cancel,
+    }[newStatus];
+    const ids = Array.from(selectedItems);
+    const results = await Promise.allSettled(ids.map(id => change(id)));
+    const changed = new Set(ids.filter((_, i) => results[i].status === 'fulfilled'));
+
+    setActivities(activities.map(a => 
+      changed.has(a.id) ? { ...a, status: newStatus } : a
+    ));
+    const messages = results.flatMap((result, i) => {
+      const name = activities.find(a => a.id === ids[i])?.eventNumber;
+      if (result.status === 'rejected') {
+        return [`${name}: ${result.reason.response?.data?.error ?? result.reason.message}`];
+      }
+      const { warnings = [] } = result.value.data as { warnings?: string[] };
+      return warnings.map(warning => `${name}: ${warning}`);
+    });
+    if (messages.length) setNotice(messages.join('. '));
+    setSelectedItems(new Set());
+    setProcessing(false);
   };
 
   const handleApprove = async (id: number) => {
@@ -324,13 +332,15 @@ const CapitalActivityList: React.FC = () => {
   };
 
   const handleComplete = async (id: number) => {
+    setNotice(null);
     try {
       await capitalActivityAPI.complete(id);
       setActivities(activities.map(a => 
         a.id === id ? { ...a, status: 'completed' as const } : a
       ));
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to complete capital activity:', error);
+      setNotice(error.response?.data?.error ?? 'Failed to complete capital activity');
     }
   };
 
@@ -511,15 +521,14 @@ const CapitalActivityList: React.FC = () => {
             </div>
             <div className="flex space-x-2">
               <select
-                onChange={(e) => e.target.value && handleBulkStatusChange(e.target.value)}
+                onChange={(e) => e.target.value && handleBulkStatusChange(e.target.value as 'approved' | 'completed' | 'cancelled')}
                 className="text-sm border-gray-300 rounded focus:ring-blue-500 focus:border-blue-500"
                 defaultValue=""
                 disabled={processing}
               >
                 <option value="">Change Status...</option>
-                <option value="pending">Set Pending</option>
-                <option value="approved">Set Approved</option>
-                <option value="completed">Set Completed</option>
+                <option value="approved">Approve</option>
+                <option value="completed">Complete</option>
                 <option value="cancelled">Cancel</option>
               </select>
               <button

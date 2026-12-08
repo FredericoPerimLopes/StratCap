@@ -1,7 +1,9 @@
 import { Decimal } from 'decimal.js';
+import { Transaction } from 'sequelize';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
+import CapitalActivity from '../models/CapitalActivity';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import sequelize from '../db/database';
@@ -205,6 +207,58 @@ class AllocationService {
     };
   }
 
+  /** Close an approved activity once every investor allocation is settled. Moves no money. */
+  async completeCapitalActivity(id: number): Promise<void> {
+    await sequelize.transaction(async (transaction) => {
+      const { activity, allocations } = await this.lockActivity(id, transaction);
+      if (activity.status !== 'approved') {
+        throw new AppError('Only an approved activity can be completed', 400);
+      }
+      const unpaid = allocations.filter((a) => a.status !== 'paid' && a.status !== 'waived').length;
+      if (unpaid) {
+        throw new AppError(
+          `${unpaid} of ${allocations.length} investor allocations are not paid yet. Record the payments before completing.`,
+          400
+        );
+      }
+      await activity.update({ status: 'completed', completedAt: new Date() }, { transaction });
+    });
+  }
+
+  /** Cancel an activity that no money has been recorded against. */
+  async cancelCapitalActivity(id: number, reason?: string): Promise<void> {
+    await sequelize.transaction(async (transaction) => {
+      const { activity, allocations } = await this.lockActivity(id, transaction);
+      if (activity.status === 'completed' || activity.status === 'cancelled') {
+        throw new AppError(`Cannot cancel a ${activity.status} activity`, 400);
+      }
+      if (allocations.some((a) => a.status === 'paid' || a.status === 'partial')) {
+        throw new AppError('Money has been recorded against this activity, so it cannot be cancelled', 400);
+      }
+      await activity.update({ status: 'cancelled', notes: reason || 'Activity cancelled' }, { transaction });
+      const options = { where: { capitalActivityId: id }, transaction };
+      if (activity.eventType === 'capital_call') {
+        await CapitalAllocation.update({ status: 'waived' }, options);
+      } else if (activity.eventType === 'distribution') {
+        await DistributionAllocation.update({ status: 'cancelled' }, options);
+      }
+    });
+  }
+
+  private async lockActivity(id: number, transaction: Transaction) {
+    const lock = transaction.LOCK.UPDATE;
+    const activity = await CapitalActivity.findByPk(id, { transaction, lock });
+    if (!activity) {
+      throw new AppError('Capital activity not found', 404);
+    }
+    const options = { where: { capitalActivityId: id }, transaction, lock };
+    const allocations: Array<{ status: string }> =
+      activity.eventType === 'distribution'
+        ? await DistributionAllocation.findAll(options)
+        : await CapitalAllocation.findAll(options);
+    return { activity, allocations };
+  }
+
   /**
    * Record money received on a capital call allocation.
    * `paidAmount` is the total paid on the allocation to date, not an instalment,
@@ -229,6 +283,9 @@ class AllocationService {
       const allocation = await CapitalAllocation.findByPk(allocationId, { transaction, lock });
       if (!allocation) {
         throw new AppError('Capital allocation not found', 404);
+      }
+      if (allocation.status === 'waived') {
+        throw new AppError('This capital allocation is waived, so no payment is due', 400);
       }
 
       const due = new Decimal(allocation.allocationAmount);
@@ -287,8 +344,8 @@ class AllocationService {
       if (!allocation) {
         throw new AppError('Distribution allocation not found', 404);
       }
-      if (allocation.status === 'paid') {
-        throw new AppError('This distribution allocation is already paid', 400);
+      if (allocation.status === 'paid' || allocation.status === 'cancelled') {
+        throw new AppError(`This distribution allocation is already ${allocation.status}`, 400);
       }
 
       await allocation.update(
