@@ -33,7 +33,6 @@ export const Header: React.FC = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user } = useSelector((state: RootState) => state.auth);
-  const { sidebarOpen } = useSelector((state: RootState) => state.ui);
   
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [notificationAnchor, setNotificationAnchor] = useState<null | HTMLElement>(null);
@@ -73,17 +72,11 @@ export const Header: React.FC = () => {
     navigate('/settings');
   };
 
-  const drawerWidth = 280;
-  const collapsedWidth = 72;
-
   return (
     <AppBar
       position="sticky"
       elevation={0}
       sx={{
-        width: `calc(100% - ${sidebarOpen ? drawerWidth : collapsedWidth}px)`,
-        ml: `${sidebarOpen ? drawerWidth : collapsedWidth}px`,
-        transition: 'width 0.3s ease-in-out, margin-left 0.3s ease-in-out',
         backgroundColor: theme.palette.background.paper,
         color: theme.palette.text.primary,
         borderBottom: `1px solid ${theme.palette.divider}`,

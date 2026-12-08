@@ -154,7 +154,9 @@ const WaterfallCalculation: React.FC = () => {
   const [expandedTiers, setExpandedTiers] = useState<Set<string>>(new Set());
   const [selectedFund, setSelectedFund] = useState('');
   const [funds, setFunds] = useState<any[]>([]);
-  const [proceedsAmount, setProceedsAmount] = useState(100000000);
+  // Kept as typed: a number would turn an emptied box into 0 and show 015000000.
+  const [proceedsText, setProceedsText] = useState('100000000');
+  const proceedsAmount = Number(proceedsText);
   const [distributionDate, setDistributionDate] = useState(new Date().toISOString().slice(0, 10));
   const [isCalculating, setIsCalculating] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -429,8 +431,8 @@ const WaterfallCalculation: React.FC = () => {
             </label>
             <input
               type="number"
-              value={proceedsAmount}
-              onChange={(e) => setProceedsAmount(Number(e.target.value))}
+              value={proceedsText}
+              onChange={(e) => setProceedsText(e.target.value)}
               className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
               step="1000000"
             />
