@@ -57,6 +57,7 @@ const routeMap: Record<string, string> = {
   '/reports': 'Reports',
   '/settings': 'Settings',
   '/waterfall': 'Waterfall',
+  '/scenarios': 'Scenarios',
   '/fee-management': 'Fee Management',
   '/credit-facilities': 'Credit Facilities',
   '/global-entities': 'Global Entities',

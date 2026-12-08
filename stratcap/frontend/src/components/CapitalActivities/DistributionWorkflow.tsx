@@ -151,9 +151,8 @@ const DistributionWorkflow: React.FC = () => {
     try {
       const response = await waterfallAPI.calculateWaterfall({
         fundId: formData.fundId,
-        totalProceedsAmount: formData.totalAmount,
-        asOfDate: formData.distributionDate,
-        distributionScenario: formData.distributionType
+        distributionAmount: Number(formData.totalAmount).toFixed(2),
+        distributionDate: String(formData.distributionDate).slice(0, 10),
       });
 
       const calculation = response.data.data;

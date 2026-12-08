@@ -21,6 +21,7 @@ import WaterfallCalculation from './WaterfallCalculation';
 import WaterfallTier from './WaterfallTier';
 import DistributionEvent from './DistributionEvent';
 import TierAudit from './TierAudit';
+import WaterfallScenario from './WaterfallScenario';
 import InvestorTransfer from './InvestorTransfer';
 import Document from './Document';
 import GlobalEntity from './GlobalEntity';
@@ -62,6 +63,7 @@ const models = {
   WaterfallTier,
   DistributionEvent,
   TierAudit,
+  WaterfallScenario,
   InvestorTransfer,
   Document,
   GlobalEntity,
@@ -117,6 +119,7 @@ export {
   WaterfallTier,
   DistributionEvent,
   TierAudit,
+  WaterfallScenario,
   InvestorTransfer,
   Document,
   GlobalEntity,

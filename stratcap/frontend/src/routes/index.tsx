@@ -63,6 +63,10 @@ import DrawdownForm from '../components/CreditFacility/DrawdownForm';
 import PaydownForm from '../components/CreditFacility/PaydownForm';
 import CreditFacilityDetail from '../components/CreditFacility/CreditFacilityDetail';
 
+// Scenarios
+import ScenarioList from '../components/Scenarios/ScenarioList';
+import ScenarioEditor from '../components/Scenarios/ScenarioEditor';
+
 // Global Entity Management
 import GlobalEntityDirectory from '../components/GlobalEntity/GlobalEntityDirectory';
 
@@ -194,6 +198,13 @@ const AppRoutes: React.FC = () => {
             <Route path="new" element={<CapitalActivityForm />} />
             <Route path=":id" element={<CapitalActivityDetails />} />
             <Route path=":id/edit" element={<CapitalActivityForm />} />
+          </Route>
+
+          {/* Scenarios */}
+          <Route path="scenarios">
+            <Route index element={<ScenarioList />} />
+            <Route path="new" element={<ScenarioEditor />} />
+            <Route path=":id" element={<ScenarioEditor />} />
           </Route>
 
           {/* Waterfall */}

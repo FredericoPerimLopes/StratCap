@@ -45,9 +45,9 @@ class DistributionAllocationService {
   ): Promise<DistributionEvent[]> {
     const distributionEvents: DistributionEvent[] = [];
     
-    // Calculate LP and GP amounts for this tier
-    const lpAmount = tier.distributedAmountDecimal.mul(tier.lpAllocationDecimal).div(100);
-    const gpAmount = tier.distributedAmountDecimal.mul(tier.gpAllocationDecimal).div(100);
+    // Calculate LP and GP amounts for this tier, in cents that add up to the tier
+    const gpAmount = tier.distributedAmountDecimal.mul(tier.gpAllocationDecimal).div(100).toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const lpAmount = tier.distributedAmountDecimal.minus(gpAmount);
 
     // Allocate LP amount to investors
     if (lpAmount.gt(0)) {
@@ -93,13 +93,29 @@ class DistributionAllocationService {
       totalBasis = totalBasis.plus(basisAmount);
     });
 
+    // Each share is rounded down to the cent; the cents left over go to the largest remainders.
+    const shares = commitments.map(commitment => {
+      const exact = totalBasis.gt(0)
+        ? totalAmount.mul(this.getBasisAmount(commitment, allocationBasis)).div(totalBasis)
+        : new Decimal(0);
+      return { id: commitment.id, exact, cents: exact.toDecimalPlaces(2, Decimal.ROUND_DOWN) };
+    });
+    let leftOver = totalBasis.gt(0) ? totalAmount.minus(shares.reduce((sum, share) => sum.plus(share.cents), new Decimal(0))) : new Decimal(0);
+    const byRemainder = [...shares].sort((a, b) => b.exact.minus(b.cents).comparedTo(a.exact.minus(a.cents)) || a.id - b.id);
+    for (const share of byRemainder) {
+      if (leftOver.lt('0.01')) break;
+      share.cents = share.cents.plus('0.01');
+      leftOver = leftOver.minus('0.01');
+    }
+    const amounts = new Map(shares.map(share => [share.id, share.cents]));
+
     // Calculate individual allocations
     commitments.forEach(commitment => {
       const basisAmount = this.getBasisAmount(commitment, allocationBasis);
       const allocationPercentage = totalBasis.gt(0) 
         ? basisAmount.div(totalBasis).mul(100)
         : new Decimal(0);
-      const allocationAmount = totalAmount.mul(allocationPercentage).div(100);
+      const allocationAmount = amounts.get(commitment.id) as Decimal;
 
       if (allocationAmount.gt(0)) {
         allocations.push({

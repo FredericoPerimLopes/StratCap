@@ -55,6 +55,11 @@ export const validateQuery = (schema: Joi.ObjectSchema) => {
 };
 
 // Common validation schemas
+// Refused, not stripped: the caller would think their tiers were used.
+const noCustomTiers = Joi.any().forbidden().messages({
+  'any.unknown': 'customTiers is not supported: the waterfall uses the fund\'s terms. Use a scenario to try other tiers.',
+});
+
 export const schemas = {
   // Auth schemas
   register: Joi.object({
@@ -270,15 +275,7 @@ export const schemas = {
     distributionDate: Joi.date().iso().required(),
     calculationType: Joi.string().valid('distribution', 'hypothetical', 'irr_analysis').default('distribution'),
     capitalActivityId: Joi.number().integer().positive().optional(),
-    customTiers: Joi.array().items(Joi.object({
-      level: Joi.number().integer().positive().required(),
-      name: Joi.string().required(),
-      type: Joi.string().valid('preferred_return', 'catch_up', 'carried_interest', 'promote', 'distribution').required(),
-      lpAllocation: Joi.string().pattern(/^\d+(\.\d{1,4})?$/).required(),
-      gpAllocation: Joi.string().pattern(/^\d+(\.\d{1,4})?$/).required(),
-      threshold: Joi.string().pattern(/^\d+(\.\d{1,10})?$/).optional(),
-      target: Joi.string().pattern(/^\d+(\.\d{1,10})?$/).optional(),
-    })).optional(),
+    customTiers: noCustomTiers,
   }),
 
   hypotheticalScenarios: Joi.object({
@@ -286,7 +283,9 @@ export const schemas = {
     scenarios: Joi.array().items(Joi.object({
       distributionAmount: Joi.string().pattern(/^\d+(\.\d{1,10})?$/).required(),
       date: Joi.date().iso().required(),
+      customTiers: noCustomTiers,
     })).min(1).max(10).required(),
+    customTiers: noCustomTiers,
   }),
 
   preferredReturnCalculation: Joi.object({

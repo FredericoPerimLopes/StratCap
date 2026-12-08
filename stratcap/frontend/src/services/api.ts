@@ -324,10 +324,12 @@ export const waterfallAPI = {
   // Main waterfall calculations
   calculateWaterfall: (data: {
     fundId: number;
-    totalProceedsAmount: number;
-    asOfDate: string;
-    distributionScenario?: string;
-    customParameters?: object;
+    /** Money as a string, e.g. "15000000.00". */
+    distributionAmount: string;
+    /** YYYY-MM-DD */
+    distributionDate: string;
+    calculationType?: 'distribution' | 'hypothetical';
+    capitalActivityId?: number;
   }) => api.post<APIResponse<any>>('/waterfall/calculate', data),
 
   // Get waterfall calculations

@@ -1,7 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { useSelector } from 'react-redux';
-import { RootState } from '../../store';
 import { waterfallAPI, fundAPI } from '../../services/api';
 import {
   CalculatorIcon,
@@ -28,6 +26,7 @@ import {
   ResponsiveContainer,
   PieChart,
   Pie,
+  Legend,
   Cell,
 } from 'recharts';
 
@@ -62,11 +61,92 @@ interface WaterfallScenario {
   id: string;
   name: string;
   totalProceedsAmount: number;
+  lpTotal: number;
+  gpTotal: number;
   isActive: boolean;
   calculatedAt: string;
   tiers: WaterfallTier[];
   investorAllocations: InvestorAllocation[];
 }
+
+const formatCurrency = (amount: number) => {
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(amount);
+};
+
+const TIER_TYPES: Record<string, WaterfallTier['type']> = {
+  distribution: 'return_of_capital',
+  preferred_return: 'preferred_return',
+  catch_up: 'catch_up',
+  carried_interest: 'split',
+};
+
+/** A saved waterfall calculation (with its tiers, and its distribution events when loaded) as the page shows it. */
+const toScenario = (calc: any): WaterfallScenario => {
+  const total = parseFloat(calc.totalDistribution || '0');
+  const tiers: WaterfallTier[] = [...(calc.tiers || [])]
+    .sort((a: any, b: any) => a.tierLevel - b.tierLevel)
+    .map((tier: any) => ({
+      id: String(tier.id),
+      name: tier.tierName,
+      type: TIER_TYPES[tier.tierType] || 'split',
+      description: tier.calculations?.formula || '',
+      targetAmount: parseFloat(tier.actualAmount || '0'),
+      allocatedAmount: parseFloat(tier.distributedAmount || '0'),
+      remainingAmount: parseFloat(tier.remainingAmount || '0'),
+      percentage: tier.tierType === 'preferred_return' && tier.calculations?.preferredReturnRate
+        ? parseFloat(tier.calculations.preferredReturnRate) * 100
+        : undefined,
+      lpPercentage: parseFloat(tier.lpAllocation),
+      gpPercentage: parseFloat(tier.gpAllocation),
+      status: tier.calculations?.status || 'complete',
+      order: tier.tierLevel,
+    }));
+
+  const byInvestor = new Map<number, InvestorAllocation>();
+  for (const event of calc.distributionEvents || []) {
+    const amount = parseFloat(event.distributionAmount || '0');
+    const row = byInvestor.get(event.investorEntityId) || {
+      investorId: String(event.investorEntityId),
+      investorName: event.investor?.name || `Investor ${event.investorEntityId}`,
+      commitmentAmount: parseFloat(event.commitment?.commitmentAmount || '0'),
+      ownershipPercentage: 0,
+      returnOfCapital: 0,
+      preferredReturn: 0,
+      carriedInterest: 0,
+      totalDistribution: 0,
+      remainingBalance: 0,
+    };
+    if (event.eventType === 'return_of_capital') row.returnOfCapital += amount;
+    if (event.eventType === 'preferred_return') row.preferredReturn += amount;
+    if (event.eventType === 'catch_up' || event.eventType === 'carried_interest') row.carriedInterest += amount;
+    row.totalDistribution += amount;
+    byInvestor.set(event.investorEntityId, row);
+  }
+  const investorAllocations = [...byInvestor.values()].map((row) => ({
+    ...row,
+    ownershipPercentage: total > 0 ? (row.totalDistribution / total) * 100 : 0,
+  }));
+
+  return {
+    id: String(calc.id),
+    name: `${formatCurrency(total)} on ${String(calc.calculationDate).slice(0, 10)}`,
+    totalProceedsAmount: total,
+    lpTotal: parseFloat(calc.tierResults?.summary?.lpTotal || '0'),
+    gpTotal: parseFloat(calc.tierResults?.summary?.gpTotal || '0'),
+    isActive: calc.status === 'approved',
+    calculatedAt: calc.createdAt,
+    tiers,
+    investorAllocations,
+  };
+};
+
+const apiError = (err: any, fallback: string): string =>
+  err?.response?.data?.details || err?.response?.data?.error || err?.response?.data?.message || fallback;
 
 const WaterfallCalculation: React.FC = () => {
   const [scenarios, setScenarios] = useState<WaterfallScenario[]>([]);
@@ -75,119 +155,71 @@ const WaterfallCalculation: React.FC = () => {
   const [selectedFund, setSelectedFund] = useState('');
   const [funds, setFunds] = useState<any[]>([]);
   const [proceedsAmount, setProceedsAmount] = useState(100000000);
+  const [distributionDate, setDistributionDate] = useState(new Date().toISOString().slice(0, 10));
   const [isCalculating, setIsCalculating] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showInvestorDetails, setShowInvestorDetails] = useState(false);
-  
-  const { user: _user } = useSelector((state: RootState) => state.auth);
 
   useEffect(() => {
-    const fetchInitialData = async () => {
+    const fetchFunds = async () => {
       setLoading(true);
       setError(null);
-      
       try {
-        // Fetch available funds
         const fundsResponse = await fundAPI.getAll();
         const fundsData = fundsResponse.data.data || [];
         setFunds(fundsData);
-        
-        if (fundsData.length > 0) {
-          setSelectedFund(fundsData[0].id.toString());
-          
-          // Fetch existing waterfall calculations for the first fund
-          try {
-            const waterfallResponse = await waterfallAPI.getFundWaterfallCalculations(fundsData[0].id);
-            const calculations = waterfallResponse.data.data || [];
-            
-            // Transform API data to match our interface
-            const transformedScenarios: WaterfallScenario[] = calculations.map((calc: any) => ({
-              id: calc.id.toString(),
-              name: calc.name || `Scenario - ${formatCurrency(calc.totalProceedsAmount)}`,
-              totalProceedsAmount: parseFloat(calc.totalProceedsAmount || '0'),
-              isActive: calc.isActive || false,
-              calculatedAt: calc.calculatedAt || calc.createdAt,
-              tiers: calc.tiers || [],
-              investorAllocations: calc.investorAllocations || []
-            }));
-            
-            if (transformedScenarios.length > 0) {
-              setScenarios(transformedScenarios);
-              setActiveScenario(transformedScenarios[0]);
-            }
-            
-          } catch (waterfallError) {
-            console.warn('No existing waterfall calculations found:', waterfallError);
-            // Continue without existing scenarios
-          }
-        }
-        
+        if (fundsData.length > 0) setSelectedFund(fundsData[0].id.toString());
       } catch (err) {
-        console.error('Error fetching initial data:', err);
+        console.error('Error fetching funds:', err);
         setError('Failed to load waterfall data');
       } finally {
         setLoading(false);
       }
     };
-    
-    fetchInitialData();
+    fetchFunds();
   }, []);
-  
-  // Load scenarios when fund selection changes
-  useEffect(() => {
-    const loadFundScenarios = async () => {
-      if (!selectedFund) {
-        setScenarios([]);
-        setActiveScenario(null);
-        return;
-      }
-      
-      try {
-        const response = await waterfallAPI.getFundWaterfallCalculations(parseInt(selectedFund));
-        const calculations = response.data.data || [];
-        
-        const transformedScenarios: WaterfallScenario[] = calculations.map((calc: any) => ({
-          id: calc.id.toString(),
-          name: calc.name || `Scenario - ${formatCurrency(calc.totalProceedsAmount)}`,
-          totalProceedsAmount: parseFloat(calc.totalProceedsAmount || '0'),
-          isActive: calc.isActive || false,
-          calculatedAt: calc.calculatedAt || calc.createdAt,
-          tiers: calc.tiers || [],
-          investorAllocations: calc.investorAllocations || []
-        }));
-        
-        setScenarios(transformedScenarios);
-        
-        // Set the most recent scenario as active
-        if (transformedScenarios.length > 0) {
-          const mostRecent = transformedScenarios.sort((a, b) => 
-            new Date(b.calculatedAt).getTime() - new Date(a.calculatedAt).getTime()
-          )[0];
-          setActiveScenario(mostRecent);
-        } else {
-          setActiveScenario(null);
-        }
-        
-      } catch (error) {
-        console.warn('No scenarios found for selected fund:', error);
-        setScenarios([]);
-        setActiveScenario(null);
-      }
-    };
-    
-    loadFundScenarios();
-  }, [selectedFund]);
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-      notation: amount >= 1e6 ? 'compact' : 'standard'
-    }).format(amount);
+  /** Opens one calculation with its investor allocations. */
+  const openCalculation = async (id: string) => {
+    try {
+      const response = await waterfallAPI.getWaterfallCalculation(parseInt(id));
+      const scenario = toScenario(response.data.data);
+      setActiveScenario(scenario);
+      setScenarios(prev => prev.map(s => (s.id === scenario.id ? scenario : s)));
+    } catch (err) {
+      console.error('Error loading waterfall calculation:', err);
+      setError(apiError(err, 'Failed to load the waterfall calculation'));
+    }
   };
+
+  const loadScenarioHistory = async () => {
+    if (!selectedFund) {
+      setScenarios([]);
+      setActiveScenario(null);
+      return;
+    }
+    try {
+      const response = await waterfallAPI.getFundWaterfallCalculations(parseInt(selectedFund));
+      const calculations = (response.data.data as any)?.calculations || [];
+      const history: WaterfallScenario[] = calculations.map(toScenario);
+      setScenarios(history);
+      if (history.length > 0) {
+        await openCalculation(history[0].id);
+      } else {
+        setActiveScenario(null);
+      }
+    } catch (err) {
+      console.error('Error loading scenario history:', err);
+      setError(apiError(err, 'Failed to load waterfall history'));
+    }
+  };
+
+  // Load the fund's calculations when the fund changes
+  useEffect(() => {
+    loadScenarioHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedFund]);
 
   const formatPercentage = (value: number) => {
     return `${value.toFixed(1)}%`;
@@ -228,14 +260,15 @@ const WaterfallCalculation: React.FC = () => {
     }
     
     try {
-      // For now, create a simple CSV export
       const csvData = [
-        ['Tier', 'Type', 'Target Amount', 'Allocated Amount', 'Status'],
+        ['Tier', 'Type', 'Available', 'Allocated Amount', 'LP %', 'GP %', 'Status'],
         ...activeScenario.tiers.map(tier => [
           tier.name,
           tier.type,
           tier.targetAmount.toString(),
           tier.allocatedAmount.toString(),
+          String(tier.lpPercentage ?? ''),
+          String(tier.gpPercentage ?? ''),
           tier.status
         ])
       ];
@@ -257,48 +290,14 @@ const WaterfallCalculation: React.FC = () => {
     }
   };
   
-  const loadScenarioHistory = async () => {
-    if (!selectedFund) return;
-    
-    try {
-      const response = await waterfallAPI.getFundWaterfallCalculations(parseInt(selectedFund));
-      const calculations = response.data.data || [];
-      
-      const transformedScenarios: WaterfallScenario[] = calculations.map((calc: any) => ({
-        id: calc.id.toString(),
-        name: calc.name || `Scenario - ${formatCurrency(calc.totalProceedsAmount)}`,
-        totalProceedsAmount: parseFloat(calc.totalProceedsAmount || '0'),
-        isActive: calc.isActive || false,
-        calculatedAt: calc.calculatedAt || calc.createdAt,
-        tiers: calc.tiers || [],
-        investorAllocations: calc.investorAllocations || []
-      }));
-      
-      setScenarios(transformedScenarios);
-      
-    } catch (error) {
-      console.error('Error loading scenario history:', error);
-    }
-  };
-  
   const approveScenario = async (scenarioId: string) => {
     try {
       await waterfallAPI.approveCalculation(parseInt(scenarioId));
-      
-      // Update local state
-      setScenarios(prev => 
-        prev.map(scenario => 
-          scenario.id === scenarioId 
-            ? { ...scenario, isActive: true }
-            : { ...scenario, isActive: false }
-        )
-      );
-      
-      alert('Scenario approved successfully');
-      
-    } catch (error) {
-      console.error('Error approving scenario:', error);
-      alert('Failed to approve scenario');
+      setScenarios(prev => prev.map(scenario => (scenario.id === scenarioId ? { ...scenario, isActive: true } : scenario)));
+      if (activeScenario?.id === scenarioId) setActiveScenario({ ...activeScenario, isActive: true });
+    } catch (err) {
+      console.error('Error approving scenario:', err);
+      setError(apiError(err, 'Failed to approve the calculation'));
     }
   };
 
@@ -307,103 +306,27 @@ const WaterfallCalculation: React.FC = () => {
       alert('Please select a fund first');
       return;
     }
+    if (!(proceedsAmount > 0)) {
+      setError('Enter proceeds above zero');
+      return;
+    }
     
     setIsCalculating(true);
     setError(null);
     
     try {
-      // Call the backend API for waterfall calculation
       const response = await waterfallAPI.calculateWaterfall({
         fundId: parseInt(selectedFund),
-        totalProceedsAmount: proceedsAmount,
-        asOfDate: new Date().toISOString(),
-        distributionScenario: 'standard'
+        distributionAmount: proceedsAmount.toFixed(2),
+        distributionDate,
       });
-      
-      const calculationResult = response.data.data;
-      
-      // Transform API response to our interface
-      const newScenario: WaterfallScenario = {
-        id: calculationResult.id?.toString() || `scenario-${Date.now()}`,
-        name: `Scenario - ${formatCurrency(proceedsAmount)}`,
-        totalProceedsAmount: proceedsAmount,
-        isActive: true,
-        calculatedAt: new Date().toISOString(),
-        tiers: calculationResult.tiers || [],
-        investorAllocations: calculationResult.investorAllocations || []
-      };
-      
-      // Add to scenarios list
-      setScenarios(prev => [newScenario, ...prev]);
-      setActiveScenario(newScenario);
-      
+      const calculationId = String(response.data.data.calculation.id);
+      const history = await waterfallAPI.getFundWaterfallCalculations(parseInt(selectedFund));
+      setScenarios(((history.data.data as any)?.calculations || []).map(toScenario));
+      await openCalculation(calculationId);
     } catch (err) {
       console.error('Error calculating waterfall:', err);
-      setError('Failed to calculate waterfall distribution');
-      
-      // For demo purposes, create a mock scenario if API fails
-      const fallbackScenario: WaterfallScenario = {
-        id: `fallback-${Date.now()}`,
-        name: `Scenario - ${formatCurrency(proceedsAmount)} (Simulated)`,
-        totalProceedsAmount: proceedsAmount,
-        isActive: true,
-        calculatedAt: new Date().toISOString(),
-        tiers: [
-          {
-            id: 'tier-1',
-            name: 'Return of Capital',
-            type: 'return_of_capital',
-            description: 'Return of original invested capital to LPs',
-            targetAmount: proceedsAmount * 0.5,
-            allocatedAmount: proceedsAmount * 0.5,
-            remainingAmount: 0,
-            status: 'complete',
-            order: 1
-          },
-          {
-            id: 'tier-2',
-            name: 'Preferred Return (8%)',
-            type: 'preferred_return',
-            description: 'Cumulative preferred return to LPs',
-            targetAmount: proceedsAmount * 0.12,
-            allocatedAmount: proceedsAmount * 0.12,
-            remainingAmount: 0,
-            percentage: 8,
-            status: 'complete',
-            order: 2
-          },
-          {
-            id: 'tier-3',
-            name: 'GP Catch-up',
-            type: 'catch_up',
-            description: 'GP catch-up to achieve 20% carried interest',
-            targetAmount: proceedsAmount * 0.155,
-            allocatedAmount: proceedsAmount * 0.155,
-            remainingAmount: 0,
-            percentage: 100,
-            status: 'complete',
-            order: 3
-          },
-          {
-            id: 'tier-4',
-            name: 'Carried Interest Split',
-            type: 'split',
-            description: 'Remaining proceeds split 80/20 LP/GP',
-            targetAmount: proceedsAmount * 0.225,
-            allocatedAmount: proceedsAmount * 0.225,
-            remainingAmount: 0,
-            lpPercentage: 80,
-            gpPercentage: 20,
-            status: 'complete',
-            order: 4
-          }
-        ],
-        investorAllocations: []
-      };
-      
-      setScenarios(prev => [fallbackScenario, ...prev]);
-      setActiveScenario(fallbackScenario);
-      
+      setError(apiError(err, 'Failed to calculate waterfall distribution'));
     } finally {
       setIsCalculating(false);
     }
@@ -424,9 +347,13 @@ const WaterfallCalculation: React.FC = () => {
 
   const tierColors = ['#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EF4444'];
 
-  const totalLPDistribution = activeScenario?.investorAllocations.reduce((sum, inv) => sum + inv.totalDistribution, 0) || 0;
-  const totalGPDistribution = activeScenario ? activeScenario.totalProceedsAmount - totalLPDistribution : 0;
-  const gpCarryPercentage = activeScenario ? (totalGPDistribution / activeScenario.totalProceedsAmount) * 100 : 0;
+  const totalLPDistribution = activeScenario?.lpTotal || 0;
+  const totalGPDistribution = activeScenario?.gpTotal || 0;
+  const gpSharePercentage = activeScenario?.totalProceedsAmount ? (totalGPDistribution / activeScenario.totalProceedsAmount) * 100 : 0;
+  // Carry is the GP's share of profit: what was distributed beyond the capital returned.
+  const capitalReturned = activeScenario?.tiers.filter(t => t.type === 'return_of_capital').reduce((sum, t) => sum + t.allocatedAmount, 0) || 0;
+  const profitDistributed = (activeScenario?.totalProceedsAmount || 0) - capitalReturned;
+  const gpCarryPercentage = profitDistributed > 0 ? (totalGPDistribution / profitDistributed) * 100 : 0;
 
   if (loading) {
     return (
@@ -437,7 +364,7 @@ const WaterfallCalculation: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="p-6 space-y-6">
       {/* Error Display */}
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded mb-4">
@@ -477,7 +404,7 @@ const WaterfallCalculation: React.FC = () => {
       {/* Calculation Input */}
       <div className="bg-white p-6 rounded-lg shadow">
         <h2 className="text-lg font-medium text-gray-900 mb-4">Scenario Configuration</h2>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Fund Selection
@@ -506,6 +433,17 @@ const WaterfallCalculation: React.FC = () => {
               onChange={(e) => setProceedsAmount(Number(e.target.value))}
               className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
               step="1000000"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">
+              Distribution Date
+            </label>
+            <input
+              type="date"
+              value={distributionDate}
+              onChange={(e) => setDistributionDate(e.target.value)}
+              className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
           <div className="flex items-end">
@@ -568,7 +506,7 @@ const WaterfallCalculation: React.FC = () => {
                     {formatCurrency(totalGPDistribution)}
                   </p>
                   <p className="text-sm text-gray-500">
-                    {formatPercentage(gpCarryPercentage)}
+                    {formatPercentage(gpSharePercentage)}
                   </p>
                 </div>
               </div>
@@ -581,7 +519,7 @@ const WaterfallCalculation: React.FC = () => {
                   <p className="text-2xl font-semibold text-gray-900">
                     {formatPercentage(gpCarryPercentage)}
                   </p>
-                  <p className="text-sm text-gray-500">Actual realized</p>
+                  <p className="text-sm text-gray-500">GP share of profit</p>
                 </div>
               </div>
             </div>
@@ -592,7 +530,7 @@ const WaterfallCalculation: React.FC = () => {
             <div className="bg-white p-6 rounded-lg shadow">
               <h3 className="text-lg font-medium text-gray-900 mb-4">Waterfall Distribution</h3>
               <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={waterfallChartData} layout="horizontal">
+                <BarChart data={waterfallChartData} layout="vertical">
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis type="number" />
                   <YAxis dataKey="name" type="category" width={120} />
@@ -613,13 +551,14 @@ const WaterfallCalculation: React.FC = () => {
                     outerRadius={100}
                     fill="#8884d8"
                     dataKey="amount"
-                    label={({ name, percentage }) => `${name} ${percentage}%`}
                   >
                     {distributionByInvestor.map((_, index) => (
                       <Cell key={`cell-${index}`} fill={tierColors[index % tierColors.length]} />
                     ))}
                   </Pie>
                   <Tooltip formatter={(value) => [formatCurrency(value as number), 'Distribution']} />
+                  {/* A legend, not slice labels: long names were cut off at the card's edges. */}
+                  <Legend formatter={(name, entry: any) => `${name} ${Number(entry.payload.percentage).toFixed(1)}%`} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
@@ -801,7 +740,7 @@ const WaterfallCalculation: React.FC = () => {
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                          {(investor.totalDistribution / investor.commitmentAmount).toFixed(2)}x
+                          {investor.commitmentAmount > 0 ? `${(investor.totalDistribution / investor.commitmentAmount).toFixed(2)}x` : '-'}
                         </td>
                       </tr>
                     ))}
@@ -830,7 +769,7 @@ const WaterfallCalculation: React.FC = () => {
                   >
                     <div 
                       className="flex-1 cursor-pointer"
-                      onClick={() => setActiveScenario(scenario)}
+                      onClick={() => openCalculation(scenario.id)}
                     >
                       <p className="text-sm font-medium text-gray-900">{scenario.name}</p>
                       <p className="text-xs text-gray-500">

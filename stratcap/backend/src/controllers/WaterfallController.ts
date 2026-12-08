@@ -1,3 +1,4 @@
+import { AppError } from '../middleware/errorHandler';
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { Decimal } from 'decimal.js';
@@ -38,7 +39,6 @@ class WaterfallController {
         distributionDate,
         calculationType = 'distribution',
         capitalActivityId,
-        customTiers,
       } = req.body;
 
       // Validate inputs
@@ -75,7 +75,6 @@ class WaterfallController {
         calculationType,
         capitalActivityId,
         userId: req.user?.id || 1, // Get from authenticated user
-        customTiers,
       });
 
       // Validate calculation
@@ -102,6 +101,10 @@ class WaterfallController {
         message: 'Waterfall calculation completed successfully',
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
       console.error('Waterfall calculation error:', error);
       res.status(500).json({
         error: 'Internal server error during waterfall calculation',
@@ -462,6 +465,16 @@ class WaterfallController {
         res.status(400).json({
           error: 'Cannot approve calculation with validation errors',
           validationErrors: validation.issues,
+        });
+        return;
+      }
+
+      // Every dollar of the distribution must be on an investor or GP row before it can be approved.
+      const events = await DistributionEvent.findAll({ where: { waterfallCalculationId: calculation.id } });
+      const allocated = events.reduce((sum, event) => sum.plus(event.distributionAmount), new Decimal(0));
+      if (!allocated.equals(calculation.totalDistribution)) {
+        res.status(400).json({
+          error: `Cannot approve: investor allocations add up to ${allocated.toFixed(2)}, not ${calculation.totalDistribution}`,
         });
         return;
       }

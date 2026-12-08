@@ -150,39 +150,15 @@ class TierAuditService {
     const inputAmount = tier.actualAmountDecimal;
     const outputAmount = tier.distributedAmountDecimal;
     
-    let formula = '';
-    let description = '';
-    const calculations: Record<string, any> = {};
-
-    switch (tier.tierType) {
-      case 'preferred_return':
-        formula = 'min(available_amount, accrued_preferred_return)';
-        description = 'Calculate preferred return distribution based on accrued amount';
-        calculations.accruedAmount = tier.calculations?.accruedAmount || '0';
-        calculations.availableAmount = inputAmount.toString();
-        break;
-
-      case 'catch_up':
-        formula = 'min(available_amount, catch_up_needed)';
-        description = 'Calculate catch-up amount to bring GP to target carried interest percentage';
-        calculations.catchUpNeeded = tier.calculations?.catchUpNeeded || '0';
-        break;
-
-      case 'carried_interest':
-        formula = 'available_amount * (carried_interest_rate / 100)';
-        description = 'Calculate carried interest based on carried interest rate';
-        calculations.carriedInterestRate = tier.calculations?.carriedInterestRate || '0';
-        break;
-
-      case 'distribution':
-        formula = 'available_amount * allocation_percentage';
-        description = 'Calculate pro-rata distribution based on allocation percentages';
-        break;
-
-      default:
-        formula = 'custom_calculation';
-        description = `Custom calculation for ${tier.tierType}`;
-    }
+    // The waterfall stores each tier's rule and the working behind its amount on the tier itself.
+    const formula: string = tier.calculations?.formula || 'N/A';
+    const description = `Amount the ${tier.tierName} tier took from what was available`;
+    const calculations: Record<string, any> = {
+      basis: tier.calculations?.basis || [],
+      preferredReturnRate: tier.calculations?.preferredReturnRate,
+      carriedInterestRate: tier.calculations?.carriedInterestRate,
+      catchUpRate: tier.calculations?.catchUpRate,
+    };
 
     return {
       stepNumber: 2,
@@ -378,7 +354,7 @@ class TierAuditService {
   private validateStep(step: AuditStep): boolean {
     const validationResults = step.validationResults;
     
-    for (const [_key, validation] of Object.entries(validationResults)) {
+    for (const validation of Object.values(validationResults)) {
       if (typeof validation === 'object' && validation.result === false) {
         return false;
       }
