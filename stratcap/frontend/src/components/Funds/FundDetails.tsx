@@ -26,7 +26,8 @@ import {
   Group as GroupIcon,
   Assessment as AssessmentIcon,
   CalendarToday as CalendarIcon,
-  AttachMoney as MoneyIcon
+  AttachMoney as MoneyIcon,
+  Layers as LayersIcon
 } from '@mui/icons-material';
 import { RootState, AppDispatch } from '../../store/store';
 import {
@@ -34,6 +35,12 @@ import {
   clearCurrentFund,
   clearError
 } from '../../store/slices/fundSlice';
+import FundCommitments from '../Commitments/FundCommitments';
+import FundPortfolio from './FundPortfolio';
+import FundClosings from '../closings/FundClosings';
+import FundClasses from './FundClasses';
+import { resolveFundWaterfallTerms } from '../../services/termsApi';
+import { fractionToPercent } from '../../utils/rates';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -241,8 +248,10 @@ const FundDetails: React.FC = () => {
         <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
           <Tabs value={tabValue} onChange={handleTabChange} aria-label="fund details tabs">
             <Tab label="Overview" icon={<BusinessIcon />} iconPosition="start" />
-            <Tab label="Performance" icon={<AssessmentIcon />} iconPosition="start" />
-            <Tab label="Investors" icon={<GroupIcon />} iconPosition="start" />
+            <Tab label="Portfolio" icon={<AssessmentIcon />} iconPosition="start" />
+            <Tab label="Commitments" icon={<GroupIcon />} iconPosition="start" />
+            <Tab label="Classes" icon={<LayersIcon />} iconPosition="start" />
+            <Tab label="Closings" icon={<CalendarIcon />} iconPosition="start" />
           </Tabs>
         </Box>
 
@@ -319,6 +328,12 @@ const FundDetails: React.FC = () => {
                     <TableCell>{formatPercentage(currentFund.preferredReturnRate)} annually</TableCell>
                   </TableRow>
                   <TableRow>
+                    <TableCell><strong>Preferred Return Start</strong></TableCell>
+                    <TableCell>
+                      {currentFund.preferredReturnDateBasis === 'call_date' ? 'Call date' : 'Payment date'}
+                    </TableCell>
+                  </TableRow>
+                  <TableRow>
                     <TableCell><strong>Created Date</strong></TableCell>
                     <TableCell>
                       {currentFund.createdAt ? new Date(currentFund.createdAt).toLocaleDateString() : 'N/A'}
@@ -326,26 +341,74 @@ const FundDetails: React.FC = () => {
                   </TableRow>
                 </TableBody>
               </Table>
+
+              {(() => {
+                const { terms: wf, isAdopted } = resolveFundWaterfallTerms(currentFund as any);
+                return (
+                  <Box sx={{ mt: 3 }} data-testid="fund-waterfall-terms">
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <Typography variant="h6">Active Waterfall Structure</Typography>
+                        <Chip
+                          label={isAdopted ? 'Adopted' : 'Default'}
+                          size="small"
+                          color={isAdopted ? 'primary' : 'default'}
+                          variant={isAdopted ? 'filled' : 'outlined'}
+                        />
+                      </Box>
+                      <Button size="small" component={Link} to={`/scenarios?fundId=${currentFund.id}`}>
+                        Manage in Scenarios
+                      </Button>
+                    </Box>
+                    <Table size="small">
+                      <TableBody>
+                        <TableRow>
+                          <TableCell><strong>Style</strong></TableCell>
+                          <TableCell>{wf.style === 'american' ? 'American (deal-by-deal)' : 'European (whole-fund)'}</TableCell>
+                        </TableRow>
+                        <TableRow>
+                          <TableCell><strong>Compounding</strong></TableCell>
+                          <TableCell>{wf.compounding === 'compound' ? 'Compound (annual)' : 'Simple'}</TableCell>
+                        </TableRow>
+                        <TableRow>
+                          <TableCell><strong>Hurdles ({wf.hurdles.length})</strong></TableCell>
+                          <TableCell>
+                            {wf.hurdles.map((h, i) => (
+                              <Box key={i} sx={{ mb: i < wf.hurdles.length - 1 ? 0.5 : 0 }}>
+                                {wf.hurdles.length > 1 ? `Tier ${i + 1}: ` : ''}
+                                {fractionToPercent(h.rate)}% pref · {fractionToPercent(h.carry)}% carry ·{' '}
+                                {Number(h.catchUp) > 0 ? `${fractionToPercent(h.catchUp)}% catch-up` : 'no catch-up'}
+                              </Box>
+                            ))}
+                          </TableCell>
+                        </TableRow>
+                      </TableBody>
+                    </Table>
+                  </Box>
+                );
+              })()}
             </Box>
           </Box>
         </TabPanel>
 
-        {/* Performance Tab */}
+        {/* Portfolio Tab */}
         <TabPanel value={tabValue} index={1}>
-          <Typography variant="h6" sx={{ mb: 3 }}>Fund Performance</Typography>
-          <Alert severity="info">
-            Performance data and analytics will be available once the fund has operational history.
-          </Alert>
-          {/* TODO: Add performance charts and metrics */}
+          <FundPortfolio fund={currentFund} />
         </TabPanel>
 
-        {/* Investors Tab */}
+        {/* Commitments Tab */}
         <TabPanel value={tabValue} index={2}>
-          <Typography variant="h6" sx={{ mb: 3 }}>Fund Investors</Typography>
-          <Alert severity="info">
-            Investor information and commitment details will be displayed here.
-          </Alert>
-          {/* TODO: Add investor list and commitment details */}
+          <FundCommitments fund={currentFund} />
+        </TabPanel>
+
+        {/* Classes Tab */}
+        <TabPanel value={tabValue} index={3}>
+          <FundClasses fund={currentFund} />
+        </TabPanel>
+
+        {/* Closings Tab */}
+        <TabPanel value={tabValue} index={4}>
+          <FundClosings fund={currentFund} />
         </TabPanel>
       </Card>
     </Box>

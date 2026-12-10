@@ -2,6 +2,7 @@ import app from './app';
 import { config, initializeSecrets } from './config/config';
 import { connectDatabase } from './db/database';
 import logger from './utils/logger';
+import mailer from './services/Mailer';
 
 const startServer = async () => {
   try {
@@ -12,6 +13,7 @@ const startServer = async () => {
 
     // Connect to database
     await connectDatabase();
+    mailer.start();
 
     // Start server
     const server = app.listen(config.port, () => {

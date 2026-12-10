@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
-import authService from '../services/authService';
+import authService, { MFA_CODE_REQUIRED } from '../services/authService';
 import { AuthRequest, devAuthEnabled, getDevUser, MOCK_TOKEN } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 
@@ -24,6 +24,7 @@ export class AuthController {
       // TESTING BYPASS: Allow any credentials during testing
       if (devAuthEnabled()) {
         const devUser = await getDevUser();
+        res.locals.auditUserId = devUser.id;
         const mockResult = {
           user: {
             id: devUser.id,
@@ -62,6 +63,7 @@ export class AuthController {
 
       // Normal authentication flow for production
       const result = await authService.login(email, password, mfaToken);
+      res.locals.auditUserId = result.user.id;
 
       // Set cookies
       const cookieOptions = {
@@ -86,6 +88,11 @@ export class AuthController {
         },
       });
     } catch (error) {
+      // The password was right and a code is still owed: tell the page to ask for it.
+      if (error instanceof AppError && error.message === MFA_CODE_REQUIRED) {
+        res.status(401).json({ success: false, error: error.message, mfaRequired: true });
+        return;
+      }
       next(error);
     }
   }
@@ -196,6 +203,14 @@ export class AuthController {
     }
   }
 
+  async mfaStatus(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      res.status(200).json({ success: true, data: await authService.mfaStatus(req.user!.id) });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async setupMFA(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       if (!req.userId) {
@@ -241,7 +256,7 @@ export class AuthController {
         throw new AppError('User not authenticated', 401);
       }
 
-      await authService.disableMFA(parseInt(req.userId!));
+      await authService.disableMFA(parseInt(req.userId!), req.body?.token);
 
       res.status(200).json({
         success: true,

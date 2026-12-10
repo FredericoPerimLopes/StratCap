@@ -1,10 +1,12 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { Alert, Box, Button, Card, CardContent, Chip, CircularProgress, Typography } from '@mui/material';
 import { ArrowBack as ArrowLeftIcon, Edit as PencilIcon } from '@mui/icons-material';
 import { AppDispatch, RootState } from '../../store/store';
 import { fetchInvestorById } from '../../store/slices/investorSlice';
+import InvestorCommitments from '../Commitments/InvestorCommitments';
+import InvestorTransfers from '../InvestorTransfer/InvestorTransfers';
 
 const InvestorDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -12,6 +14,8 @@ const InvestorDetails: React.FC = () => {
   const dispatch = useDispatch<AppDispatch>();
   const { currentInvestor, isLoading, error } = useSelector((state: RootState) => state.investor);
   const investor = currentInvestor?.id === Number(id) ? currentInvestor : null;
+  // Counts completed transfers, so the commitments are read again after one.
+  const [moved, setMoved] = useState(0);
 
   useEffect(() => {
     if (id) {
@@ -75,6 +79,9 @@ const InvestorDetails: React.FC = () => {
           </Box>
         </CardContent>
       </Card>
+
+      <InvestorCommitments key={moved} investorId={investor.id} />
+      <InvestorTransfers investorId={investor.id} onMoved={() => setMoved((count) => count + 1)} />
     </Box>
   );
 };

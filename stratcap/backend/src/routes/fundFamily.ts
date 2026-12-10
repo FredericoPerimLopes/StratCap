@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import fundFamilyController from '../controllers/fundFamilyController';
 import { validate, validateParams, schemas } from '../middleware/validation';
+import { requireRole } from '../middleware/access';
 
 const router = Router();
 
@@ -34,6 +35,7 @@ router.patch(
 router.delete(
   '/:id',
   validateParams(schemas.id),
+  requireRole('manager'),
   fundFamilyController.delete
 );
 
@@ -41,11 +43,13 @@ router.delete(
 router.post(
   '/:id/users',
   validateParams(schemas.id),
+  requireRole('admin'),
   fundFamilyController.addUser
 );
 
 router.delete(
   '/:id/users/:userId',
+  requireRole('admin'),
   fundFamilyController.removeUser
 );
 

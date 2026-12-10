@@ -26,10 +26,9 @@ import {
 import { useFormik } from 'formik';
 import * as yup from 'yup';
 
-import { RootState } from '../../store/store';
-import { setCredentials } from '../../store/slices/authSlice';
+import { AppDispatch, RootState } from '../../store/store';
+import { login } from '../../store/slices/authSlice';
 
-// Simplified validation for testing - just require non-empty fields
 const validationSchema = yup.object({
   email: yup
     .string()
@@ -40,12 +39,15 @@ const validationSchema = yup.object({
 });
 
 const LoginNew: React.FC = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const { isLoading, error, user } = useSelector((state: RootState) => state.auth);
   
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
+  // Shown once the server has taken the password and asks for the authenticator code.
+  const [askForCode, setAskForCode] = useState(false);
+  const [code, setCode] = useState('');
 
   const formik = useFormik({
     initialValues: {
@@ -55,38 +57,13 @@ const LoginNew: React.FC = () => {
     validationSchema: validationSchema,
     onSubmit: async (values) => {
       try {
-        // TESTING BYPASS: Skip actual API call and set mock user data
-        const mockUser = {
-          id: 1,
-          email: values.email,
-          firstName: 'Test',
-          lastName: 'User',
-          role: 'admin' as const,
-          isActive: true,
-          mfaEnabled: false,
-          lastLogin: new Date().toISOString(),
-        };
-
-        const mockTokens = {
-          token: 'mock-jwt-token-for-testing',
-          refreshToken: 'mock-refresh-token-for-testing'
-        };
-
-        // Store tokens in localStorage for consistency
-        localStorage.setItem('token', mockTokens.token);
-        localStorage.setItem('refreshToken', mockTokens.refreshToken);
-
-        // Set credentials directly in Redux store
-        dispatch(setCredentials({
-          user: mockUser,
-          token: mockTokens.token,
-          refreshToken: mockTokens.refreshToken
-        }));
-
-        // Navigate to dashboard
-        navigate('/dashboard');
-      } catch (error) {
-        console.error('Login bypass error:', error);
+        await dispatch(login({ email: values.email, password: values.password, ...(askForCode && code ? { mfaToken: code } : {}) })).unwrap();
+        navigate('/');
+      } catch (refusal: any) {
+        // The slice puts the server's reason in `error`, which the form shows.
+        if (/authenticator app/i.test(refusal?.message ?? '')) {
+          setAskForCode(true);
+        }
       }
     },
   });
@@ -97,7 +74,7 @@ const LoginNew: React.FC = () => {
 
   // Redirect if already logged in
   if (user) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/" replace />;
   }
 
   return (
@@ -239,7 +216,7 @@ const LoginNew: React.FC = () => {
                 {/* Error Alert */}
                 {error && (
                   <Alert
-                    severity="error"
+                    severity={/^Enter the six-digit code/.test(error) ? 'info' : 'error'}
                     sx={{
                       mb: 3,
                       borderRadius: 2,
@@ -309,6 +286,22 @@ const LoginNew: React.FC = () => {
                     }}
                     sx={{ mb: 3 }}
                   />
+
+                  {askForCode && (
+                    <TextField
+                      fullWidth
+                      autoFocus
+                      id="mfaToken"
+                      name="mfaToken"
+                      label="Six-digit code from your authenticator app"
+                      autoComplete="one-time-code"
+                      value={code}
+                      onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      disabled={isLoading}
+                      inputProps={{ inputMode: 'numeric' }}
+                      sx={{ mb: 3 }}
+                    />
+                  )}
 
                   <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 4 }}>
                     <FormControlLabel

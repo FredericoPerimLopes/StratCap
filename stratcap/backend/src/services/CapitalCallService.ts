@@ -5,9 +5,11 @@ import Commitment from '../models/Commitment';
 import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
-import NotificationService from './NotificationService';
+import noticeService from './NoticeService';
 import { AppError } from '../middleware/errorHandler';
+import { capitalCallApproved } from './ledgerPosting';
 import sequelize from '../db/database';
+import feeBilling, { assertNoTypedCallFee } from './FeeBillingService';
 
 export interface CapitalCallRequest {
   fundId: number;
@@ -27,6 +29,8 @@ export interface CapitalCallRequest {
   }>;
   includeClasses?: number[];
   excludeInvestors?: number[];
+  /** Posted fee calculations of the fund to bill in this call. */
+  feeCalculationIds?: number[];
   createdBy: number;
 }
 
@@ -41,12 +45,6 @@ export interface CapitalCallAllocationResult {
 }
 
 class CapitalCallService {
-  private notificationService: NotificationService;
-
-  constructor() {
-    this.notificationService = new NotificationService();
-  }
-
   /**
    * Create a new capital call with automatic allocation to investors
    */
@@ -60,6 +58,10 @@ class CapitalCallService {
     if (fund.status === 'closed') {
       throw new AppError('Cannot create capital call for closed fund', 400);
     }
+
+    assertNoTypedCallFee(request.feeAmount);
+    const feeIds = request.feeCalculationIds ?? [];
+    await feeBilling.assertBillable(feeIds, request.fundId);
 
     // Check before the insert, so a refusal leaves no draft row behind.
     const eligible = await this.getEligibleCommitments(request.fundId, request.includeClasses, request.excludeInvestors);
@@ -78,7 +80,7 @@ class CapitalCallService {
       status: 'draft',
       totalAmount: request.totalAmount,
       baseAmount: request.baseAmount,
-      feeAmount: request.feeAmount,
+      feeAmount: '0',
       expenseAmount: request.expenseAmount,
       currency: fund.currency,
       purpose: request.purpose,
@@ -93,6 +95,24 @@ class CapitalCallService {
       capitalActivity,
       request
     );
+
+    if (feeIds.length > 0) {
+      try {
+        await feeBilling.billFeesInCall(feeIds, capitalActivity.id);
+      } catch (error) {
+        // The call was asked for with its fees; without them it is not the call that was asked for.
+        await CapitalAllocation.destroy({ where: { capitalActivityId: capitalActivity.id } });
+        await capitalActivity.destroy();
+        throw error;
+      }
+      await capitalActivity.reload();
+      return {
+        capitalActivity,
+        allocations: await CapitalAllocation.findAll({ where: { capitalActivityId: capitalActivity.id }, order: [['id', 'ASC']] }),
+        totalAllocated: capitalActivity.totalAmount,
+        allocationErrors: allocationResult.errors,
+      };
+    }
 
     return {
       capitalActivity,
@@ -436,18 +456,39 @@ class CapitalCallService {
         throw new AppError('Capital call must be in draft status to approve', 400);
       }
 
+      // Lock allocated commitments in deterministic order and verify none were terminated after the draft was created.
+      const allocations = await CapitalAllocation.findAll({
+        where: { capitalActivityId, status: 'pending' },
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      const commitmentIds = [...new Set(allocations.map((a) => a.commitmentId))].sort((a, b) => a - b);
+      if (commitmentIds.length > 0) {
+        const commitments = await Commitment.findAll({
+          where: { id: commitmentIds },
+          order: [['id', 'ASC']],
+          transaction,
+          lock: transaction.LOCK.UPDATE,
+        });
+        const terminated = commitments.find((c) => c.status === 'terminated');
+        if (terminated) {
+          throw new AppError(
+            `Cannot approve capital call ${activity.eventNumber}: commitment ${terminated.id} has been terminated. Recreate or edit the draft call first.`,
+            409,
+          );
+        }
+      }
+
       await activity.update({ status: 'approved', approvedBy, approvedAt: new Date() }, { transaction });
       await CapitalAllocation.update(
         { status: 'notified' },
         { where: { capitalActivityId, status: 'pending' }, transaction }
       );
+      await capitalCallApproved(activity, transaction);
       return activity;
     });
 
-    const allocations = await CapitalAllocation.findAll({ where: { capitalActivityId } });
-    return this.notificationService.sendEach(allocations, (allocation) =>
-      this.notificationService.sendCapitalCallNotification(allocation, capitalActivity)
-    );
+    return noticeService.queueForApproval(capitalActivity, approvedBy);
   }
 
   /**

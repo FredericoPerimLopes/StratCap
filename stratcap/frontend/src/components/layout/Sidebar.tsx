@@ -31,6 +31,7 @@ import {
   Analytics as DataAnalysisIcon,
   MenuBook as GeneralLedgerIcon,
   Description as DocumentsIcon,
+  MailOutline as NoticesIcon,
   Assessment as ReportsIcon,
   Settings as ConfigIcon,
   Menu as MenuIcon,
@@ -39,11 +40,14 @@ import {
   BusinessCenter as FundFamiliesIcon,
   AccountBalanceWallet as FundConfigIcon,
   AdminPanelSettings as SystemSettingsIcon,
-  Person as UserPreferencesIcon
+  Person as UserPreferencesIcon,
+  ManageAccounts as UsersIcon,
+  History as AuditLogIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
 import { toggleSidebar } from '../../store/slices/uiSlice';
+import { hasRole, Role } from '../../services/accessApi';
 
 const drawerWidth = 280;
 const collapsedWidth = 72;
@@ -52,7 +56,7 @@ interface NavigationItem {
   name: string;
   href?: string;
   icon: React.ComponentType<any>;
-  children?: { name: string; href: string; icon?: React.ComponentType<any> }[];
+  children?: { name: string; href: string; icon?: React.ComponentType<any>; minimumRole?: Role }[];
 }
 
 const navigation: NavigationItem[] = [
@@ -67,6 +71,14 @@ const navigation: NavigationItem[] = [
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
   { name: 'Capital Activities', href: '/capital-activities', icon: CapitalActivitiesIcon },
+  {
+    name: 'Notices',
+    icon: NoticesIcon,
+    children: [
+      { name: 'Outbox & Sent Mail', href: '/mail', icon: NoticesIcon },
+      { name: 'Notice Templates', href: '/notice-templates', icon: DocumentsIcon },
+    ]
+  },
   { name: 'Fee Management', href: '/fee-management', icon: FeeManagementIcon },
   { name: 'Waterfall', href: '/waterfall', icon: WaterfallIcon },
   { name: 'Scenarios', href: '/scenarios', icon: ScenariosIcon },
@@ -83,6 +95,14 @@ const navigation: NavigationItem[] = [
       { name: 'Fund Configuration', href: '/fund-configuration', icon: FundConfigIcon },
       { name: 'System Settings', href: '/configuration/system', icon: SystemSettingsIcon },
       { name: 'User Preferences', href: '/configuration/preferences', icon: UserPreferencesIcon },
+    ]
+  },
+  {
+    name: 'Administration',
+    icon: SystemSettingsIcon,
+    children: [
+      { name: 'Users', href: '/admin/users', icon: UsersIcon, minimumRole: 'admin' },
+      { name: 'Audit Log', href: '/admin/audit-log', icon: AuditLogIcon, minimumRole: 'manager' },
     ]
   },
 ];
@@ -119,7 +139,14 @@ export const Sidebar: React.FC = () => {
     navigate(href);
   };
 
-  const renderNavigationItem = (item: NavigationItem) => {
+  const renderNavigationItem = (entry: NavigationItem) => {
+    // Screens the signed-in user's role cannot open are left out, and a group left empty with them.
+    const item = entry.children
+      ? { ...entry, children: entry.children.filter((child) => !child.minimumRole || hasRole(user?.role, child.minimumRole)) }
+      : entry;
+    if (entry.children && item.children!.length === 0) {
+      return null;
+    }
     const isActive = item.href ? isActiveRoute(item.href) : false;
     const isExpanded = expandedItems.has(item.name);
     const hasChildren = item.children && item.children.length > 0;

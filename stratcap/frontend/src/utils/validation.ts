@@ -15,6 +15,7 @@ export const fundSchema = yup.object().shape({
   managementFeeRate: yup.string().required('Management fee rate is required'),
   carriedInterestRate: yup.string().required('Carried interest rate is required'),
   preferredReturnRate: yup.string().required('Preferred return rate is required'),
+  preferredReturnDateBasis: yup.string().oneOf(['payment_date', 'call_date']).default('payment_date'),
   investmentPeriodEnd: yup.date(),
   termEnd: yup.date(),
   extensionPeriods: yup.number().integer().min(0),

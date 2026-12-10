@@ -6,6 +6,7 @@ import { User } from '../models';
 import { AppError } from '../middleware/errorHandler';
 import { generateToken, generateRefreshToken } from '../middleware/auth';
 import logger from '../utils/logger';
+import { sendPasswordResetLink } from './passwordResetMail';
 
 interface LoginResult {
   user: User;
@@ -18,7 +19,20 @@ interface MFASetupResult {
   qrCode: string;
 }
 
+export const MFA_CODE_REQUIRED = 'Enter the six-digit code from your authenticator app';
+
 export class AuthService {
+  private codeMatches(user: User, token: string): boolean {
+    return Boolean(user.mfaSecret) && speakeasy.totp.verify({
+      secret: user.mfaSecret!, encoding: 'base32', token: String(token), window: 1,
+    });
+  }
+
+  async mfaStatus(userId: number): Promise<{ enabled: boolean }> {
+    const user = await User.findByPk(userId, { attributes: ['id', 'mfaEnabled'] });
+    return { enabled: Boolean(user?.mfaEnabled) };
+  }
+
   async register(data: {
     email: string;
     password: string;
@@ -39,6 +53,8 @@ export class AuthService {
         firstName: data.firstName,
         lastName: data.lastName,
         role: 'viewer',
+        // Pending: an administrator approves the account before it can sign in.
+        isActive: false,
       });
 
       // Remove password from response
@@ -63,25 +79,22 @@ export class AuthService {
         throw new AppError('Invalid email or password', 401);
       }
 
+      // Said only to someone who has the right password. 403, not 401: signing in again will not help.
       if (!user.isActive) {
-        throw new AppError('Your account has been deactivated', 401);
+        throw new AppError(
+          user.accountStatus === 'pending'
+            ? 'Your account is waiting for an administrator to approve it'
+            : 'Your account has been disabled. Ask an administrator to enable it.',
+          403
+        );
       }
 
-      // Check MFA if enabled
       if (user.mfaEnabled) {
         if (!mfaToken) {
-          throw new AppError('MFA token required', 401);
+          throw new AppError(MFA_CODE_REQUIRED, 401);
         }
-
-        const verified = speakeasy.totp.verify({
-          secret: user.mfaSecret!,
-          encoding: 'base32',
-          token: mfaToken,
-          window: 2,
-        });
-
-        if (!verified) {
-          throw new AppError('Invalid MFA token', 401);
+        if (!this.codeMatches(user, mfaToken)) {
+          throw new AppError('That code is not right. Enter the current code from your authenticator app.', 401);
         }
       }
 
@@ -148,6 +161,11 @@ export class AuthService {
         throw new AppError('User not found', 404);
       }
 
+      // A new secret would lock out the authenticator already enrolled.
+      if (user.mfaEnabled) {
+        throw new AppError('Two-step sign-in is already on. Turn it off before enrolling again.', 409);
+      }
+
       // Generate secret
       const secret = speakeasy.generateSecret({
         name: `StratCap (${user.email})`,
@@ -177,12 +195,7 @@ export class AuthService {
         throw new AppError('MFA not set up for this user', 400);
       }
 
-      const verified = speakeasy.totp.verify({
-        secret: user.mfaSecret,
-        encoding: 'base32',
-        token,
-        window: 2,
-      });
+      const verified = this.codeMatches(user, token);
 
       if (verified) {
         user.mfaEnabled = true;
@@ -197,15 +210,19 @@ export class AuthService {
     }
   }
 
-  async disableMFA(userId: number): Promise<void> {
+  /** Turning it off takes a current code, so a borrowed session cannot remove the second step. */
+  async disableMFA(userId: number, token?: string): Promise<void> {
     try {
       const user = await User.findByPk(userId);
       if (!user) {
         throw new AppError('User not found', 404);
       }
+      if (user.mfaEnabled && !this.codeMatches(user, token ?? '')) {
+        throw new AppError('Enter the current code from your authenticator app to turn two-step sign-in off', 400);
+      }
 
-      user.mfaEnabled = false;
-      user.mfaSecret = undefined;
+      // Sequelize's save() skips undefined, so the secret must be set to null to be cleared.
+      user.set({ mfaEnabled: false, mfaSecret: null } as any);
       await user.save();
 
       logger.info(`MFA disabled for user: ${user.email}`);
@@ -242,12 +259,13 @@ export class AuthService {
     }
   }
 
+  // The reply is the same whether or not the account exists, and never carries the token: whoever holds it can set the password.
   async requestPasswordReset(email: string): Promise<string> {
+    const reply = 'If an account exists with this email, a password reset link has been sent.';
     try {
       const user = await User.findOne({ where: { email } });
       if (!user) {
-        // Don't reveal if user exists
-        return 'If an account exists with this email, a password reset link has been sent.';
+        return reply;
       }
 
       // Generate reset token
@@ -263,10 +281,17 @@ export class AuthService {
       await user.save();
 
       logger.info(`Password reset requested for: ${user.email}`);
-      
-      // In production, send email with reset link
-      // For now, return the token (in production, this would be sent via email)
-      return resetToken;
+
+      const base = process.env.FRONTEND_URL || 'http://localhost:3000';
+      const link = `${base}/auth/reset-password?token=${resetToken}`;
+      // The mailer delivers the link, or holds it in the outbox when no SMTP server is configured.
+      // Outside production it is also logged so a developer can finish the reset.
+      if (process.env.NODE_ENV !== 'production') {
+        logger.info(`Password reset link (development only): ${link}`);
+      }
+      await sendPasswordResetLink(user, link);
+
+      return reply;
     } catch (error) {
       logger.error('Password reset request error:', error);
       throw error;
@@ -294,8 +319,8 @@ export class AuthService {
 
       // Update password
       user.password = newPassword;
-      user.passwordResetToken = undefined;
-      user.passwordResetExpires = undefined;
+      // Sequelize's save() skips undefined, so the token must be set to null for it to stop working.
+      user.set({ passwordResetToken: null, passwordResetExpires: null } as any);
       await user.save();
 
       logger.info(`Password reset completed for: ${user.email}`);

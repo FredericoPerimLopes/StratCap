@@ -2,6 +2,7 @@ import { Router } from 'express';
 import transactionController from '../controllers/TransactionController';
 import { validate, validateParams, validateQuery, schemas } from '../middleware/validation';
 import Joi from 'joi';
+import { requireRole } from '../middleware/access';
 
 const router = Router();
 
@@ -67,6 +68,6 @@ router.get('/:id', validateParams(schemas.id), transactionController.getTransact
 router.patch('/:id', validateParams(schemas.id), transactionController.updateTransaction);
 
 // Transaction-specific operations
-router.post('/:id/reverse', validateParams(schemas.id), validate(transactionSchemas.reverseTransaction), transactionController.reverseTransaction);
+router.post('/:id/reverse', validateParams(schemas.id), requireRole('manager'), validate(transactionSchemas.reverseTransaction), transactionController.reverseTransaction);
 
 export default router;

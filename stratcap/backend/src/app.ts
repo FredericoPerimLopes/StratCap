@@ -27,7 +27,17 @@ import dataAnalysisRoutes from './routes/dataAnalysisRoutes';
 import generalLedgerRoutes from './routes/generalLedgerRoutes';
 import documentRoutes from './routes/document';
 import globalEntityRoutes from './routes/globalEntityRoutes';
+import investmentRoutes from './routes/investments';
+import dashboardRoutes from './routes/dashboard';
+import closingRoutes from './routes/closing';
+import investorTransferRoutes from './routes/investorTransfer';
+import noticeRoutes from './routes/notices';
 import { protect, authorize, readOnlyViewers } from './middleware/auth';
+import { reservedForManagers } from './middleware/access';
+import { auditTrail } from './middleware/auditTrail';
+import adminRoutes from './routes/admin';
+import auditLogRoutes from './routes/auditLog';
+import configurationRoutes from './routes/configuration';
 
 const app: Application = express();
 
@@ -86,9 +96,13 @@ app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
 });
 
 // API routes
+app.use('/api', auditTrail);
 app.use('/api/auth', authRoutes);
 // Everything below needs a signed-in user, so a new router is protected without asking.
-app.use('/api', protect, readOnlyViewers);
+app.use('/api', protect, readOnlyViewers, reservedForManagers);
+app.use('/api/admin', adminRoutes);
+app.use('/api/audit-log', auditLogRoutes);
+app.use('/api/configuration', configurationRoutes);
 app.use('/api/fund-families', fundFamilyRoutes);
 app.use('/api', capitalActivityRoutes); // Keep for backward compatibility but will be deprecated
 app.use('/api', investorClassRoutes);
@@ -106,6 +120,11 @@ app.use('/api/data-analysis', dataAnalysisRoutes);
 app.use('/api/general-ledger', generalLedgerRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/global-entities', globalEntityRoutes);
+app.use('/api/investments', investmentRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/closings', closingRoutes);
+app.use('/api/investor-transfers', investorTransferRoutes);
+app.use('/api/notices', noticeRoutes);
 
 // Error handling
 app.use(notFound);

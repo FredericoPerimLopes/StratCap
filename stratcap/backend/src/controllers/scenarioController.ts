@@ -1,10 +1,12 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import sequelize from '../db/database';
 import Fund from '../models/Fund';
 import WaterfallScenario from '../models/WaterfallScenario';
 import { CashFlowInput, TermsInput, runScenario, toJson } from '../services/scenarioEngine';
-import { fundCashFlows, fundTerms } from '../services/fundWaterfall';
+import { fundCashFlows, fundTerms, normalizeAndValidateWaterfallTerms } from '../services/fundWaterfall';
+import investorClassService from '../services/InvestorClassService';
 
 // Replies with what `work` returns. A refusal from the engine (terms that cannot be run) is the caller's to fix: 400.
 const reply = (work: (req: AuthRequest) => Promise<unknown>, status = 200) =>
@@ -93,5 +95,40 @@ export const scenarioController = {
     const scenario = await findScenario(req.params.id);
     await scenario.destroy();
     return { id: scenario.id };
+  }),
+
+  /** Adopts a saved scenario's waterfall terms onto its fund, syncing hurdle 1 rate and carry. */
+  adopt: reply(async (req) => {
+    return sequelize.transaction(async (transaction) => {
+      const scenario = await WaterfallScenario.findByPk(Number(req.params.id), { transaction });
+      if (!scenario) throw new AppError('Scenario not found', 404);
+
+      const terms = normalizeAndValidateWaterfallTerms(scenario.terms);
+      const fund = await Fund.findByPk(scenario.fundId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!fund) throw new AppError('Fund not found', 404);
+
+      const previousRates = {
+        preferredReturnRate: fund.preferredReturnRate,
+        carriedInterestRate: fund.carriedInterestRate,
+      };
+      const nextPref = String(terms.hurdles[0].rate);
+      const nextCarry = String(terms.hurdles[0].carry);
+      await fund.update(
+        {
+          waterfallTerms: terms,
+          preferredReturnRate: nextPref,
+          carriedInterestRate: nextCarry,
+        },
+        { transaction },
+      );
+      await investorClassService.syncMatchingClassRates(
+        fund.id,
+        previousRates,
+        { preferredReturnRate: nextPref, carriedInterestRate: nextCarry },
+        transaction,
+      );
+
+      return fund.toJSON();
+    });
   }),
 };

@@ -11,7 +11,10 @@ import DistributionAllocation from './DistributionAllocation';
 import NotificationTemplate from './NotificationTemplate';
 import Transaction from './Transaction';
 import Investment from './Investment';
+import InvestmentEvent from './InvestmentEvent';
 import Closing from './Closing';
+import ClosingLine from './ClosingLine';
+import EqualizationLine from './EqualizationLine';
 import FeeCalculation from './FeeCalculation';
 import FeeCharge from './FeeCharge';
 import FeeOffset from './FeeOffset';
@@ -27,7 +30,10 @@ import Document from './Document';
 import GlobalEntity from './GlobalEntity';
 import AuditLog from './AuditLog';
 import NotificationQueue from './NotificationQueue';
+import MailMessage from './MailMessage';
+import MailAttachment from './MailAttachment';
 import SystemConfiguration from './SystemConfiguration';
+import { UserPreference } from './UserPreference';
 import { CreditFacility, initCreditFacility } from './CreditFacility';
 import { CreditDrawdown, initCreditDrawdown } from './CreditDrawdown';
 import { CreditPaydown, initCreditPaydown } from './CreditPaydown';
@@ -46,6 +52,7 @@ const models = {
   InvestorEntity,
   InvestorClass,
   SystemConfiguration,
+  UserPreference,
   NotificationTemplate,
   Commitment,
   CapitalActivity,
@@ -53,7 +60,10 @@ const models = {
   DistributionAllocation,
   Transaction,
   Investment,
+  InvestmentEvent,
   Closing,
+  ClosingLine,
+  EqualizationLine,
   FeeCalculation,
   FeeCharge,
   FeeOffset,
@@ -69,6 +79,8 @@ const models = {
   GlobalEntity,
   AuditLog,
   NotificationQueue,
+  MailMessage,
+  MailAttachment,
   CreditFacility,
   CreditDrawdown,
   CreditPaydown,
@@ -109,7 +121,10 @@ export {
   CapitalActivity,
   Transaction,
   Investment,
+  InvestmentEvent,
   Closing,
+  ClosingLine,
+  EqualizationLine,
   FeeCalculation,
   FeeCharge,
   FeeOffset,
@@ -125,7 +140,11 @@ export {
   GlobalEntity,
   AuditLog,
   NotificationQueue,
+  MailMessage,
+  MailAttachment,
+  NotificationTemplate,
   SystemConfiguration,
+  UserPreference,
   CreditFacility,
   CreditDrawdown,
   CreditPaydown,

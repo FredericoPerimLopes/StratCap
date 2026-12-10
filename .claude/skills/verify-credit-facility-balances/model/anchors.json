@@ -127,13 +127,19 @@
     { "model": "Requests cannot set the stored balances", "file": "stratcap/backend/src/routes/creditFacilityRoutes.ts", "scope": "const facilityFields = {", "absent": true, "text": ["outstandingBalance", "availableAmount", "termsHistory"] }
   ],
   "writers": {
-    "comment": "Every call that writes a credit facility row. A new one is a path the model does not have.",
+    "comment": "Every line that writes a credit facility, drawdown or paydown row. A new one is a path the model does not have. It matches calls on the three models, on variables whose name says facility, drawdown or paydown, and raw SQL on the three tables.",
     "dir": "stratcap/backend/src",
     "exclude": ["stratcap/backend/src/models/", "stratcap/backend/src/tests/"],
-    "pattern": "\\bfacility\\.(update|save|increment|decrement|set)\\(|\\bCreditFacility\\.(update|upsert|increment|decrement|bulkCreate|create)\\(|UPDATE\\s+\"?credit_facilities",
+    "pattern": "\\bCredit(Facility|Drawdown|Paydown)\\.(create|update|upsert|destroy|bulkCreate|increment|decrement|restore|truncate|findOrCreate)\\(|\\b\\w*([Ff]acility|[Dd]rawdown|[Pp]aydown)\\.(update|save|destroy|increment|decrement|set|restore)\\(|(UPDATE|DELETE\\s+FROM|INSERT\\s+INTO|TRUNCATE(\\s+TABLE)?)\\s+\\\\?\"?Credit(Facilities|Drawdowns|Paydowns)",
     "allowed": [
-      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async fundDrawdown(", "count": 1 },
-      { "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async processPaydown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async requestDrawdown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async approveDrawdown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async rejectDrawdown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async cancelDrawdown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/DrawdownService.ts", "scope": "async fundDrawdown(", "count": 2 },
+      { "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async initiatePaydown(", "count": 1 },
+      { "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async processPaydown(", "count": 2 },
+      { "file": "stratcap/backend/src/services/PaydownService.ts", "scope": "async cancelPaydown(", "count": 1 },
       { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async createFacility(", "count": 1 },
       { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async updateFacility(", "count": 2 },
       { "file": "stratcap/backend/src/services/CreditFacilityService.ts", "scope": "async terminateFacility(", "count": 1 },

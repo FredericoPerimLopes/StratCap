@@ -59,6 +59,7 @@ interface FundData {
   committedCapital: number;
   calledCapital: number;
   distributedCapital: number;
+  valueHeld: number;
   status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   irr: number;
   multiple: number;
@@ -69,7 +70,7 @@ const FundFamilyDetails: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch<AppDispatch>();
   
-  const { currentFundFamily, loading, error } = useSelector((state: RootState) => state.fundFamily);
+  const { currentFundFamily, summary, loading, error } = useSelector((state: RootState) => state.fundFamily);
   const [activeTab, setActiveTab] = useState<'overview' | 'funds' | 'performance' | 'settings'>('overview');
   const [funds, setFunds] = useState<FundData[]>([]);
 
@@ -81,14 +82,35 @@ const FundFamilyDetails: React.FC = () => {
   }, [dispatch, id]);
 
   useEffect(() => {
-    // Fetch funds data from API when fund family is loaded
+    // Prefer aggregated per-fund figures from getById / getSummary, falling back to fundAPI.getAll
+    const aggregatedFunds: any[] | undefined =
+      (summary as any)?.data?.funds || (currentFundFamily as any)?.funds;
+
+    if (Array.isArray(aggregatedFunds) && aggregatedFunds.length > 0 && aggregatedFunds[0].committedCapital !== undefined) {
+      setFunds(
+        aggregatedFunds.map((fund: any) => ({
+          id: fund.id,
+          name: fund.name,
+          vintage: fund.vintage,
+          targetSize: parseFloat(fund.targetSize || '0'),
+          committedCapital: parseFloat(fund.committedCapital || '0'),
+          calledCapital: parseFloat(fund.calledCapital || '0'),
+          distributedCapital: parseFloat(fund.distributedCapital || '0'),
+          valueHeld: parseFloat(fund.valueHeld || '0'),
+          status: fund.status,
+          irr: parseFloat(fund.irr || '0'),
+          multiple: parseFloat(fund.multiple || '0'),
+        })),
+      );
+      return;
+    }
+
     const fetchFunds = async () => {
       if (currentFundFamily) {
         try {
           const response = await fundAPI.getAll({ fundFamilyId: currentFundFamily.id });
           const fundsData: any[] = response.data.data || [];
-          
-          // Transform API data to match our interface
+
           const transformedFunds: FundData[] = fundsData.map((fund: any) => ({
             id: fund.id,
             name: fund.name,
@@ -97,22 +119,22 @@ const FundFamilyDetails: React.FC = () => {
             committedCapital: parseFloat(fund.committedCapital || '0'),
             calledCapital: parseFloat(fund.calledCapital || '0'),
             distributedCapital: parseFloat(fund.distributedCapital || '0'),
+            valueHeld: parseFloat(fund.valueHeld || '0'),
             status: fund.status,
             irr: parseFloat(fund.irr || '0'),
-            multiple: parseFloat(fund.multiple || '1.0')
+            multiple: parseFloat(fund.multiple || '0'),
           }));
-          
+
           setFunds(transformedFunds);
         } catch (error) {
           console.error('Error fetching funds:', error);
-          // Fallback to empty array
           setFunds([]);
         }
       }
     };
 
     fetchFunds();
-  }, [currentFundFamily]);
+  }, [currentFundFamily, summary]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -135,15 +157,29 @@ const FundFamilyDetails: React.FC = () => {
     status: fund.status
   }));
 
-  // Calculate summary metrics from real data
+  // Calculate summary metrics from real aggregated backend totals (falling back to summing per-fund data)
+  const serverStats = (summary as any)?.data?.statistics || (currentFundFamily as any)?.summary;
   const summaryMetrics = {
-    totalFunds: funds.length,
+    totalFunds: serverStats?.totalFunds ?? funds.length,
     totalTargetSize: funds.reduce((sum, fund) => sum + fund.targetSize, 0),
-    totalCommitted: funds.reduce((sum, fund) => sum + fund.committedCapital, 0),
-    totalCalled: funds.reduce((sum, fund) => sum + fund.calledCapital, 0),
-    totalDistributed: funds.reduce((sum, fund) => sum + fund.distributedCapital, 0),
-    averageIRR: funds.length > 0 ? funds.reduce((sum, fund) => sum + fund.irr, 0) / funds.length : 0,
-    averageMultiple: funds.length > 0 ? funds.reduce((sum, fund) => sum + fund.multiple, 0) / funds.length : 0
+    totalCommitted: serverStats?.totalCommitted !== undefined
+      ? parseFloat(serverStats.totalCommitted)
+      : funds.reduce((sum, fund) => sum + fund.committedCapital, 0),
+    totalCalled: serverStats?.totalCalled !== undefined
+      ? parseFloat(serverStats.totalCalled)
+      : funds.reduce((sum, fund) => sum + fund.calledCapital, 0),
+    totalDistributed: serverStats?.totalDistributed !== undefined
+      ? parseFloat(serverStats.totalDistributed)
+      : funds.reduce((sum, fund) => sum + fund.distributedCapital, 0),
+    totalValueHeld: serverStats?.totalValueHeld !== undefined
+      ? parseFloat(serverStats.totalValueHeld)
+      : funds.reduce((sum, fund) => sum + fund.valueHeld, 0),
+    averageIRR: serverStats?.averageIRR !== undefined
+      ? Number(serverStats.averageIRR)
+      : (funds.length > 0 ? funds.reduce((sum, fund) => sum + fund.irr, 0) / funds.length : 0),
+    averageMultiple: serverStats?.averageMultiple !== undefined
+      ? Number(serverStats.averageMultiple)
+      : (funds.length > 0 ? funds.reduce((sum, fund) => sum + fund.multiple, 0) / funds.length : 0),
   };
 
   // Generate status distribution for pie chart
@@ -266,7 +302,7 @@ const FundFamilyDetails: React.FC = () => {
             <Box sx={{ borderLeft: 4, borderColor: 'warning.main', pl: 2 }}>
               <Typography variant="body2" color="text.secondary">Fiscal Year End</Typography>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                {new Date(currentFundFamily.fiscalYearEnd).toLocaleDateString()}
+                {currentFundFamily.fiscalYearEnd}
               </Typography>
             </Box>
           </Box>
@@ -324,9 +360,9 @@ const FundFamilyDetails: React.FC = () => {
             <Box sx={{ display: 'flex', alignItems: 'center' }}>
               <ChartBarIcon sx={{ fontSize: 32, color: 'warning.main', mr: 2 }} />
               <Box>
-                <Typography variant="body2" color="text.secondary">Avg IRR</Typography>
+                <Typography variant="body2" color="text.secondary">Total Value Held (NAV)</Typography>
                 <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-                  {summaryMetrics.averageIRR.toFixed(1)}%
+                  {formatCurrency(summaryMetrics.totalValueHeld)}
                 </Typography>
               </Box>
             </Box>
@@ -494,7 +530,7 @@ const FundFamilyDetails: React.FC = () => {
                             </Typography>
                             <LinearProgress
                               variant="determinate"
-                              value={(fund.calledCapital / fund.committedCapital) * 100}
+                              value={fund.committedCapital > 0 ? Math.min(100, (fund.calledCapital / fund.committedCapital) * 100) : 0}
                               sx={{ mt: 1, height: 6, borderRadius: 1 }}
                             />
                           </Box>

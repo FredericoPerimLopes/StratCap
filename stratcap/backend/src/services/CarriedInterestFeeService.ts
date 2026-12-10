@@ -2,8 +2,10 @@ import { Decimal } from 'decimal.js';
 import { Op } from 'sequelize';
 import FeeCalculation from '../models/FeeCalculation';
 import Fund from '../models/Fund';
-import Investment from '../models/Investment';
-import CapitalActivity from '../models/CapitalActivity';
+import { AppError } from '../middleware/errorHandler';
+import { CashFlowInput, runScenario, Step } from './scenarioEngine';
+import { fundCashFlows, fundTerms } from './fundWaterfall';
+import { fundValueHeld } from './DashboardService';
 
 interface CarriedInterestCalculationParams {
   fundId: number;
@@ -21,390 +23,275 @@ interface CarriedInterestResult {
   carriedInterestRate: Decimal;
 }
 
-interface InvestmentPerformance {
-  investment: Investment;
-  totalInvested: Decimal;
-  totalRealized: Decimal;
-  unrealizedValue: Decimal;
-  totalReturn: Decimal;
-  returnMultiple: Decimal;
-  irr: Decimal;
-}
+const day = (date: Date) => date.toISOString().slice(0, 10);
+const sum = (steps: Step[], pick: (step: Step) => Decimal) =>
+  steps.reduce((total, step) => total.plus(pick(step)), new Decimal(0));
 
+/**
+ * Carried interest on the fee screens is the GP's share that the fund waterfall pays, from the same
+ * engine, terms and cash flows (fundTerms + fundCashFlows + runScenario). The cash method is carry
+ * earned on cash distributed. The accrual method adds the carry the GP would earn if the fund sold
+ * everything at its recorded value on the date and distributed the proceeds.
+ */
 class CarriedInterestFeeService {
   /**
-   * Calculate carried interest fee
+   * Carry the GP has earned on the fund's distributions up to the date, plus a proposed
+   * distribution on that date when one is given.
    */
   async calculateCarriedInterest(params: CarriedInterestCalculationParams): Promise<CarriedInterestResult> {
     const { fundId, asOfDate, distributionAmount, useAccrualMethod = false } = params;
-
-    // Get fund information
-    const fund = await Fund.findByPk(fundId);
-    if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
+    if (useAccrualMethod) {
+      if (distributionAmount && new Decimal(distributionAmount).gt(0)) {
+        throw new AppError('Accrued carried interest is measured on the recorded portfolio value; leave the distribution amount out', 400);
+      }
+      return this.accruedAtValue(fundId, asOfDate);
     }
-
-    // Calculate fund performance
-    const fundPerformance = await this.calculateFundPerformance(fundId, asOfDate);
-
-    // Calculate preferred return
-    const preferred = await this.calculatePreferredReturn(fundId, asOfDate);
-    const preferredReturn = preferred.amount;
-
-    // Calculate excess returns
-    const excessReturns = fundPerformance.totalReturn.minus(preferredReturn);
-
-    // Calculate carried interest
-    const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const carriedInterestAmount = excessReturns.isPositive()
-      ? excessReturns.times(carriedInterestRate)
-      : new Decimal(0);
-
-    // The working: every number this calculation rests on, with its formula and sources.
-    const trail = {
-      headline: 'carried interest = (total returns − preferred return) × carried interest rate',
-      inputs: {
-        fund: { id: fundId, name: fund.name, carriedInterestRate: fund.carriedInterestRate },
-        feeType: 'carried_interest',
-        asOfDate: asOfDate.toISOString().split('T')[0],
-        method: useAccrualMethod ? 'accrual' : 'cash',
-      },
-      steps: [
-        {
-          label: 'Total returns',
-          formula: 'realized value + unrealized value of the fund\'s investments',
-          result: fundPerformance.totalReturn.toString(),
-          sources: fundPerformance.investments.map((p) => ({
-            label: `Investment ${p.investment.id} — ${p.investment.name}`,
-            amount: p.totalReturn.toString(),
-          })),
-        },
-        {
-          label: 'Preferred return',
-          formula: 'per approved capital call: amount × preferred return rate × days / 365',
-          result: preferredReturn.toString(),
-          sources: preferred.items.map((item) => ({
-            label: `${item.label} — ${item.amount} × ${fund.preferredReturnRate} × ${item.days}/365`,
-            amount: item.accrual,
-            date: item.date,
-          })),
-        },
-        {
-          label: 'Excess returns',
-          formula: 'total returns − preferred return',
-          result: excessReturns.toString(),
-        },
-        {
-          label: 'Carried interest',
-          formula: 'excess returns × carried interest rate (only when positive)',
-          result: carriedInterestAmount.toString(),
-        },
-      ],
-    };
-
-    // Create fee calculation record
-    const calculation = await FeeCalculation.create({
-      fundId,
-      periodStartDate: new Date(fund.createdAt), // Fund inception
-      periodEndDate: asOfDate,
-      calculationDate: new Date(),
-      feeType: 'carried_interest',
-      basis: 'distributions',
-      basisAmount: fundPerformance.totalReturn.toString(),
-      feeRate: carriedInterestRate.toString(),
-      grossFeeAmount: carriedInterestAmount.toString(),
-      netFeeAmount: carriedInterestAmount.toString(),
-      isAccrual: useAccrualMethod,
-      description: `Carried interest calculation as of ${asOfDate.toISOString().split('T')[0]}`,
-      calculationMethod: useAccrualMethod ? 'accrual' : 'cash',
-      metadata: {
-        totalReturns: fundPerformance.totalReturn.toString(),
-        preferredReturn: preferredReturn.toString(),
-        excessReturns: excessReturns.toString(),
-        distributionAmount: distributionAmount || '0',
-        returnMultiple: fundPerformance.returnMultiple.toString(),
-        investmentCount: fundPerformance.investments.length,
-        trail,
-      },
-    });
-
-    return {
-      calculation,
-      totalReturns: fundPerformance.totalReturn,
-      preferredReturn,
-      excessReturns,
-      carriedInterestAmount,
-      carriedInterestRate,
-    };
+    return this.fromWaterfall(fundId, asOfDate, distributionAmount, 'to_date');
   }
 
   /**
-   * Calculate carried interest on distribution
+   * Carry on one proposed distribution: the GP's share of that distribution alone, after the
+   * fund's earlier distributions have returned capital and paid preferred return.
    */
   async calculateCarriedInterestOnDistribution(
     fundId: number,
     distributionAmount: string,
     distributionDate: Date
   ): Promise<CarriedInterestResult> {
+    return this.fromWaterfall(fundId, distributionDate, distributionAmount, 'this_distribution');
+  }
+
+  private async fromWaterfall(
+    fundId: number,
+    asOfDate: Date,
+    distributionAmount: string | undefined,
+    scope: 'to_date' | 'this_distribution',
+  ): Promise<CarriedInterestResult> {
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
+      throw new AppError(`Fund with ID ${fundId} not found`, 404);
+    }
+    const proposed = new Decimal(distributionAmount || 0);
+    if (scope === 'this_distribution' && !proposed.gt(0)) {
+      throw new AppError('A distribution amount above zero is required', 400);
     }
 
-    // Get current fund performance
-    const fundPerformance = await this.calculateFundPerformance(fundId, distributionDate);
+    const cashFlows: CashFlowInput[] = await fundCashFlows(fundId, { through: asOfDate });
+    if (proposed.gt(0)) {
+      cashFlows.push({ date: day(asOfDate), type: 'distribution', amount: proposed.toString() });
+    }
+    const result = runScenario(fundTerms(fund), cashFlows);
+    const allSteps = result.periods.flatMap((period) => period.steps);
+    const steps = scope === 'this_distribution'
+      ? allSteps.filter((step) => step.cashFlow === cashFlows.length - 1)
+      : allSteps;
 
-    // Add the distribution to total returns
-    const distributionDecimal = new Decimal(distributionAmount);
-    const totalReturnsWithDistribution = fundPerformance.totalReturn.plus(distributionDecimal);
-
-    // Calculate preferred return
-    const preferred = await this.calculatePreferredReturn(fundId, distributionDate);
-    const preferredReturn = preferred.amount;
-
-    // Calculate excess returns
-    const excessReturns = totalReturnsWithDistribution.minus(preferredReturn);
-
-    // Calculate carried interest
+    const tier = (name: Step['tier']) => steps.filter((step) => step.tier === name);
+    const distributed = sum(steps, (step) => step.amount);
+    const returnOfCapital = sum(tier('return_of_capital'), (step) => step.amount);
+    const preferredReturn = sum(tier('preferred_return'), (step) => step.lp);
+    const catchUp = sum(tier('catch_up'), (step) => step.gp);
+    const carrySplit = sum(tier('carry_split'), (step) => step.gp);
+    const carriedInterestAmount = catchUp.plus(carrySplit);
+    // Profit is what was distributed beyond the capital it returned.
+    const excessReturns = distributed.minus(returnOfCapital);
     const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const carriedInterestAmount = excessReturns.isPositive()
-      ? excessReturns.times(carriedInterestRate)
-      : new Decimal(0);
+    const contributions = cashFlows.filter((flow) => flow.type === 'contribution');
+    const distributions = cashFlows.filter((flow) => flow.type === 'distribution');
 
     const trail = {
-      headline: 'carried interest on distribution = (total returns + distribution − preferred return) × carried interest rate',
+      headline: scope === 'this_distribution'
+        ? 'carried interest on this distribution = GP catch-up + GP share of the carry split, from the fund waterfall'
+        : 'carried interest to date = GP catch-up + GP share of the carry split on every distribution, from the fund waterfall',
       inputs: {
-        fund: { id: fundId, name: fund.name, carriedInterestRate: fund.carriedInterestRate },
+        fund: {
+          id: fundId,
+          name: fund.name,
+          preferredReturnRate: fund.preferredReturnRate,
+          carriedInterestRate: fund.carriedInterestRate,
+        },
         feeType: 'carried_interest',
-        asOfDate: distributionDate.toISOString().split('T')[0],
-        distributionAmount,
-        method: 'distribution_triggered',
+        asOfDate: day(asOfDate),
+        distributionAmount: proposed.gt(0) ? proposed.toString() : undefined,
+        method: scope === 'this_distribution' ? 'distribution_triggered' : 'cash',
+        waterfall: 'whole fund, simple preferred return, full GP catch-up (the fund waterfall)',
       },
       steps: [
         {
-          label: 'Total returns before this distribution',
-          formula: 'realized value + unrealized value of the fund\'s investments',
-          result: fundPerformance.totalReturn.toString(),
-          sources: fundPerformance.investments.map((p) => ({
-            label: `Investment ${p.investment.id} — ${p.investment.name}`,
-            amount: p.totalReturn.toString(),
-          })),
+          label: 'Cash flows',
+          formula: 'paid-in capital on approved or completed capital calls, and approved or completed distributions, through the date',
+          result: `${contributions.length} contributions, ${distributions.length} distributions`,
+          sources: cashFlows.map((flow) => ({ label: `${flow.type} on ${flow.date}`, amount: String(flow.amount), date: flow.date })),
         },
-        {
-          label: 'Total returns with this distribution',
-          formula: 'total returns + distribution amount',
-          result: totalReturnsWithDistribution.toString(),
-        },
-        {
-          label: 'Preferred return',
-          formula: 'per approved capital call: amount × preferred return rate × days / 365',
-          result: preferredReturn.toString(),
-          sources: preferred.items.map((item) => ({
-            label: `${item.label} — ${item.amount} × ${fund.preferredReturnRate} × ${item.days}/365`,
-            amount: item.accrual,
-            date: item.date,
-          })),
-        },
-        {
-          label: 'Excess returns',
-          formula: 'total returns with distribution − preferred return',
-          result: excessReturns.toString(),
-        },
-        {
-          label: 'Carried interest',
-          formula: 'excess returns × carried interest rate (only when positive)',
-          result: carriedInterestAmount.toString(),
-        },
+        { label: 'Distributed', formula: 'sum of the distributions in scope', result: distributed.toString() },
+        { label: 'Return of capital', formula: 'paid to investors until their paid-in capital is back', result: returnOfCapital.toString() },
+        { label: 'Preferred return', formula: 'paid to investors at the fund rate, simple, from each call date', result: preferredReturn.toString() },
+        { label: 'GP catch-up', formula: 'paid to the GP until it holds its carry share of profit', result: catchUp.toString() },
+        { label: 'GP carry split', formula: `GP share (${fund.carriedInterestRate}) of profit after catch-up`, result: carrySplit.toString() },
+        { label: 'Carried interest', formula: 'GP catch-up + GP carry split', result: carriedInterestAmount.toString() },
       ],
     };
 
-    // Create fee calculation record
     const calculation = await FeeCalculation.create({
       fundId,
       periodStartDate: new Date(fund.createdAt),
-      periodEndDate: distributionDate,
+      periodEndDate: asOfDate,
       calculationDate: new Date(),
       feeType: 'carried_interest',
       basis: 'distributions',
-      basisAmount: totalReturnsWithDistribution.toString(),
+      basisAmount: distributed.toString(),
       feeRate: carriedInterestRate.toString(),
       grossFeeAmount: carriedInterestAmount.toString(),
       netFeeAmount: carriedInterestAmount.toString(),
       isAccrual: false,
-      description: `Carried interest on distribution of ${distributionAmount}`,
-      calculationMethod: 'distribution_triggered',
+      description: scope === 'this_distribution'
+        ? `Carried interest on a distribution of ${proposed.toString()} on ${day(asOfDate)}`
+        : `Carried interest to ${day(asOfDate)}`,
+      calculationMethod: scope === 'this_distribution' ? 'distribution_triggered' : 'cash',
       metadata: {
-        distributionAmount: distributionAmount,
-        totalReturnsWithDistribution: totalReturnsWithDistribution.toString(),
+        distributed: distributed.toString(),
+        returnOfCapital: returnOfCapital.toString(),
         preferredReturn: preferredReturn.toString(),
-        excessReturns: excessReturns.toString(),
+        catchUp: catchUp.toString(),
+        carrySplit: carrySplit.toString(),
+        distributionAmount: proposed.toString(),
         trail,
       },
-    });
+    } as any);
 
+    const cents = (value: Decimal) => value.toDecimalPlaces(2);
     return {
       calculation,
-      totalReturns: totalReturnsWithDistribution,
-      preferredReturn,
-      excessReturns,
-      carriedInterestAmount,
+      totalReturns: cents(distributed),
+      preferredReturn: cents(preferredReturn),
+      excessReturns: cents(excessReturns),
+      carriedInterestAmount: cents(carriedInterestAmount),
       carriedInterestRate,
     };
   }
 
   /**
-   * Calculate fund performance metrics
+   * Accrued carry as a hypothetical liquidation: the fund waterfall is run once on the cash flows
+   * to date and once more with everything the fund holds on the date (portfolio at recorded value
+   * plus uninvested cash) distributed that day. What the GP gains between the two runs is accrued.
    */
-  private async calculateFundPerformance(fundId: number, asOfDate: Date): Promise<{
-    totalInvested: Decimal;
-    totalRealized: Decimal;
-    unrealizedValue: Decimal;
-    totalReturn: Decimal;
-    returnMultiple: Decimal;
-    investments: InvestmentPerformance[];
-  }> {
-    const investments = await Investment.findAll({
-      where: {
-        fundId,
-        investmentDate: { [Op.lte]: asOfDate },
-      },
-    });
-
-    let totalInvested = new Decimal(0);
-    let totalRealized = new Decimal(0);
-    let unrealizedValue = new Decimal(0);
-    const investmentPerformances: InvestmentPerformance[] = [];
-
-    for (const investment of investments) {
-      const performance = await this.calculateInvestmentPerformance(investment, asOfDate);
-      investmentPerformances.push(performance);
-      
-      totalInvested = totalInvested.plus(performance.totalInvested);
-      totalRealized = totalRealized.plus(performance.totalRealized);
-      unrealizedValue = unrealizedValue.plus(performance.unrealizedValue);
-    }
-
-    const totalReturn = totalRealized.plus(unrealizedValue);
-    const returnMultiple = totalInvested.isZero() ? new Decimal(0) : totalReturn.dividedBy(totalInvested);
-
-    return {
-      totalInvested,
-      totalRealized,
-      unrealizedValue,
-      totalReturn,
-      returnMultiple,
-      investments: investmentPerformances,
-    };
-  }
-
-  /**
-   * Calculate individual investment performance
-   */
-  private async calculateInvestmentPerformance(
-    investment: Investment,
-    asOfDate: Date
-  ): Promise<InvestmentPerformance> {
-    // Capital activities belong to the fund, not to individual investments,
-    // so performance comes from the investment's own financial columns.
-    const totalInvested = new Decimal(investment.initialCost || '0');
-    const totalRealized = new Decimal(investment.realizedValue || '0');
-    const unrealizedValue = new Decimal(investment.unrealizedValue || '0');
-
-    const totalReturn = totalRealized.plus(unrealizedValue);
-    const returnMultiple = totalInvested.isZero() ? new Decimal(0) : totalReturn.dividedBy(totalInvested);
-
-    // Simple annualized IRR: one outflow at the investment date, one inflow at the as-of date.
-    const irr = this.calculateSimpleIRR(investment, totalReturn, asOfDate);
-
-    return {
-      investment,
-      totalInvested,
-      totalRealized,
-      unrealizedValue,
-      totalReturn,
-      returnMultiple,
-      irr,
-    };
-  }
-
-  /**
-   * Calculate preferred return for the fund, with the per-call working
-   */
-  private async calculatePreferredReturn(fundId: number, asOfDate: Date): Promise<{
-    amount: Decimal;
-    items: Array<{ label: string; amount: string; date: string; days: number; accrual: string }>;
-  }> {
+  private async accruedAtValue(fundId: number, asOfDate: Date): Promise<CarriedInterestResult> {
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
+      throw new AppError(`Fund with ID ${fundId} not found`, 404);
     }
+    const asOf = day(asOfDate);
+    const { flows, paidIn, distributed, held, cashLeft } = await fundValueHeld(fundId, asOf);
+    // The dashboard's cash estimate does not know about fees. Management fees paid have left the fund, so they come off here.
+    const feesPaid = new Decimal((await FeeCalculation.sum('netFeeAmount', {
+      where: { fundId, feeType: 'management', status: 'paid', paidAt: { [Op.lte]: new Date(`${asOf}T23:59:59.999Z`) } },
+    })) || 0);
+    const cash = Decimal.max(cashLeft.minus(feesPaid), 0);
+    const portfolioValue = new Decimal(held.unrealized);
+    const liquidation = portfolioValue.plus(cash).toDecimalPlaces(2);
 
-    // Get all capital calls (investor contributions). Only calls that were
-    // approved or completed are money in; drafts accrue nothing.
-    const capitalCalls = await CapitalActivity.findAll({
-      where: {
-        fundId,
-        eventType: ['capital_call'],
-        eventDate: { [Op.lte]: asOfDate },
-        status: { [Op.in]: ['approved', 'completed'] },
+    const terms = fundTerms(fund);
+    const gpCarry = (steps: Step[]) => sum(steps.filter((step) => step.tier === 'catch_up' || step.tier === 'carry_split'), (step) => step.gp);
+    const actualSteps = runScenario(terms, flows).periods.flatMap((period) => period.steps);
+    const liquidated: CashFlowInput[] = liquidation.gt(0)
+      ? [...flows, { date: asOf, type: 'distribution', amount: liquidation.toFixed(2) }]
+      : flows;
+    const steps = runScenario(terms, liquidated).periods.flatMap((period) => period.steps);
+    const tier = (name: Step['tier']) => steps.filter((step) => step.tier === name);
+
+    const returnOfCapital = sum(tier('return_of_capital'), (step) => step.amount);
+    const preferredReturn = sum(tier('preferred_return'), (step) => step.lp);
+    const catchUp = sum(tier('catch_up'), (step) => step.gp);
+    const carrySplit = sum(tier('carry_split'), (step) => step.gp);
+    const carryAtLiquidation = gpCarry(steps);
+    const carryDistributed = gpCarry(actualSteps);
+    const accrued = carryAtLiquidation.minus(carryDistributed).toDecimalPlaces(2);
+    const totalDistributed = distributed.plus(liquidation);
+
+    const trail = {
+      headline: 'accrued carried interest = GP carry if the fund were liquidated at its recorded value on the date − GP carry already distributed',
+      inputs: {
+        fund: { id: fundId, name: fund.name, preferredReturnRate: fund.preferredReturnRate, carriedInterestRate: fund.carriedInterestRate },
+        feeType: 'carried_interest',
+        asOfDate: asOf,
+        method: 'accrual (hypothetical liquidation)',
+        waterfall: 'whole fund, simple preferred return, full GP catch-up (the fund waterfall)',
       },
-      order: [['eventDate', 'ASC']],
-    });
+      steps: [
+        {
+          label: 'Cash flows',
+          formula: 'paid-in capital on approved or completed capital calls, and approved or completed distributions, through the date',
+          result: `${flows.filter((flow) => flow.type === 'contribution').length} contributions, ${flows.filter((flow) => flow.type === 'distribution').length} distributions`,
+          sources: flows.map((flow) => ({ label: `${flow.type} on ${flow.date}`, amount: String(flow.amount), date: flow.date })),
+        },
+        {
+          label: 'Portfolio at value',
+          formula: 'recorded value of every investment still held on the date (its latest valuation, or cost until one is recorded)',
+          result: portfolioValue.toFixed(2),
+          sources: held.investments
+            .filter((row) => new Decimal(row.unrealized).gt(0))
+            .map((row) => ({ label: `Investment ${row.code} — ${row.name}`, amount: row.unrealized, date: asOf })),
+        },
+        {
+          label: 'Uninvested cash (estimate)',
+          formula: 'paid in + realized proceeds − cost of investments − distributed − management fees paid (not below zero)',
+          result: cash.toFixed(2),
+          sources: [
+            { label: 'Paid in', amount: paidIn.toFixed(2) },
+            { label: 'Realized proceeds', amount: held.realized },
+            { label: 'Cost of investments', amount: held.cost },
+            { label: 'Distributed', amount: distributed.toFixed(2) },
+            { label: 'Management fees paid', amount: feesPaid.toFixed(2) },
+          ],
+        },
+        { label: 'Hypothetical liquidation', formula: `portfolio at value + uninvested cash, distributed on ${asOf}`, result: liquidation.toFixed(2) },
+        { label: 'Return of capital', formula: 'paid to investors until their paid-in capital is back (all distributions, with the liquidation)', result: returnOfCapital.toString() },
+        { label: 'Preferred return', formula: 'paid to investors at the fund rate, simple, from each call date', result: preferredReturn.toString() },
+        { label: 'GP catch-up', formula: 'paid to the GP until it holds its carry share of profit', result: catchUp.toString() },
+        { label: 'GP carry split', formula: `GP share (${fund.carriedInterestRate}) of profit after catch-up`, result: carrySplit.toString() },
+        { label: 'Carried interest at liquidation', formula: 'GP catch-up + GP carry split, with the liquidation', result: carryAtLiquidation.toString() },
+        { label: 'Carried interest already distributed', formula: 'GP catch-up + GP carry split on the distributions made to date', result: carryDistributed.toString() },
+        { label: 'Accrued carried interest', formula: 'carried interest at liquidation − carried interest already distributed', result: accrued.toFixed(2) },
+      ],
+    };
 
-    const preferredReturnRate = new Decimal(fund.preferredReturnRate);
-    let preferredReturn = new Decimal(0);
-    const items: Array<{ label: string; amount: string; date: string; days: number; accrual: string }> = [];
+    const calculation = await FeeCalculation.create({
+      fundId,
+      periodStartDate: new Date(fund.createdAt),
+      periodEndDate: asOfDate,
+      calculationDate: new Date(),
+      feeType: 'carried_interest',
+      basis: 'nav',
+      basisAmount: liquidation.toFixed(2),
+      feeRate: fund.carriedInterestRate,
+      grossFeeAmount: accrued.toFixed(2),
+      netFeeAmount: accrued.toFixed(2),
+      isAccrual: true,
+      description: `Accrued carried interest at value on ${asOf}`,
+      calculationMethod: 'hypothetical_liquidation',
+      metadata: {
+        portfolioValue: portfolioValue.toFixed(2),
+        uninvestedCash: cash.toFixed(2),
+        liquidationValue: liquidation.toFixed(2),
+        returnOfCapital: returnOfCapital.toString(),
+        preferredReturn: preferredReturn.toString(),
+        catchUp: catchUp.toString(),
+        carrySplit: carrySplit.toString(),
+        carryAtLiquidation: carryAtLiquidation.toString(),
+        carryDistributed: carryDistributed.toString(),
+        trail,
+      },
+    } as any);
 
-    for (const capitalCall of capitalCalls) {
-      const capitalAmount = new Decimal(capitalCall.totalAmount);
-      const daysInvested = this.calculateDaysBetween(capitalCall.eventDate, asOfDate);
-      const yearlyReturn = capitalAmount.times(preferredReturnRate);
-      const periodReturn = yearlyReturn.times(daysInvested).dividedBy(365);
-
-      preferredReturn = preferredReturn.plus(periodReturn);
-      items.push({
-        label: `Capital call ${capitalCall.eventNumber} (${capitalCall.status})`,
-        amount: capitalAmount.toString(),
-        date: capitalCall.eventDate.toISOString().split('T')[0],
-        days: daysInvested,
-        accrual: periodReturn.toString(),
-      });
-    }
-
-    return { amount: preferredReturn, items };
-  }
-
-  /**
-   * Simple annualized IRR: (totalReturn / invested)^(365/days) - 1
-   */
-  private calculateSimpleIRR(
-    investment: Investment,
-    totalReturn: Decimal,
-    asOfDate: Date
-  ): Decimal {
-    const invested = new Decimal(investment.initialCost || '0');
-    if (invested.lte(0) || totalReturn.lte(0)) {
-      return new Decimal(0);
-    }
-
-    const days = this.calculateDaysBetween(investment.investmentDate, asOfDate);
-    if (days <= 0) {
-      return new Decimal(0);
-    }
-
-    const years = new Decimal(days).dividedBy(365);
-    const returnMultiple = totalReturn.dividedBy(invested);
-    const irr = returnMultiple.pow(new Decimal(1).dividedBy(years)).minus(1);
-
-    return irr.isFinite() ? irr : new Decimal(0);
-  }
-
-  /**
-   * Calculate days between two dates
-   */
-  private calculateDaysBetween(startDate: Date, endDate: Date): number {
-    const timeDiff = endDate.getTime() - startDate.getTime();
-    return Math.max(0, Math.floor(timeDiff / (1000 * 3600 * 24)));
+    const cents = (value: Decimal) => value.toDecimalPlaces(2);
+    return {
+      calculation,
+      totalReturns: cents(totalDistributed),
+      preferredReturn: cents(preferredReturn),
+      excessReturns: cents(totalDistributed.minus(returnOfCapital)),
+      carriedInterestAmount: accrued,
+      carriedInterestRate: new Decimal(fund.carriedInterestRate),
+    };
   }
 
   /**
@@ -430,53 +317,6 @@ class CarriedInterestFeeService {
       where: whereClause,
       order: [['calculation_date', 'DESC']],
     });
-  }
-
-  /**
-   * Calculate carried interest catch-up
-   */
-  async calculateCatchUp(
-    fundId: number,
-    totalDistributions: string,
-    asOfDate: Date
-  ): Promise<{
-    catchUpAmount: Decimal;
-    carriedInterestAmount: Decimal;
-    totalCarried: Decimal;
-  }> {
-    const fund = await Fund.findByPk(fundId);
-    if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
-    }
-
-    const distributions = new Decimal(totalDistributions);
-    const carriedInterestRate = new Decimal(fund.carriedInterestRate);
-    const preferredReturn = (await this.calculatePreferredReturn(fundId, asOfDate)).amount;
-
-    // After preferred return, GP gets catch-up until reaching carried interest percentage
-    const excessOverPreferred = distributions.minus(preferredReturn);
-    
-    if (excessOverPreferred.isPositive()) {
-      // Calculate catch-up amount to bring GP to carried interest percentage of total distributions
-      const targetCarriedInterest = distributions.times(carriedInterestRate);
-      const catchUpAmount = targetCarriedInterest.minus(excessOverPreferred.times(carriedInterestRate));
-      
-      // Ensure catch-up doesn't exceed available excess
-      const actualCatchUp = Decimal.min(catchUpAmount, excessOverPreferred);
-      const carriedInterestAmount = excessOverPreferred.minus(actualCatchUp).times(carriedInterestRate);
-      
-      return {
-        catchUpAmount: actualCatchUp,
-        carriedInterestAmount,
-        totalCarried: actualCatchUp.plus(carriedInterestAmount),
-      };
-    }
-
-    return {
-      catchUpAmount: new Decimal(0),
-      carriedInterestAmount: new Decimal(0),
-      totalCarried: new Decimal(0),
-    };
   }
 
   /**

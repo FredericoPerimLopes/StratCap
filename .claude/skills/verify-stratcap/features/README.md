@@ -7,17 +7,23 @@
 | Investors | [investors.md](investors.md) |
 | Fund families | [fund-families.md](fund-families.md) |
 | Capital activities | [capital-activities.md](capital-activities.md) |
+| Notices and mail | [notices.md](notices.md) |
 | Credit facilities | [credit-facilities.md](credit-facilities.md) |
 | Fee management | [fee-management.md](fee-management.md) |
 | General ledger | [general-ledger.md](general-ledger.md) |
 | Waterfall | [waterfall.md](waterfall.md) |
 | Scenarios | [scenarios.md](scenarios.md) |
+| Reports and capital accounts | [reports.md](reports.md) |
+| Documents | [documents.md](documents.md) |
+| Administration and configuration | [administration.md](administration.md) |
 
-Not mapped yet: commitments, global entities, data analysis, documents, reports, configuration.
+Commitments and investor classes are driven from the fund page (see [funds.md](funds.md)); the commitments API is in `stratcap/backend/tests/commitments.test.ts` and class/side-letter tests in `tests/classSideLetters.test.ts`.
+
+Not mapped yet: global entities, data analysis.
 
 ## Known failures
 
-None known as of 2026-12-08 on branch `feat/calculation-trails`. A journey that fails is new.
+None known as of 2026-12-09 on branch `feat/calculation-trails`. A journey that fails is new.
 
 The journeys were not all run on this branch; each feature file says what it expects.
 
@@ -27,5 +33,4 @@ Do not use these as proof of anything.
 
 - Fund Families tiles: `$1.25B`, `28`, `1,247`, `14.2%` are literals in `FundFamilyList.tsx`.
 - Capital Activities charts: the trend and type charts look the same with no activities at all.
-- Fund family detail: committed, called, distributed, IRR and multiple read fields the API does not send, so they show zero.
-- Dashboard: AUM, commitments, active counts, IRR and MOIC read fields the API does not send, so they stay at zero.
+- Dashboard: value held is an estimate (portfolio at value plus paid-in cash not yet invested or distributed; fees and expenses are not recorded), and so are TVPI and IRR, which count it as value still to come.

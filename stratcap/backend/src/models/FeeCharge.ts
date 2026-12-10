@@ -7,6 +7,7 @@ interface FeeChargeAttributes {
   feeCalculationId: number;
   investorEntityId: number;
   commitmentId?: number;
+  capitalAllocationId?: number | null;
   chargeDate: Date;
   dueDate?: Date;
   feeType: 'management' | 'carried_interest' | 'other';
@@ -29,6 +30,8 @@ class FeeCharge extends Model<FeeChargeAttributes, FeeChargeCreationAttributes> 
   public declare feeCalculationId: number;
   public declare investorEntityId: number;
   public declare commitmentId?: number;
+  /** The capital call allocation this share of the fee is billed on. */
+  public declare capitalAllocationId?: number | null;
   public declare chargeDate: Date;
   public declare dueDate?: Date;
   public declare feeType: 'management' | 'carried_interest' | 'other';
@@ -69,6 +72,10 @@ class FeeCharge extends Model<FeeChargeAttributes, FeeChargeCreationAttributes> 
     FeeCharge.belongsTo(models.Commitment, {
       foreignKey: 'commitmentId',
       as: 'commitment',
+    });
+    FeeCharge.belongsTo(models.CapitalAllocation, {
+      foreignKey: 'capitalAllocationId',
+      as: 'capitalAllocation',
     });
   }
 
@@ -118,6 +125,14 @@ FeeCharge.init(
       allowNull: true,
       references: {
         model: 'Commitments',
+        key: 'id',
+      },
+    },
+    capitalAllocationId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'CapitalAllocations',
         key: 'id',
       },
     },
@@ -198,6 +213,9 @@ FeeCharge.init(
       },
       {
         fields: ['investor_entity_id'],
+      },
+      {
+        fields: ['capital_allocation_id'],
       },
       {
         fields: ['charge_date'],

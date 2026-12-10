@@ -64,12 +64,12 @@ export const Header: React.FC = () => {
 
   const handleProfile = () => {
     handleProfileMenuClose();
-    navigate('/profile');
+    navigate('/configuration/preferences');
   };
 
   const handleSettings = () => {
     handleProfileMenuClose();
-    navigate('/settings');
+    navigate('/configuration/preferences');
   };
 
   return (

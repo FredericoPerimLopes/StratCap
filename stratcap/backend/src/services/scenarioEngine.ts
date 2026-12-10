@@ -258,7 +258,7 @@ function distribute(pool: Pool, hurdles: Hurdle[], total: Decimal): Step[] {
 }
 
 /** Annual return that discounts the dated cash flows to zero, or null when there is none. */
-function xirr(flows: Array<{ day: number; amount: number }>): number | null {
+export function xirr(flows: Array<{ day: number; amount: number }>): number | null {
   if (!flows.some((f) => f.amount > 0) || !flows.some((f) => f.amount < 0)) return null;
   const start = flows[0].day;
   const npv = (rate: number) =>

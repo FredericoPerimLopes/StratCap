@@ -14,8 +14,11 @@ interface FeeCalculationAttributes {
   feeRate: string;
   grossFeeAmount: string;
   netFeeAmount: string; // After offsets and waivers
-  status: 'calculated' | 'posted' | 'paid' | 'reversed';
+  status: 'calculated' | 'posted' | 'billed' | 'paid' | 'reversed';
   isAccrual: boolean;
+  capitalActivityId?: number | null;
+  billedAt?: Date | null;
+  paidAt?: Date | null;
   description?: string;
   calculationMethod?: string;
   metadata?: Record<string, any>;
@@ -37,8 +40,12 @@ class FeeCalculation extends Model<FeeCalculationAttributes, FeeCalculationCreat
   public declare feeRate: string;
   public declare grossFeeAmount: string;
   public declare netFeeAmount: string;
-  public declare status: 'calculated' | 'posted' | 'paid' | 'reversed';
+  public declare status: 'calculated' | 'posted' | 'billed' | 'paid' | 'reversed';
   public declare isAccrual: boolean;
+  /** The capital call the fee is billed in, while it is billed or was paid through one. */
+  public declare capitalActivityId?: number | null;
+  public declare billedAt?: Date | null;
+  public declare paidAt?: Date | null;
   public declare description?: string;
   public declare calculationMethod?: string;
   public declare metadata?: Record<string, any>;
@@ -48,6 +55,8 @@ class FeeCalculation extends Model<FeeCalculationAttributes, FeeCalculationCreat
   // Association properties
   public declare readonly offsets?: any[];
   public declare readonly waivers?: any[];
+  public declare readonly charges?: any[];
+  public declare readonly capitalCall?: any;
 
   // Virtual getters for Decimal values
   get basisAmountDecimal(): Decimal {
@@ -71,6 +80,10 @@ class FeeCalculation extends Model<FeeCalculationAttributes, FeeCalculationCreat
     FeeCalculation.belongsTo(models.Fund, {
       foreignKey: 'fundId',
       as: 'fund',
+    });
+    FeeCalculation.belongsTo(models.CapitalActivity, {
+      foreignKey: 'capitalActivityId',
+      as: 'capitalCall',
     });
     FeeCalculation.hasMany(models.FeeCharge, {
       foreignKey: 'feeCalculationId',
@@ -156,8 +169,24 @@ FeeCalculation.init(
       },
     },
     status: {
-      type: DataTypes.ENUM('calculated', 'posted', 'paid', 'reversed'),
+      type: DataTypes.ENUM('calculated', 'posted', 'billed', 'paid', 'reversed'),
       defaultValue: 'calculated',
+    },
+    capitalActivityId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'CapitalActivities',
+        key: 'id',
+      },
+    },
+    billedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    paidAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
     },
     isAccrual: {
       type: DataTypes.BOOLEAN,
@@ -190,6 +219,9 @@ FeeCalculation.init(
       },
       {
         fields: ['status'],
+      },
+      {
+        fields: ['capital_activity_id'],
       },
     ],
   }

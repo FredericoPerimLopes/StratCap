@@ -9,6 +9,7 @@ import User from '../models/User';
 import { AppError } from '../middleware/errorHandler';
 import NotificationService from './NotificationService';
 import { allocatePayment, Allocation, computePosition } from './creditAccrual';
+import { paydownProcessed } from './ledgerPosting';
 import { assertActivityDay, assertNotFuture, fromDay, loadLedger, lockFacility, toDay } from './creditLedger';
 
 export interface PaydownRequest {
@@ -97,6 +98,7 @@ export class PaydownService {
       paymentReference,
     }, { transaction });
 
+    await paydownProcessed(paydown, facility, transaction);
     await this.notify('paydown_processed', 'Paydown processed', facility, paydown);
     return paydown;
   }

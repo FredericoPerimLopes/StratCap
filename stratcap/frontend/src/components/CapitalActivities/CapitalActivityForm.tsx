@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { Decimal } from 'decimal.js';
-import { capitalActivityAPI, fundAPI } from '../../services/api';
+import { capitalActivityAPI, feeAPI, fundAPI } from '../../services/api';
 import {
   CurrencyDollarIcon,
   CalendarIcon,
@@ -82,6 +82,22 @@ const CapitalActivityForm: React.FC = () => {
   });
   
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+  // The fee on a capital call is not typed: it is the posted fees chosen here, billed when the call is created.
+  const [billableFees, setBillableFees] = useState<any[]>([]);
+  const [feeIds, setFeeIds] = useState<number[]>([]);
+  const isCall = formData.eventType === 'capital_call';
+  const callFee = isEdit
+    ? formData.feeAmount
+    : billableFees.filter((fee) => feeIds.includes(fee.id)).reduce((sum, fee) => sum + Number(fee.netFeeAmount), 0);
+
+  useEffect(() => {
+    setFeeIds([]);
+    setBillableFees([]);
+    if (isEdit || !formData.fundId || !isCall) return;
+    feeAPI.getBillable(formData.fundId)
+      .then((response) => setBillableFees(response.data.data.fees || []))
+      .catch(() => setBillableFees([]));
+  }, [formData.fundId, isCall, isEdit]);
   
   useEffect(() => {
     const fetchInitialData = async () => {
@@ -196,7 +212,7 @@ const CapitalActivityForm: React.FC = () => {
     try {
       const money = (n: number) => new Decimal(n || 0).toFixed(2);
       const baseAmount = money(formData.baseAmount);
-      const feeAmount = money(formData.feeAmount);
+      const feeAmount = money(isCall ? callFee : formData.feeAmount);
       const expenseAmount = money(formData.expenseAmount);
       const totalAmount = new Decimal(baseAmount).plus(feeAmount).plus(expenseAmount).toFixed(2);
       const common = {
@@ -211,8 +227,9 @@ const CapitalActivityForm: React.FC = () => {
           ...common,
           dueDate: formData.dueDate,
           baseAmount,
-          feeAmount,
           expenseAmount,
+          // A capital call keeps the fee billed in it; only a distribution's fee is typed here.
+          ...(isCall ? {} : { feeAmount }),
           totalAmount,
         });
       } else if (formData.eventType === 'distribution') {
@@ -234,10 +251,10 @@ const CapitalActivityForm: React.FC = () => {
           ...common,
           dueDate: formData.dueDate,
           baseAmount,
-          feeAmount,
           expenseAmount,
-          totalAmount,
+          totalAmount: new Decimal(baseAmount).plus(expenseAmount).toFixed(2),
           allocationMethod: 'pro_rata',
+          feeCalculationIds: feeIds,
         });
       }
 
@@ -258,7 +275,7 @@ const CapitalActivityForm: React.FC = () => {
     }).format(amount);
   };
   
-  const totalAmount = formData.baseAmount + formData.feeAmount + formData.expenseAmount;
+  const totalAmount = formData.baseAmount + (isCall ? callFee : formData.feeAmount) + formData.expenseAmount;
   
   if (loading) {
     return (
@@ -462,15 +479,24 @@ const CapitalActivityForm: React.FC = () => {
               <label htmlFor="feeAmount" className="block text-sm font-medium text-gray-700">
                 Management Fee
               </label>
-              <input
-                type="number"
-                id="feeAmount"
-                value={formData.feeAmount}
-                onChange={(e) => setFormData({ ...formData, feeAmount: Number(e.target.value) })}
-                className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
-                min="0"
-                step="0.01"
-              />
+              {isCall ? (
+                <p id="feeAmount" className="mt-1 py-2 text-sm text-gray-900" data-testid="call-fee">
+                  {formatCurrency(callFee)}
+                  <span className="block text-xs text-gray-500">
+                    {isEdit ? 'Billed from Fee Management; add or remove fees there.' : 'From the posted fees chosen below.'}
+                  </span>
+                </p>
+              ) : (
+                <input
+                  type="number"
+                  id="feeAmount"
+                  value={formData.feeAmount}
+                  onChange={(e) => setFormData({ ...formData, feeAmount: Number(e.target.value) })}
+                  className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm"
+                  min="0"
+                  step="0.01"
+                />
+              )}
             </div>
             
             <div>
@@ -489,6 +515,38 @@ const CapitalActivityForm: React.FC = () => {
             </div>
           </div>
           
+          {isCall && !isEdit && (
+            <div className="mt-4" data-testid="call-fees">
+              <p className="text-sm font-medium text-gray-700">Management fees to bill in this call</p>
+              {billableFees.length === 0 ? (
+                <p className="mt-1 text-sm text-gray-500">
+                  {formData.fundId
+                    ? 'This fund has no posted fee waiting to be billed. Calculate and post one in Fee Management, or bill it into this call later while it is a draft.'
+                    : 'Choose a fund to see its posted fees.'}
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {billableFees.map((fee) => (
+                    <li key={fee.id}>
+                      <label className="flex items-center text-sm text-gray-900">
+                        <input
+                          type="checkbox"
+                          className="mr-2 h-4 w-4 text-indigo-600 border-gray-300 rounded"
+                          checked={feeIds.includes(fee.id)}
+                          onChange={(e) => setFeeIds(e.target.checked ? [...feeIds, fee.id] : feeIds.filter((feeId) => feeId !== fee.id))}
+                        />
+                        {String(fee.periodStartDate).slice(0, 10)} to {String(fee.periodEndDate).slice(0, 10)} · {formatCurrency(Number(fee.netFeeAmount))}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="mt-2 text-xs text-gray-500">
+                Each investor is charged its own share of a fee, on top of its share of the base amount.
+              </p>
+            </div>
+          )}
+
           <div className="mt-4 p-4 bg-gray-50 rounded-lg">
             <div className="flex justify-between items-center">
               <span className="text-sm font-medium text-gray-700">Total Amount:</span>

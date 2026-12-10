@@ -1,8 +1,10 @@
-import { DataTypes, Model, Optional } from 'sequelize';
+import { DataTypes, Model, Op, Optional } from 'sequelize';
 import sequelize from '../db/database';
 
 interface NotificationTemplateAttributes {
   id: number;
+  /** The fund this template is for. Empty means it is the default for every fund without its own. */
+  fundId?: number | null;
   name: string;
   type: 'capital_call' | 'distribution' | 'notice' | 'reminder' | 'confirmation';
   subject: string;
@@ -24,6 +26,7 @@ interface NotificationTemplateCreationAttributes extends Optional<NotificationTe
 
 class NotificationTemplate extends Model<NotificationTemplateAttributes, NotificationTemplateCreationAttributes> implements NotificationTemplateAttributes {
   public declare id: number;
+  public declare fundId?: number | null;
   public declare name: string;
   public declare type: 'capital_call' | 'distribution' | 'notice' | 'reminder' | 'confirmation';
   public declare subject: string;
@@ -50,6 +53,7 @@ class NotificationTemplate extends Model<NotificationTemplateAttributes, Notific
       foreignKey: 'lastModifiedBy',
       as: 'lastModifier',
     });
+    NotificationTemplate.belongsTo(models.Fund, { foreignKey: 'fundId', as: 'fund', onDelete: 'CASCADE' });
   }
 }
 
@@ -59,6 +63,15 @@ NotificationTemplate.init(
       type: DataTypes.INTEGER,
       autoIncrement: true,
       primaryKey: true,
+    },
+    fundId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'Funds',
+        key: 'id',
+      },
+      onDelete: 'CASCADE',
     },
     name: {
       type: DataTypes.STRING,
@@ -136,9 +149,18 @@ NotificationTemplate.init(
       {
         fields: ['is_active'],
       },
+      // One template of each type per fund, and one default of each type.
       {
         unique: true,
-        fields: ['name', 'version'],
+        name: 'notification_templates_fund_type',
+        fields: ['fund_id', 'type'],
+        where: { fund_id: { [Op.ne]: null } },
+      },
+      {
+        unique: true,
+        name: 'notification_templates_default_type',
+        fields: ['type'],
+        where: { fund_id: null },
       },
     ],
   }

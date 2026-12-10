@@ -1,78 +1,139 @@
 import { Router } from 'express';
-import reportController from '../controllers/ReportController';
-import { validateParams, validateQuery, schemas } from '../middleware/validation';
 import Joi from 'joi';
+import reportController from '../controllers/ReportController';
+import { validateParams, validateQuery } from '../middleware/validation';
 
 const router = Router();
 
-// Additional validation schemas for reports
-const reportSchemas = {
-  fundPerformanceQuery: Joi.object({
-    startDate: Joi.date(),
-    endDate: Joi.date()
-  }),
+const positiveInt = Joi.number().integer().positive();
 
-  investorPortfolioQuery: Joi.object({
-    asOfDate: Joi.date()
+const paramSchemas = {
+  fundId: Joi.object({ fundId: positiveInt.required() }),
+  investorId: Joi.object({ investorId: positiveInt.required() }),
+  fundFamilyId: Joi.object({ fundFamilyId: positiveInt.required() }),
+  fundInvestor: Joi.object({
+    fundId: positiveInt.required(),
+    investorId: positiveInt.required(),
   }),
-
-  capitalActivityQuery: Joi.object({
-    fundId: Joi.number().integer().positive(),
-    startDate: Joi.date(),
-    endDate: Joi.date(),
-    eventType: Joi.string().valid('capital_call', 'distribution', 'equalization', 'reallocation')
-  }),
-
-  commitmentQuery: Joi.object({
-    fundId: Joi.number().integer().positive(),
-    investorId: Joi.number().integer().positive(),
-    status: Joi.string().valid('pending', 'active', 'suspended', 'terminated'),
-    asOfDate: Joi.date()
-  })
 };
 
-// Basic Report endpoints
-router.get('/dashboard', reportController.getDashboardMetrics);
-router.get('/fund/:fundId/performance', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
-  validateQuery(reportSchemas.fundPerformanceQuery), 
-  reportController.getFundPerformanceReport
+const querySchemas = {
+  dateRange: Joi.object({
+    startDate: Joi.date().iso(),
+    endDate: Joi.date().iso(),
+  }),
+  asOfDate: Joi.object({
+    asOfDate: Joi.date().iso(),
+  }),
+  capitalActivity: Joi.object({
+    fundId: positiveInt,
+    startDate: Joi.date().iso(),
+    endDate: Joi.date().iso(),
+    eventType: Joi.string().valid('capital_call', 'distribution', 'equalization', 'reallocation'),
+  }),
+  commitment: Joi.object({
+    fundId: positiveInt,
+    investorId: positiveInt,
+    status: Joi.string().valid('pending', 'active', 'suspended', 'terminated'),
+    asOfDate: Joi.date().iso(),
+  }),
+  feeSummary: Joi.object({
+    startDate: Joi.date().iso(),
+    endDate: Joi.date().iso(),
+    feeType: Joi.string().valid('management', 'carried_interest', 'other'),
+  }),
+  exportQuery: Joi.object({
+    fundId: positiveInt,
+    investorId: positiveInt,
+    startDate: Joi.date().iso(),
+    endDate: Joi.date().iso(),
+    eventType: Joi.string().valid('capital_call', 'distribution', 'equalization', 'reallocation'),
+    status: Joi.string().valid('pending', 'active', 'suspended', 'terminated'),
+    feeType: Joi.string().valid('management', 'carried_interest', 'other'),
+    format: Joi.string().valid('csv'),
+  }),
+};
+
+// Capital Account Statement endpoints
+router.get(
+  '/capital-account/:fundId',
+  validateParams(paramSchemas.fundId),
+  validateQuery(querySchemas.dateRange),
+  reportController.getFundCapitalAccounts,
 );
-router.get('/investor/:investorId/portfolio', 
-  validateParams(schemas.id.rename('id', 'investorId')), 
-  validateQuery(reportSchemas.investorPortfolioQuery), 
-  reportController.getInvestorPortfolioReport
+router.get(
+  '/capital-account/:fundId/:investorId/pdf',
+  validateParams(paramSchemas.fundInvestor),
+  validateQuery(querySchemas.dateRange),
+  reportController.getInvestorCapitalAccountPdf,
 );
-router.get('/capital-activities', 
-  validateQuery(reportSchemas.capitalActivityQuery), 
-  reportController.getCapitalActivityReport
+router.get(
+  '/capital-account/:fundId/:investorId/csv',
+  validateParams(paramSchemas.fundInvestor),
+  validateQuery(querySchemas.dateRange),
+  reportController.getInvestorCapitalAccountCsv,
 );
-router.get('/commitments', 
-  validateQuery(reportSchemas.commitmentQuery), 
-  reportController.getCommitmentReport
+router.get(
+  '/capital-account/:fundId/:investorId',
+  validateParams(paramSchemas.fundInvestor),
+  validateQuery(querySchemas.dateRange),
+  reportController.getInvestorCapitalAccount,
 );
 
-// Enhanced Report endpoints
-router.get('/fund/:fundId/comprehensive', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
-  reportController.getComprehensiveFundReport
+// Fund, Capital Activity, Commitment & Fee reports
+router.get('/dashboard', validateQuery(querySchemas.asOfDate), reportController.getDashboardMetrics);
+router.get(
+  '/fund/:fundId/performance',
+  validateParams(paramSchemas.fundId),
+  validateQuery(querySchemas.dateRange),
+  reportController.getFundPerformanceReport,
 );
-router.get('/fund-family/:fundFamilyId/consolidation', 
-  validateParams(schemas.id.rename('id', 'fundFamilyId')), 
-  reportController.getFundFamilyReport
+router.get(
+  '/fund/:fundId/fees',
+  validateParams(paramSchemas.fundId),
+  validateQuery(querySchemas.feeSummary),
+  reportController.getFeeSummaryReport,
 );
-router.get('/investor/:investorId/positions', 
-  validateParams(schemas.id.rename('id', 'investorId')), 
-  reportController.getInvestorPositionReport
+router.get(
+  '/fund/:fundId/comprehensive',
+  validateParams(paramSchemas.fundId),
+  validateQuery(querySchemas.asOfDate),
+  reportController.getComprehensiveFundReport,
 );
-router.get('/fund/:fundId/fees', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
-  reportController.getFeeSummaryReport
+router.get(
+  '/capital-activities',
+  validateQuery(querySchemas.capitalActivity),
+  reportController.getCapitalActivityReport,
+);
+router.get(
+  '/commitments',
+  validateQuery(querySchemas.commitment),
+  reportController.getCommitmentReport,
+);
+router.get(
+  '/investor/:investorId/portfolio',
+  validateParams(paramSchemas.investorId),
+  validateQuery(querySchemas.asOfDate),
+  reportController.getInvestorPortfolioReport,
+);
+router.get(
+  '/investor/:investorId/positions',
+  validateParams(paramSchemas.investorId),
+  validateQuery(querySchemas.asOfDate),
+  reportController.getInvestorPositionReport,
+);
+router.get(
+  '/fund-family/:fundFamilyId/consolidation',
+  validateParams(paramSchemas.fundFamilyId),
+  validateQuery(querySchemas.asOfDate),
+  reportController.getFundFamilyReport,
 );
 
-// Export endpoints
-router.get('/export/:reportType', 
-  reportController.exportReport
+// Streaming CSV export endpoint
+router.get(
+  '/export/:reportType',
+  validateQuery(querySchemas.exportQuery),
+  reportController.exportReport,
 );
 
 export default router;

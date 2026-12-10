@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch } from 'react-redux';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { useSnackbar } from 'notistack';
 import { AppDispatch } from '../../store/store';
 import { createFund, updateFund, Fund } from '../../store/slices/fundSlice';
 import { fundSchema, validateForm, formatDateForBackend, formatDateForInput } from '../../utils/validation';
 import { percentToFraction, fractionToPercent } from '../../utils/rates';
 import { FundFormData } from '../../types/api';
+import { fundAPI } from '../../services/api';
 
 interface FundFormProps {
   fund?: Fund;
@@ -14,7 +15,11 @@ interface FundFormProps {
   onCancel?: () => void;
 }
 
-const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
+const FundForm: React.FC<FundFormProps> = ({ fund: given, onSubmit, onCancel }) => {
+  // On /funds/:id/edit the fund comes from the route, not from a prop.
+  const { id: routeId } = useParams<{ id: string }>();
+  const [loaded, setLoaded] = useState<Fund | undefined>(undefined);
+  const fund = given ?? loaded;
   const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
@@ -30,6 +35,10 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
     carriedInterestRate: '20.0',
     preferredReturnRate: '8.0',
     investmentPeriodEnd: undefined,
+    postPeriodFeeRate: '',
+    postPeriodFeeBasis: null,
+    feesOutsideCommitment: false,
+    preferredReturnDateBasis: 'payment_date',
     termEnd: undefined,
     extensionPeriods: 0,
     extensionLength: 12,
@@ -41,12 +50,26 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
   const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
+    if (given || !routeId) return;
+    fundAPI.getById(Number(routeId))
+      .then((response) => setLoaded(((response.data as any).data ?? response.data) as Fund))
+      .catch((error) => setErrors({ general: (error as Error).message || 'Could not load the fund' }));
+  }, [given, routeId]);
+
+  useEffect(() => {
     if (fund) {
       setFormData({
         ...fund,
+        hardCap: fund.hardCap ?? '',
+        investmentPeriodEnd: fund.investmentPeriodEnd ?? undefined,
+        termEnd: fund.termEnd ?? undefined,
         managementFeeRate: fractionToPercent(fund.managementFeeRate),
         carriedInterestRate: fractionToPercent(fund.carriedInterestRate),
-        preferredReturnRate: fractionToPercent(fund.preferredReturnRate)
+        preferredReturnRate: fractionToPercent(fund.preferredReturnRate),
+        postPeriodFeeRate: fund.postPeriodFeeRate != null ? fractionToPercent(fund.postPeriodFeeRate) : '',
+        postPeriodFeeBasis: fund.postPeriodFeeBasis ?? null,
+        feesOutsideCommitment: Boolean(fund.feesOutsideCommitment),
+        preferredReturnDateBasis: fund.preferredReturnDateBasis ?? 'payment_date'
       });
     }
   }, [fund]);
@@ -70,7 +93,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
     // Validate form
     const { errors: validationErrors, isValid } = await validateForm(fundSchema, formData);
     if (!isValid) {
-      setErrors(validationErrors);
+      setErrors({ ...validationErrors, general: Object.values(validationErrors).join('. ') });
       setIsLoading(false);
       return;
     }
@@ -89,8 +112,12 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
         preferredReturnRate: percentToFraction(formData.preferredReturnRate || '8.0'),
         currency: formData.currency || 'USD',
         status: formData.status || 'fundraising',
-        hardCap: formData.hardCap,
+        hardCap: formData.hardCap || undefined,
         investmentPeriodEnd: formatDateForBackend(formData.investmentPeriodEnd),
+        postPeriodFeeRate: String(formData.postPeriodFeeRate ?? '').trim() ? percentToFraction(formData.postPeriodFeeRate as string) : null,
+        postPeriodFeeBasis: formData.postPeriodFeeBasis || null,
+        feesOutsideCommitment: Boolean(formData.feesOutsideCommitment),
+        preferredReturnDateBasis: formData.preferredReturnDateBasis || 'payment_date',
         termEnd: formatDateForBackend(formData.termEnd),
         extensionPeriods: formData.extensionPeriods,
         extensionLength: formData.extensionLength,
@@ -323,6 +350,22 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
               />
               {errors.preferredReturnRate && <p className="mt-1 text-sm text-red-600">{errors.preferredReturnRate}</p>}
             </div>
+
+            <div>
+              <label htmlFor="preferredReturnDateBasis" className="block text-sm font-medium text-gray-700 mb-1">
+                Preferred Return Accrual Start
+              </label>
+              <select
+                id="preferredReturnDateBasis"
+                name="preferredReturnDateBasis"
+                value={formData.preferredReturnDateBasis || 'payment_date'}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+              >
+                <option value="payment_date">Payment date (when cash is received)</option>
+                <option value="call_date">Call date (capital call date)</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -331,9 +374,10 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
           <h3 className="text-lg font-medium text-gray-900 mb-4">Terms Information</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Investment Period End</label>
+              <label htmlFor="investmentPeriodEnd" className="block text-sm font-medium text-gray-700 mb-1">Investment Period End</label>
               <input
                 type="date"
+                id="investmentPeriodEnd"
                 name="investmentPeriodEnd"
                 value={formatDateForInput(formData.investmentPeriodEnd)}
                 onChange={handleChange}
@@ -376,6 +420,61 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
               />
             </div>
           </div>
+        </div>
+
+        {/* Management fee after the investment period, and whether fees count against commitments */}
+        <div className="bg-gray-50 p-4 rounded-lg">
+          <h3 className="text-lg font-medium text-gray-900 mb-1">Management Fee Step-Down</h3>
+          <p className="text-sm text-gray-600 mb-4">
+            Through the investment period end the fee is {formData.managementFeeRate || '0'}% a year. From the next day it is charged
+            at the rate and on the basis below. A fee period that straddles the date is split by days. Leave both empty for no step-down.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="postPeriodFeeRate" className="block text-sm font-medium text-gray-700 mb-1">Fee Rate After Investment Period (%)</label>
+              <input
+                type="text"
+                id="postPeriodFeeRate"
+                name="postPeriodFeeRate"
+                value={formData.postPeriodFeeRate ?? ''}
+                onChange={handleChange}
+                placeholder="1.5"
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="postPeriodFeeBasis" className="block text-sm font-medium text-gray-700 mb-1">Fee Basis After Investment Period</label>
+              <select
+                id="postPeriodFeeBasis"
+                name="postPeriodFeeBasis"
+                value={formData.postPeriodFeeBasis ?? ''}
+                onChange={handleChange}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+              >
+                <option value="">Same basis as during the period</option>
+                <option value="commitments">Committed capital</option>
+                <option value="invested_capital">Invested capital (cost of investments still held)</option>
+                <option value="nav">Net asset value</option>
+              </select>
+            </div>
+          </div>
+          {!formData.investmentPeriodEnd && (String(formData.postPeriodFeeRate ?? '').trim() || formData.postPeriodFeeBasis) && (
+            <p className="mt-2 text-sm text-amber-700">Set the investment period end above, or the step-down never starts.</p>
+          )}
+          <label className="mt-4 flex items-start text-sm text-gray-700">
+            <input
+              type="checkbox"
+              id="feesOutsideCommitment"
+              checked={Boolean(formData.feesOutsideCommitment)}
+              onChange={(e) => setFormData(prev => ({ ...prev, feesOutsideCommitment: e.target.checked }))}
+              className="mt-0.5 mr-2 h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
+            />
+            <span>
+              Management fees are called outside commitment. Unticked, a fee billed in a capital call reduces the
+              investor&apos;s unfunded commitment like any other called capital.
+            </span>
+          </label>
         </div>
 
         {/* Form Actions */}

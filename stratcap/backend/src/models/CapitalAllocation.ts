@@ -9,6 +9,8 @@ interface CapitalAllocationAttributes {
   investorEntityId: number;
   investorClassId: number;
   allocationAmount: string;
+  feeAmount?: string;
+  feeOutsideCommitment?: string;
   percentageOfCommitment: string;
   percentageOfTotal: string;
   allocationDate: Date;
@@ -36,6 +38,10 @@ class CapitalAllocation extends Model<CapitalAllocationAttributes, CapitalAlloca
   public declare investorEntityId: number;
   public declare investorClassId: number;
   public declare allocationAmount: string;
+  /** The part of allocationAmount that is billed management fee; the rest is the investment amount. */
+  public declare feeAmount?: string;
+  /** The part of feeAmount called on top of the commitment, so paying it does not use up unfunded commitment. */
+  public declare feeOutsideCommitment?: string;
   public declare percentageOfCommitment: string;
   public declare percentageOfTotal: string;
   public declare allocationDate: Date;
@@ -129,6 +135,24 @@ CapitalAllocation.init(
       allowNull: false,
       get() {
         const value = this.getDataValue('allocationAmount');
+        return value ? value.toString() : '0';
+      },
+    },
+    feeAmount: {
+      type: DataTypes.DECIMAL(20, 2),
+      allowNull: false,
+      defaultValue: 0,
+      get() {
+        const value = this.getDataValue('feeAmount');
+        return value ? value.toString() : '0';
+      },
+    },
+    feeOutsideCommitment: {
+      type: DataTypes.DECIMAL(20, 2),
+      allowNull: false,
+      defaultValue: 0,
+      get() {
+        const value = this.getDataValue('feeOutsideCommitment');
         return value ? value.toString() : '0';
       },
     },

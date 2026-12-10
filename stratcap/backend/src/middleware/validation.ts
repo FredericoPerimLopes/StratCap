@@ -20,6 +20,21 @@ export const validate = (schema: Joi.ObjectSchema) => {
   };
 };
 
+/**
+ * Checks the body and replaces it with the fields the schema names, so a key it does not name
+ * (an id, a computed total, a status the route does not offer) never reaches the model.
+ */
+export const strict = (schema: Joi.ObjectSchema) => {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    const { error, value } = schema.validate(req.body ?? {}, { abortEarly: false, stripUnknown: true });
+    if (error) {
+      return next(new AppError(error.details.map((detail) => detail.message).join(', '), 400));
+    }
+    req.body = value;
+    next();
+  };
+};
+
 export const validateParams = (schema: Joi.ObjectSchema) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const { error } = schema.validate(req.params, {
@@ -74,11 +89,16 @@ export const schemas = {
   login: Joi.object({
     email: Joi.string().email().required(),
     password: Joi.string().required(),
+    mfaToken: Joi.string().pattern(/^\d{6}$/).messages({ 'string.pattern.base': 'The sign-in code is six digits' }),
   }),
 
   changePassword: Joi.object({
     currentPassword: Joi.string().required(),
     newPassword: Joi.string().min(8).required(),
+  }),
+
+  forgotPassword: Joi.object({
+    email: Joi.string().email().required(),
   }),
 
   resetPassword: Joi.object({
@@ -121,6 +141,10 @@ export const schemas = {
     carriedInterestRate: Joi.string().required(),
     preferredReturnRate: Joi.string().required(),
     investmentPeriodEnd: Joi.date(),
+    postPeriodFeeRate: Joi.string().pattern(/^(0(\.\d+)?|1(\.0+)?)$/).allow(null),
+    postPeriodFeeBasis: Joi.string().valid('commitments', 'invested_capital', 'nav').allow(null),
+    feesOutsideCommitment: Joi.boolean(),
+    preferredReturnDateBasis: Joi.string().valid('payment_date', 'call_date'),
     termEnd: Joi.date(),
     extensionPeriods: Joi.number().integer().min(0),
     extensionLength: Joi.number().integer().min(0),
@@ -211,6 +235,10 @@ export const schemas = {
     carriedInterestRate: Joi.string(),
     preferredReturnRate: Joi.string(),
     investmentPeriodEnd: Joi.date(),
+    postPeriodFeeRate: Joi.string().pattern(/^(0(\.\d+)?|1(\.0+)?)$/).allow(null),
+    postPeriodFeeBasis: Joi.string().valid('commitments', 'invested_capital', 'nav').allow(null),
+    feesOutsideCommitment: Joi.boolean(),
+    preferredReturnDateBasis: Joi.string().valid('payment_date', 'call_date'),
     termEnd: Joi.date(),
     extensionPeriods: Joi.number().integer().min(0),
     extensionLength: Joi.number().integer().min(0),

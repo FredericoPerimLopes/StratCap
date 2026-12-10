@@ -4,7 +4,6 @@ import { AuthRequest } from '../middleware/auth';
 import { Decimal } from 'decimal.js';
 import WaterfallCalculationService from '../services/WaterfallCalculationService';
 import PreferredReturnService from '../services/PreferredReturnService';
-import CarriedInterestService from '../services/CarriedInterestService';
 import TierAuditService from '../services/TierAuditService';
 import DistributionAllocationService from '../services/DistributionAllocationService';
 import WaterfallCalculation from '../models/WaterfallCalculation';
@@ -12,18 +11,21 @@ import WaterfallTier from '../models/WaterfallTier';
 import DistributionEvent from '../models/DistributionEvent';
 import TierAudit from '../models/TierAudit';
 import Fund from '../models/Fund';
+import CapitalActivity from '../models/CapitalActivity';
+import { createDistributionFromCalculation } from '../services/waterfallDistribution';
+
+// The distribution a calculation is linked to, enough for a page to link to it.
+const linkedDistribution = { model: CapitalActivity, as: 'capitalActivity', attributes: ['id', 'eventNumber', 'status'] };
 
 class WaterfallController {
   private waterfallService: WaterfallCalculationService;
   private preferredReturnService: PreferredReturnService;
-  private carriedInterestService: CarriedInterestService;
   private tierAuditService: TierAuditService;
   private distributionAllocationService: DistributionAllocationService;
 
   constructor() {
     this.waterfallService = new WaterfallCalculationService();
     this.preferredReturnService = new PreferredReturnService();
-    this.carriedInterestService = new CarriedInterestService();
     this.tierAuditService = new TierAuditService();
     this.distributionAllocationService = new DistributionAllocationService();
   }
@@ -138,6 +140,7 @@ class WaterfallController {
             order: [['stepNumber', 'ASC']],
           },
           { model: Fund, as: 'fund' },
+          linkedDistribution,
         ],
       });
 
@@ -186,6 +189,7 @@ class WaterfallController {
         include: [
           { model: Fund, as: 'fund' },
           { model: WaterfallTier, as: 'tiers' },
+          linkedDistribution,
         ],
         order: [['calculationDate', 'DESC']],
         limit: parseInt(limit as string),
@@ -505,6 +509,33 @@ class WaterfallController {
   };
 
   /**
+   * Create the draft distribution of an approved calculation
+   */
+  createDistribution = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const { capitalActivity, allocations } = await createDistributionFromCalculation(
+        Number(req.params.calculationId),
+        req.user!.id
+      );
+      res.status(201).json({
+        success: true,
+        data: { capitalActivity, allocations },
+        message: `Draft distribution ${capitalActivity.eventNumber} created from the waterfall calculation`,
+      });
+    } catch (error) {
+      if (error instanceof AppError) {
+        res.status(error.statusCode).json({ error: error.message });
+        return;
+      }
+      console.error('Error creating distribution from calculation:', error);
+      res.status(500).json({
+        error: 'Internal server error',
+        details: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  };
+
+  /**
    * Get allocation summary for calculation
    */
   getAllocationSummary = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -595,54 +626,6 @@ class WaterfallController {
     }
   };
 
-  /**
-   * Calculate carried interest only
-   */
-  calculateCarriedInterest = async (req: AuthRequest, res: Response): Promise<void> => {
-    try {
-      const {
-        distributionAmount,
-        carriedInterestRate,
-        totalReturned,
-        totalContributions,
-        hurdleRate,
-        previousCarriedPaid,
-      } = req.body;
-
-      if (!distributionAmount || !carriedInterestRate || !totalReturned || !totalContributions) {
-        res.status(400).json({
-          error: 'Missing required fields: distributionAmount, carriedInterestRate, totalReturned, totalContributions',
-        });
-        return;
-      }
-
-      const result = await this.carriedInterestService.calculateCarriedInterest(
-        new Decimal(distributionAmount),
-        new Decimal(carriedInterestRate),
-        new Decimal(totalReturned),
-        new Decimal(totalContributions),
-        hurdleRate ? new Decimal(hurdleRate) : undefined,
-        previousCarriedPaid ? new Decimal(previousCarriedPaid) : undefined
-      );
-
-      res.json({
-        success: true,
-        data: {
-          carriedInterestEarned: result.carriedInterestEarned.toString(),
-          amountToDistribute: result.amountToDistribute.toString(),
-          lpAmount: result.lpAmount.toString(),
-          gpAmount: result.gpAmount.toString(),
-          calculations: result.calculations,
-        },
-      });
-    } catch (error) {
-      console.error('Error calculating carried interest:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  };
 }
 
 // Import required models at the end to avoid circular dependencies

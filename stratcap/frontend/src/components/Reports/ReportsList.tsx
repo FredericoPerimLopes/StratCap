@@ -1,508 +1,900 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
-  DocumentChartBarIcon,
-  PlusIcon,
-  EyeIcon,
-  PencilIcon,
-  TrashIcon,
-  FunnelIcon,
-  MagnifyingGlassIcon,
-  ClockIcon,
-  CheckCircleIcon,
-  ExclamationTriangleIcon,
-  CalendarIcon,
-  DocumentArrowDownIcon,
-  ShareIcon,
-  ChartBarIcon,
-  CubeIcon,
-  DocumentIcon
-} from '@heroicons/react/24/outline';
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Grid,
+  MenuItem,
+  Paper,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  Tabs,
+  TextField,
+  Typography,
+} from '@mui/material';
+import {
+  Download as DownloadIcon,
+  PictureAsPdf as PdfIcon,
+  Refresh as RefreshIcon,
+} from '@mui/icons-material';
+import { fundAPI } from '../../services/api';
+import {
+  FundCapitalAccountsResult,
+  InvestorCapitalAccountStatement,
+  reportingAPI,
+  saveBlob,
+} from '../../services/reportingApi';
+import CapitalAccountStatement from './CapitalAccountStatement';
 
-interface Report {
-  id: string;
+type ReportTab = 'performance' | 'capital-accounts' | 'capital-activities' | 'commitments' | 'fees';
+
+interface FundOption {
+  id: number;
   name: string;
-  description: string;
-  type: 'performance' | 'cash_flow' | 'investor_summary' | 'fee_calculation' | 'waterfall' | 'compliance';
-  status: 'draft' | 'generating' | 'completed' | 'error';
-  createdAt: string;
-  updatedAt: string;
-  createdBy: string;
-  hasScenarios: boolean;
-  scheduledRun?: {
-    frequency: 'daily' | 'weekly' | 'monthly' | 'quarterly';
-    nextRun: string;
-  };
-  fileSize?: string;
-  downloadCount: number;
+  code: string;
+  currency?: string;
 }
 
-const ReportsList: React.FC = () => {
-  const [reports, setReports] = useState<Report[]>([]);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterType, setFilterType] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
+const fmtCurrency = (val: string | number | undefined, currency = 'USD'): string => {
+  const num = Number(val || 0);
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+};
+
+const fmtMultiple = (val: number | null | undefined): string =>
+  val === null || val === undefined ? 'N/A' : `${val.toFixed(2)}x`;
+
+const fmtIrr = (val: number | null | undefined): string =>
+  val === null || val === undefined ? 'N/A' : `${(val * 100).toFixed(2)}%`;
+
+const ReportsList: React.FC<{ defaultTab?: ReportTab }> = ({ defaultTab = 'performance' }) => {
+  const [tab, setTab] = useState<ReportTab>(defaultTab);
+  const [funds, setFunds] = useState<FundOption[]>([]);
+  const [selectedFundId, setSelectedFundId] = useState<string>('');
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
+  const [eventTypeFilter, setEventTypeFilter] = useState<string>('');
+  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [selectedInvestorId, setSelectedInvestorId] = useState<string>('');
+
+  const [loading, setLoading] = useState<boolean>(false);
+  const [exporting, setExporting] = useState<boolean>(false);
+  const [error, setError] = useState<string>('');
+
+  const [performanceData, setPerformanceData] = useState<any>(null);
+  const [capitalAccountsData, setCapitalAccountsData] = useState<FundCapitalAccountsResult | null>(null);
+  const [activitiesData, setActivitiesData] = useState<any>(null);
+  const [commitmentsData, setCommitmentsData] = useState<any>(null);
+  const [feesData, setFeesData] = useState<any>(null);
 
   useEffect(() => {
-    // Mock data - in real app, this would come from API
-    setReports([
-      {
-        id: '1',
-        name: 'Q4 2023 Performance Report',
-        description: 'Comprehensive performance analysis for all funds',
-        type: 'performance',
-        status: 'completed',
-        createdAt: '2023-12-15T10:30:00Z',
-        updatedAt: '2023-12-15T11:45:00Z',
-        createdBy: 'John Smith',
-        hasScenarios: true,
-        fileSize: '2.4 MB',
-        downloadCount: 15
-      },
-      {
-        id: '2',
-        name: 'Investor Summary - Growth Fund IV',
-        description: 'Monthly investor statements and portfolio overview',
-        type: 'investor_summary',
-        status: 'generating',
-        createdAt: '2023-12-14T09:15:00Z',
-        updatedAt: '2023-12-14T09:15:00Z',
-        createdBy: 'Sarah Johnson',
-        hasScenarios: false,
-        scheduledRun: {
-          frequency: 'monthly',
-          nextRun: '2024-01-15T09:00:00Z'
-        },
-        downloadCount: 0
-      },
-      {
-        id: '3',
-        name: 'Cash Flow Projection with Scenarios',
-        description: 'Forward-looking cash flow analysis with stress testing',
-        type: 'cash_flow',
-        status: 'completed',
-        createdAt: '2023-12-13T14:20:00Z',
-        updatedAt: '2023-12-13T16:30:00Z',
-        createdBy: 'Michael Chen',
-        hasScenarios: true,
-        fileSize: '1.8 MB',
-        downloadCount: 8
-      },
-      {
-        id: '4',
-        name: 'Fee Calculation - Q4 2023',
-        description: 'Management fees and carried interest calculations',
-        type: 'fee_calculation',
-        status: 'draft',
-        createdAt: '2023-12-12T11:00:00Z',
-        updatedAt: '2023-12-12T11:00:00Z',
-        createdBy: 'Lisa Wang',
-        hasScenarios: false,
-        downloadCount: 0
-      },
-      {
-        id: '5',
-        name: 'Waterfall Analysis - Exit Scenarios',
-        description: 'Distribution waterfall modeling with exit assumptions',
-        type: 'waterfall',
-        status: 'error',
-        createdAt: '2023-12-11T16:45:00Z',
-        updatedAt: '2023-12-11T17:00:00Z',
-        createdBy: 'David Brown',
-        hasScenarios: true,
-        downloadCount: 0
-      },
-      {
-        id: '6',
-        name: 'Compliance Report - Annual',
-        description: 'Annual regulatory compliance and reporting',
-        type: 'compliance',
-        status: 'completed',
-        createdAt: '2023-12-10T08:30:00Z',
-        updatedAt: '2023-12-10T12:15:00Z',
-        createdBy: 'Emma Davis',
-        hasScenarios: false,
-        fileSize: '5.2 MB',
-        downloadCount: 25
-      }
-    ]);
+    fundAPI
+      .getAll({ limit: 100 })
+      .then((res) => {
+        const list: FundOption[] = res.data.data || [];
+        setFunds(list);
+        if (list.length > 0) {
+          setSelectedFundId(String(list[0].id));
+        }
+      })
+      .catch((err) => {
+        setError(err?.message || 'Failed to load funds');
+      });
   }, []);
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'draft': return 'bg-gray-100 text-gray-800';
-      case 'generating': return 'bg-blue-100 text-blue-800';
-      case 'completed': return 'bg-green-100 text-green-800';
-      case 'error': return 'bg-red-100 text-red-800';
-      default: return 'bg-gray-100 text-gray-800';
+  const loadReport = useCallback(async () => {
+    const fundIdNum = selectedFundId ? Number(selectedFundId) : undefined;
+    if ((tab === 'performance' || tab === 'capital-accounts' || tab === 'fees') && !fundIdNum) {
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+    try {
+      const dateParams: { startDate?: string; endDate?: string } = {};
+      if (startDate) dateParams.startDate = startDate;
+      if (endDate) dateParams.endDate = endDate;
+
+      if (tab === 'performance' && fundIdNum) {
+        const res = await reportingAPI.getFundPerformance(fundIdNum, dateParams);
+        setPerformanceData(res.data.data);
+      } else if (tab === 'capital-accounts' && fundIdNum) {
+        const res = await reportingAPI.getFundCapitalAccounts(fundIdNum, dateParams);
+        setCapitalAccountsData(res.data.data);
+      } else if (tab === 'capital-activities') {
+        const res = await reportingAPI.getCapitalActivities({
+          fundId: fundIdNum,
+          ...dateParams,
+          eventType: eventTypeFilter || undefined,
+        });
+        setActivitiesData(res.data.data);
+      } else if (tab === 'commitments') {
+        const res = await reportingAPI.getCommitments({
+          fundId: fundIdNum,
+          status: statusFilter || undefined,
+          asOfDate: endDate || undefined,
+        });
+        setCommitmentsData(res.data.data);
+      } else if (tab === 'fees' && fundIdNum) {
+        const res = await reportingAPI.getFundFees(fundIdNum, dateParams);
+        setFeesData(res.data.data);
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to load report');
+    } finally {
+      setLoading(false);
+    }
+  }, [tab, selectedFundId, startDate, endDate, eventTypeFilter, statusFilter]);
+
+  useEffect(() => {
+    loadReport();
+  }, [loadReport]);
+
+  const handleExportCsv = async () => {
+    const fundIdNum = selectedFundId ? Number(selectedFundId) : undefined;
+    setExporting(true);
+    setError('');
+    try {
+      const reportTypeMap: Record<
+        ReportTab,
+        'fund-performance' | 'capital-accounts' | 'capital-activities' | 'commitments' | 'fees'
+      > = {
+        performance: 'fund-performance',
+        'capital-accounts': 'capital-accounts',
+        'capital-activities': 'capital-activities',
+        commitments: 'commitments',
+        fees: 'fees',
+      };
+      const reportType = reportTypeMap[tab];
+      const params: Record<string, any> = {};
+      if (fundIdNum) params.fundId = fundIdNum;
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
+      if (tab === 'capital-activities' && eventTypeFilter) params.eventType = eventTypeFilter;
+      if (tab === 'commitments' && statusFilter) params.status = statusFilter;
+
+      const res = await reportingAPI.exportCsv(reportType, params);
+      saveBlob(res.data, `${reportType}.csv`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to export CSV');
+    } finally {
+      setExporting(false);
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'draft': return <PencilIcon className="h-4 w-4" />;
-      case 'generating': return <ClockIcon className="h-4 w-4" />;
-      case 'completed': return <CheckCircleIcon className="h-4 w-4" />;
-      case 'error': return <ExclamationTriangleIcon className="h-4 w-4" />;
-      default: return null;
+  const handleQuickPdf = async (stmt: InvestorCapitalAccountStatement) => {
+    try {
+      const params: { startDate?: string; endDate?: string } = {};
+      if (startDate) params.startDate = startDate;
+      if (endDate) params.endDate = endDate;
+      const res = await reportingAPI.downloadInvestorCapitalAccountPdf(
+        stmt.fund.id,
+        stmt.investor.id,
+        params,
+      );
+      const safeInv = stmt.investor.name.replace(/[^A-Za-z0-9]+/g, '-');
+      saveBlob(res.data, `Capital-Account-${stmt.fund.code}-${safeInv}-${stmt.period.endDate}.pdf`);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to download PDF');
     }
   };
 
-  const getTypeIcon = (type: string) => {
-    switch (type) {
-      case 'performance': return <ChartBarIcon className="h-5 w-5 text-blue-500" />;
-      case 'cash_flow': return <DocumentChartBarIcon className="h-5 w-5 text-green-500" />;
-      case 'investor_summary': return <DocumentIcon className="h-5 w-5 text-purple-500" />;
-      case 'fee_calculation': return <DocumentIcon className="h-5 w-5 text-orange-500" />;
-      case 'waterfall': return <CubeIcon className="h-5 w-5 text-indigo-500" />;
-      case 'compliance': return <DocumentIcon className="h-5 w-5 text-red-500" />;
-      default: return <DocumentIcon className="h-5 w-5 text-gray-500" />;
-    }
-  };
+  const activeInvestorStatement =
+    selectedInvestorId && capitalAccountsData
+      ? capitalAccountsData.statements.find((s) => String(s.investor.id) === selectedInvestorId) ?? null
+      : null;
 
-  const getTypeDisplayName = (type: string) => {
-    switch (type) {
-      case 'performance': return 'Performance';
-      case 'cash_flow': return 'Cash Flow';
-      case 'investor_summary': return 'Investor Summary';
-      case 'fee_calculation': return 'Fee Calculation';
-      case 'waterfall': return 'Waterfall';
-      case 'compliance': return 'Compliance';
-      default: return type;
-    }
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('en-US', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-  };
-
-  const handleDelete = (id: string) => {
-    setReports(reports.filter(report => report.id !== id));
-    setShowDeleteModal(null);
-  };
-
-  const filteredReports = reports.filter(report => {
-    const matchesSearch = report.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         report.description.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesType = !filterType || report.type === filterType;
-    const matchesStatus = !filterStatus || report.status === filterStatus;
-    return matchesSearch && matchesType && matchesStatus;
-  });
-
-  // Calculate summary metrics
-  const totalReports = reports.length;
-  const completedReports = reports.filter(r => r.status === 'completed').length;
-  const reportsWithScenarios = reports.filter(r => r.hasScenarios).length;
-  const scheduledReports = reports.filter(r => r.scheduledRun).length;
+  const currentFundCurrency =
+    funds.find((f) => String(f.id) === selectedFundId)?.currency || 'USD';
 
   return (
-    <div className="space-y-6">
+    <Box sx={{ p: 2, display: 'flex', flexDirection: 'column', gap: 3 }}>
       {/* Header */}
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-gray-900">Reports</h1>
-        <div className="flex space-x-3">
-          <Link
-            to="/reports/builder"
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2 }}>
+        <Box>
+          <Typography variant="h4" fontWeight={700}>
+            Reports &amp; Capital Account Statements
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Live fund performance, investor capital accounts, capital activity, commitments, and management fees
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1.5 }}>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={loadReport} disabled={loading}>
+            Refresh
+          </Button>
+          <Button
+            variant="contained"
+            startIcon={<DownloadIcon />}
+            onClick={handleExportCsv}
+            disabled={exporting || ((tab === 'performance' || tab === 'capital-accounts' || tab === 'fees') && !selectedFundId)}
           >
-            <PlusIcon className="h-4 w-4 mr-2" />
-            New Report
-          </Link>
-        </div>
-      </div>
+            {exporting ? 'Exporting...' : 'Download CSV'}
+          </Button>
+        </Box>
+      </Box>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <DocumentChartBarIcon className="h-8 w-8 text-blue-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Total Reports</p>
-              <p className="text-2xl font-semibold text-gray-900">{totalReports}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CheckCircleIcon className="h-8 w-8 text-green-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Completed</p>
-              <p className="text-2xl font-semibold text-gray-900">{completedReports}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CubeIcon className="h-8 w-8 text-purple-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">With Scenarios</p>
-              <p className="text-2xl font-semibold text-gray-900">{reportsWithScenarios}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CalendarIcon className="h-8 w-8 text-orange-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Scheduled</p>
-              <p className="text-2xl font-semibold text-gray-900">{scheduledReports}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white p-4 rounded-lg shadow">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div className="relative">
-            <MagnifyingGlassIcon className="h-5 w-5 absolute left-3 top-3 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search reports..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-10 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-            />
-          </div>
-          <select
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+      {/* Tabs + Filters */}
+      <Card>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider' }}>
+          <Tabs
+            value={tab}
+            onChange={(_, val: ReportTab) => {
+              setTab(val);
+              setSelectedInvestorId('');
+            }}
+            variant="scrollable"
+            scrollButtons="auto"
           >
-            <option value="">All Types</option>
-            <option value="performance">Performance</option>
-            <option value="cash_flow">Cash Flow</option>
-            <option value="investor_summary">Investor Summary</option>
-            <option value="fee_calculation">Fee Calculation</option>
-            <option value="waterfall">Waterfall</option>
-            <option value="compliance">Compliance</option>
-          </select>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
-            <option value="">All Status</option>
-            <option value="draft">Draft</option>
-            <option value="generating">Generating</option>
-            <option value="completed">Completed</option>
-            <option value="error">Error</option>
-          </select>
-          <div className="flex items-center text-sm text-gray-500">
-            <FunnelIcon className="h-4 w-4 mr-1" />
-            {filteredReports.length} of {reports.length} reports
-          </div>
-        </div>
-      </div>
+            <Tab label="Fund Performance" value="performance" />
+            <Tab label="Capital Account Statements" value="capital-accounts" />
+            <Tab label="Capital Activities" value="capital-activities" />
+            <Tab label="Commitments" value="commitments" />
+            <Tab label="Fee Schedule" value="fees" />
+          </Tabs>
+        </Box>
 
-      {/* Reports List */}
-      <div className="bg-white shadow rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Report
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Type
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Created
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Features
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Downloads
-                </th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {filteredReports.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-6 py-4 text-center text-gray-500">
-                    No reports found
-                  </td>
-                </tr>
-              ) : (
-                filteredReports.map((report) => (
-                  <tr key={report.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        {getTypeIcon(report.type)}
-                        <div className="ml-3">
-                          <div className="text-sm font-medium text-gray-900">{report.name}</div>
-                          <div className="text-sm text-gray-500">{report.description}</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className="inline-flex px-2 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-800">
-                        {getTypeDisplayName(report.type)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(report.status)}`}>
-                        {getStatusIcon(report.status)}
-                        <span className="ml-1">{report.status}</span>
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{formatDate(report.createdAt)}</div>
-                      <div className="text-sm text-gray-500">by {report.createdBy}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex space-x-2">
-                        {report.hasScenarios && (
-                          <span className="inline-flex items-center px-2 py-1 text-xs font-medium bg-purple-100 text-purple-800 rounded">
-                            Scenarios
-                          </span>
-                        )}
-                        {report.scheduledRun && (
-                          <span className="inline-flex items-center px-2 py-1 text-xs font-medium bg-blue-100 text-blue-800 rounded">
-                            Scheduled
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{report.downloadCount}</div>
-                      {report.fileSize && (
-                        <div className="text-sm text-gray-500">{report.fileSize}</div>
-                      )}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div className="flex justify-end space-x-2">
-                        <Link
-                          to={`/reports/${report.id}`}
-                          className="text-indigo-600 hover:text-indigo-900"
-                          title="View Report"
-                        >
-                          <EyeIcon className="h-4 w-4" />
-                        </Link>
-                        {report.status === 'completed' && (
-                          <button
-                            className="text-green-600 hover:text-green-900"
-                            title="Download Report"
-                          >
-                            <DocumentArrowDownIcon className="h-4 w-4" />
-                          </button>
-                        )}
-                        <button
-                          className="text-blue-600 hover:text-blue-900"
-                          title="Share Report"
-                        >
-                          <ShareIcon className="h-4 w-4" />
-                        </button>
-                        {report.status === 'draft' && (
-                          <Link
-                            to={`/reports/builder?edit=${report.id}`}
-                            className="text-orange-600 hover:text-orange-900"
-                            title="Edit Report"
-                          >
-                            <PencilIcon className="h-4 w-4" />
-                          </Link>
-                        )}
-                        <button
-                          onClick={() => setShowDeleteModal(report.id)}
-                          className="text-red-600 hover:text-red-900"
-                          title="Delete Report"
-                        >
-                          <TrashIcon className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+        <CardContent>
+          <Grid container spacing={2} alignItems="center">
+            <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="Fund"
+                value={selectedFundId}
+                onChange={(e) => {
+                  setSelectedFundId(e.target.value);
+                  setSelectedInvestorId('');
+                }}
+              >
+                {(tab === 'capital-activities' || tab === 'commitments') && (
+                  <MenuItem value="">All Funds</MenuItem>
+                )}
+                {funds.map((f) => (
+                  <MenuItem key={f.id} value={String(f.id)}>
+                    {f.name} ({f.code})
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
 
-      {/* Scenario Analysis Insights */}
-      <div className="bg-blue-50 border border-blue-200 rounded-lg p-6">
-        <h3 className="text-lg font-medium text-blue-900 mb-4">Scenario Analysis Insights</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Reports with Scenarios</p>
-                <p className="text-2xl font-semibold text-gray-900">{reportsWithScenarios}</p>
-              </div>
-              <CubeIcon className="h-8 w-8 text-blue-500" />
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Avg Scenario Variance</p>
-                <p className="text-2xl font-semibold text-gray-900">±18.5%</p>
-              </div>
-              <ChartBarIcon className="h-8 w-8 text-green-500" />
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Most Used Scenario</p>
-                <p className="text-lg font-semibold text-gray-900">Optimistic</p>
-              </div>
-              <DocumentChartBarIcon className="h-8 w-8 text-purple-500" />
-            </div>
-          </div>
-        </div>
-        <div className="mt-4 text-sm text-blue-700">
-          <p>• Scenario analysis helps model different market conditions and their impact on fund performance</p>
-          <p>• Enable scenarios in Report Builder to compare base case vs. optimistic/pessimistic outcomes</p>
-          <p>• Use custom scenarios to model specific stress testing or sensitivity analysis</p>
-        </div>
-      </div>
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-            <div className="mt-3 text-center">
-              <h3 className="text-lg font-medium text-gray-900">Delete Report</h3>
-              <div className="mt-2 px-7 py-3">
-                <p className="text-sm text-gray-500">
-                  Are you sure you want to delete this report? This action cannot be undone.
-                </p>
-              </div>
-              <div className="flex justify-center space-x-3 pt-4">
-                <button
-                  onClick={() => setShowDeleteModal(null)}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+            {tab === 'capital-accounts' && (
+              <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Investor"
+                  value={selectedInvestorId}
+                  onChange={(e) => setSelectedInvestorId(e.target.value)}
                 >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => showDeleteModal && handleDelete(showDeleteModal)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-md hover:bg-red-700"
+                  <MenuItem value="">All Investors (Summary)</MenuItem>
+                  {(capitalAccountsData?.statements || []).map((s) => (
+                    <MenuItem key={s.investor.id} value={String(s.investor.id)}>
+                      {s.investor.name} ({Number(s.ownership.ownershipPercentage).toFixed(2)}%)
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+            )}
+
+            {tab !== 'commitments' && (
+              <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="date"
+                  label="Start Date"
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  value={startDate}
+                  onChange={(e) => setStartDate(e.target.value)}
+                />
+              </Grid>
+            )}
+
+            <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+              <TextField
+                fullWidth
+                size="small"
+                type="date"
+                label={tab === 'commitments' ? 'As Of Date' : 'End Date'}
+                slotProps={{ inputLabel: { shrink: true } }}
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+              />
+            </Grid>
+
+            {tab === 'capital-activities' && (
+              <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Event Type"
+                  value={eventTypeFilter}
+                  onChange={(e) => setEventTypeFilter(e.target.value)}
                 >
-                  Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+                  <MenuItem value="">All Types</MenuItem>
+                  <MenuItem value="capital_call">Capital Call</MenuItem>
+                  <MenuItem value="distribution">Distribution</MenuItem>
+                  <MenuItem value="equalization">Equalization</MenuItem>
+                </TextField>
+              </Grid>
+            )}
+
+            {tab === 'commitments' && (
+              <Grid size={{ xs: 12, sm: 6, md: 2 }}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Status"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <MenuItem value="">All Statuses</MenuItem>
+                  <MenuItem value="active">Active</MenuItem>
+                  <MenuItem value="pending">Pending</MenuItem>
+                  <MenuItem value="suspended">Suspended</MenuItem>
+                  <MenuItem value="terminated">Terminated</MenuItem>
+                </TextField>
+              </Grid>
+            )}
+          </Grid>
+        </CardContent>
+      </Card>
+
+      {error && <Alert severity="error">{error}</Alert>}
+
+      {loading ? (
+        <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+          <CircularProgress />
+        </Box>
+      ) : (
+        <>
+          {/* 1. FUND PERFORMANCE TAB */}
+          {tab === 'performance' && performanceData && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Commitments</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(performanceData.fundMetrics.totalCommitments, performanceData.fund.currency)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Unfunded: {fmtCurrency(performanceData.fundMetrics.unfunded, performanceData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Paid-In / Distributed</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(performanceData.fundMetrics.paidIn, performanceData.fund.currency)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Distributed: {fmtCurrency(performanceData.fundMetrics.distributed, performanceData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Estimated NAV</Typography>
+                      <Typography variant="h6" fontWeight={700} color="primary.main">
+                        {fmtCurrency(performanceData.fundMetrics.estimatedNav, performanceData.fund.currency)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        Unrealized: {fmtCurrency(performanceData.fundMetrics.portfolioUnrealized, performanceData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Multiples &amp; IRR</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        TVPI {fmtMultiple(performanceData.fundMetrics.tvpi)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        DPI {fmtMultiple(performanceData.fundMetrics.dpi)} &bull; RVPI {fmtMultiple(performanceData.fundMetrics.rvpi)} &bull; IRR {fmtIrr(performanceData.fundMetrics.irr)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              <Card>
+                <CardContent>
+                  <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
+                    Investor Performance Schedule
+                  </Typography>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Investor</TableCell>
+                          <TableCell>Class</TableCell>
+                          <TableCell align="right">Commitment</TableCell>
+                          <TableCell align="right">Ownership %</TableCell>
+                          <TableCell align="right">Paid-In</TableCell>
+                          <TableCell align="right">Distributed</TableCell>
+                          <TableCell align="right">Ending NAV</TableCell>
+                          <TableCell align="right">DPI</TableCell>
+                          <TableCell align="right">TVPI</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {performanceData.investorSchedule.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary' }}>
+                              No active commitments in this fund
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          performanceData.investorSchedule.map((inv: any) => (
+                            <TableRow key={inv.investorId} hover>
+                              <TableCell sx={{ fontWeight: 500 }}>{inv.investorName}</TableCell>
+                              <TableCell>{inv.investorClass}</TableCell>
+                              <TableCell align="right">{fmtCurrency(inv.commitmentAmount, performanceData.fund.currency)}</TableCell>
+                              <TableCell align="right">{Number(inv.ownershipPercentage).toFixed(2)}%</TableCell>
+                              <TableCell align="right">{fmtCurrency(inv.paidIn, performanceData.fund.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(inv.distributed, performanceData.fund.currency)}</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                {fmtCurrency(inv.endingNav, performanceData.fund.currency)}
+                              </TableCell>
+                              <TableCell align="right">{fmtMultiple(inv.dpi)}</TableCell>
+                              <TableCell align="right">{fmtMultiple(inv.tvpi)}</TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            </Box>
+          )}
+
+          {/* 2. CAPITAL ACCOUNT STATEMENTS TAB */}
+          {tab === 'capital-accounts' && capitalAccountsData && (
+            selectedInvestorId && selectedFundId ? (
+              <CapitalAccountStatement
+                fundId={Number(selectedFundId)}
+                investorId={Number(selectedInvestorId)}
+                startDate={startDate || undefined}
+                endDate={endDate || undefined}
+                statement={activeInvestorStatement}
+                onBack={() => setSelectedInvestorId('')}
+              />
+            ) : (
+              <Card>
+                <CardContent>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2 }}>
+                    <Typography variant="h6" fontWeight={600}>
+                      Investor Capital Accounts &mdash; {capitalAccountsData.fund.name}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Total Fund NAV: {fmtCurrency(capitalAccountsData.totals.endingNav, capitalAccountsData.fund.currency)}
+                    </Typography>
+                  </Box>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Investor</TableCell>
+                          <TableCell>Class</TableCell>
+                          <TableCell align="right">Commitment</TableCell>
+                          <TableCell align="right">Ownership</TableCell>
+                          <TableCell align="right">Paid-In</TableCell>
+                          <TableCell align="right">Distributions</TableCell>
+                          <TableCell align="right">Ending NAV</TableCell>
+                          <TableCell align="right">TVPI</TableCell>
+                          <TableCell align="right">Actions</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {capitalAccountsData.statements.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary' }}>
+                              No investors committed to this fund
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          capitalAccountsData.statements.map((stmt) => (
+                            <TableRow key={stmt.investor.id} hover>
+                              <TableCell sx={{ fontWeight: 500 }}>{stmt.investor.name}</TableCell>
+                              <TableCell>{stmt.investor.investorClass}</TableCell>
+                              <TableCell align="right">{fmtCurrency(stmt.ownership.commitmentAmount, stmt.fund.currency)}</TableCell>
+                              <TableCell align="right">{Number(stmt.ownership.ownershipPercentage).toFixed(2)}%</TableCell>
+                              <TableCell align="right">{fmtCurrency(stmt.endingPosition.cumulativePaidIn, stmt.fund.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(stmt.endingPosition.cumulativeDistributions, stmt.fund.currency)}</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                {fmtCurrency(stmt.endingPosition.endingCapitalAccount, stmt.fund.currency)}
+                              </TableCell>
+                              <TableCell align="right">{fmtMultiple(stmt.metrics.tvpi)}</TableCell>
+                              <TableCell align="right">
+                                <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1 }}>
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    onClick={() => setSelectedInvestorId(String(stmt.investor.id))}
+                                  >
+                                    View Statement
+                                  </Button>
+                                  <Button
+                                    size="small"
+                                    variant="text"
+                                    startIcon={<PdfIcon />}
+                                    onClick={() => handleQuickPdf(stmt)}
+                                  >
+                                    PDF
+                                  </Button>
+                                </Box>
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            )
+          )}
+
+          {/* 3. CAPITAL ACTIVITIES TAB */}
+          {tab === 'capital-activities' && activitiesData && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Activity Amount</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(activitiesData.summary.totalAmount, currentFundCurrency)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {activitiesData.summary.activityCount} events
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Paid / Settled</Typography>
+                      <Typography variant="h6" fontWeight={700} color="success.main">
+                        {fmtCurrency(activitiesData.summary.paidAmount, currentFundCurrency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 4 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Outstanding</Typography>
+                      <Typography variant="h6" fontWeight={700} color="warning.main">
+                        {fmtCurrency(activitiesData.summary.outstandingAmount, currentFundCurrency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              <Card>
+                <CardContent>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Event #</TableCell>
+                          <TableCell>Fund</TableCell>
+                          <TableCell>Type</TableCell>
+                          <TableCell>Date</TableCell>
+                          <TableCell>Description</TableCell>
+                          <TableCell>Status</TableCell>
+                          <TableCell align="right">Total</TableCell>
+                          <TableCell align="right">Paid</TableCell>
+                          <TableCell align="right">Outstanding</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {activitiesData.activities.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary' }}>
+                              No capital activities match the current filters
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          activitiesData.activities.map((a: any) => (
+                            <TableRow key={a.id} hover>
+                              <TableCell sx={{ fontWeight: 500 }}>{a.eventNumber}</TableCell>
+                              <TableCell>{a.fundName}</TableCell>
+                              <TableCell>{a.eventType.replace('_', ' ')}</TableCell>
+                              <TableCell>{a.eventDate}</TableCell>
+                              <TableCell>{a.description}</TableCell>
+                              <TableCell>
+                                <Chip size="small" label={a.status} color={a.status === 'completed' ? 'success' : a.status === 'approved' ? 'info' : 'default'} />
+                              </TableCell>
+                              <TableCell align="right">{fmtCurrency(a.totalAmount, a.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(a.paidAmount, a.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(a.outstandingAmount, a.currency)}</TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            </Box>
+          )}
+
+          {/* 4. COMMITMENTS TAB */}
+          {tab === 'commitments' && commitmentsData && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Commitments</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(commitmentsData.summary.totalCommitments, currentFundCurrency)}
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary">
+                        {commitmentsData.summary.commitmentCount} commitments
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Paid-In</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(commitmentsData.summary.totalPaidIn, currentFundCurrency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Unfunded</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(commitmentsData.summary.totalUnfunded, currentFundCurrency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Distributed</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(commitmentsData.summary.totalDistributed, currentFundCurrency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              <Card>
+                <CardContent>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Fund</TableCell>
+                          <TableCell>Investor</TableCell>
+                          <TableCell>Class</TableCell>
+                          <TableCell>Status</TableCell>
+                          <TableCell align="right">Commitment</TableCell>
+                          <TableCell align="right">Ownership</TableCell>
+                          <TableCell align="right">Paid-In</TableCell>
+                          <TableCell align="right">Unfunded</TableCell>
+                          <TableCell align="right">Distributed</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {commitmentsData.commitments.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={9} align="center" sx={{ color: 'text.secondary' }}>
+                              No commitments found
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          commitmentsData.commitments.map((c: any) => (
+                            <TableRow key={c.id} hover>
+                              <TableCell>{c.fundName}</TableCell>
+                              <TableCell sx={{ fontWeight: 500 }}>{c.investorName}</TableCell>
+                              <TableCell>{c.investorClass}</TableCell>
+                              <TableCell>
+                                <Chip size="small" label={c.status} color={c.status === 'active' ? 'success' : 'default'} />
+                              </TableCell>
+                              <TableCell align="right">{fmtCurrency(c.commitmentAmount, currentFundCurrency)}</TableCell>
+                              <TableCell align="right">{Number(c.ownershipPercentage).toFixed(2)}%</TableCell>
+                              <TableCell align="right">{fmtCurrency(c.paidIn, currentFundCurrency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(c.unfundedCommitment, currentFundCurrency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(c.distributed, currentFundCurrency)}</TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            </Box>
+          )}
+
+          {/* 5. FEE SCHEDULE TAB */}
+          {tab === 'fees' && feesData && (
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <Grid container spacing={2}>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Gross Fees</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(feesData.summary.totalGrossFees, feesData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Total Net Fees</Typography>
+                      <Typography variant="h6" fontWeight={700}>
+                        {fmtCurrency(feesData.summary.totalNetFees, feesData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Paid Fees</Typography>
+                      <Typography variant="h6" fontWeight={700} color="success.main">
+                        {fmtCurrency(feesData.summary.totalPaidFees, feesData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+                <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+                  <Card>
+                    <CardContent>
+                      <Typography variant="caption" color="text.secondary">Outstanding Fees</Typography>
+                      <Typography variant="h6" fontWeight={700} color="warning.main">
+                        {fmtCurrency(feesData.summary.totalOutstandingFees, feesData.fund.currency)}
+                      </Typography>
+                    </CardContent>
+                  </Card>
+                </Grid>
+              </Grid>
+
+              <Card>
+                <CardContent>
+                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1.5 }}>
+                    Fee Calculations
+                  </Typography>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Period</TableCell>
+                          <TableCell>Type</TableCell>
+                          <TableCell>Basis</TableCell>
+                          <TableCell align="right">Basis Amount</TableCell>
+                          <TableCell align="right">Rate</TableCell>
+                          <TableCell align="right">Net Fee</TableCell>
+                          <TableCell align="right">Paid</TableCell>
+                          <TableCell>Status</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {feesData.calculations.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={8} align="center" sx={{ color: 'text.secondary' }}>
+                              No fee calculations recorded for this fund
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          feesData.calculations.map((f: any) => (
+                            <TableRow key={f.id} hover>
+                              <TableCell>{f.periodStartDate} to {f.periodEndDate}</TableCell>
+                              <TableCell>{f.feeType}</TableCell>
+                              <TableCell>{f.basis}</TableCell>
+                              <TableCell align="right">{fmtCurrency(f.basisAmount, feesData.fund.currency)}</TableCell>
+                              <TableCell align="right">{(Number(f.feeRate) * 100).toFixed(2)}%</TableCell>
+                              <TableCell align="right" sx={{ fontWeight: 600 }}>
+                                {fmtCurrency(f.netFeeAmount, feesData.fund.currency)}
+                              </TableCell>
+                              <TableCell align="right">{fmtCurrency(f.paidAmount, feesData.fund.currency)}</TableCell>
+                              <TableCell>
+                                <Chip size="small" label={f.status} color={f.status === 'paid' ? 'success' : f.status === 'billed' ? 'info' : 'default'} />
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardContent>
+                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1.5 }}>
+                    Investor Fee Charges ({feesData.investorCharges.length})
+                  </Typography>
+                  <TableContainer component={Paper} variant="outlined">
+                    <Table size="small">
+                      <TableHead>
+                        <TableRow>
+                          <TableCell>Investor</TableCell>
+                          <TableCell>Period</TableCell>
+                          <TableCell>Charge Date</TableCell>
+                          <TableCell align="right">Charged</TableCell>
+                          <TableCell align="right">Paid</TableCell>
+                          <TableCell align="right">Remaining</TableCell>
+                          <TableCell>Status</TableCell>
+                        </TableRow>
+                      </TableHead>
+                      <TableBody>
+                        {feesData.investorCharges.length === 0 ? (
+                          <TableRow>
+                            <TableCell colSpan={7} align="center" sx={{ color: 'text.secondary' }}>
+                              No investor fee charges recorded
+                            </TableCell>
+                          </TableRow>
+                        ) : (
+                          feesData.investorCharges.map((ch: any) => (
+                            <TableRow key={ch.chargeId} hover>
+                              <TableCell sx={{ fontWeight: 500 }}>{ch.investorName}</TableCell>
+                              <TableCell>{ch.periodStartDate} to {ch.periodEndDate}</TableCell>
+                              <TableCell>{ch.chargeDate}</TableCell>
+                              <TableCell align="right">{fmtCurrency(ch.chargeAmount, feesData.fund.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(ch.paidAmount, feesData.fund.currency)}</TableCell>
+                              <TableCell align="right">{fmtCurrency(ch.remainingAmount, feesData.fund.currency)}</TableCell>
+                              <TableCell>
+                                <Chip size="small" label={ch.status} color={ch.status === 'paid' ? 'success' : 'default'} />
+                              </TableCell>
+                            </TableRow>
+                          ))
+                        )}
+                      </TableBody>
+                    </Table>
+                  </TableContainer>
+                </CardContent>
+              </Card>
+            </Box>
+          )}
+        </>
       )}
-    </div>
+    </Box>
   );
 };
 

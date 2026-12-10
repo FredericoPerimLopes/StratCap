@@ -1,8 +1,12 @@
-import { Model, DataTypes, Optional } from 'sequelize';
+import { Model, DataTypes, Op, Optional } from 'sequelize';
 import sequelize from '../db/database';
 
 export interface GLAccountAttributes {
   id: number;
+  /** The fund whose books the account belongs to. Null is an account shared by every fund. */
+  fundId?: number | null;
+  /** Set on the starter accounts that automatic postings use, e.g. `cash`. */
+  systemKey?: string | null;
   accountNumber: string;
   accountName: string;
   accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
@@ -23,6 +27,8 @@ interface GLAccountCreationAttributes extends Optional<GLAccountAttributes, 'id'
 
 export class GLAccount extends Model<GLAccountAttributes, GLAccountCreationAttributes> implements GLAccountAttributes {
   public declare id: number;
+  public declare fundId?: number | null;
+  public declare systemKey?: string | null;
   public declare accountNumber: string;
   public declare accountName: string;
   public declare accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
@@ -78,10 +84,21 @@ GLAccount.init(
       autoIncrement: true,
       primaryKey: true,
     },
+    fundId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'Funds',
+        key: 'id',
+      },
+    },
+    systemKey: {
+      type: DataTypes.STRING(40),
+      allowNull: true,
+    },
     accountNumber: {
       type: DataTypes.STRING(20),
       allowNull: false,
-      unique: true,
       validate: {
         notEmpty: true,
       },
@@ -156,10 +173,10 @@ GLAccount.init(
     tableName: 'GLAccounts',
     timestamps: true,
     indexes: [
-      {
-        fields: ['account_number'],
-        unique: true,
-      },
+      // An account number is unique within a fund's books, and among the shared accounts.
+      { name: 'gl_accounts_fund_number', fields: ['fund_id', 'account_number'], unique: true, where: { fund_id: { [Op.ne]: null } } },
+      { name: 'gl_accounts_shared_number', fields: ['account_number'], unique: true, where: { fund_id: null } },
+      { name: 'gl_accounts_fund_system_key', fields: ['fund_id', 'system_key'], unique: true, where: { system_key: { [Op.ne]: null } } },
       {
         fields: ['account_type'],
       },

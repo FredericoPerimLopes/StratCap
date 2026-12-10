@@ -8,8 +8,9 @@ A user runs a distribution waterfall for a fund at `/waterfall` (or the API), an
 - `waterfall-approve`: `POST /api/waterfall/:id/approve`, and the page's Approve button.
 - `waterfall-hypothetical`: `POST /api/waterfall/hypothetical`.
 - `scenarios`: `POST /api/scenarios/run`, the saved scenarios under `/api/scenarios`, and the `/scenarios` page.
-- `waterfall-preferred-return` and `waterfall-carried-interest`: `POST /api/waterfall/preferred-return/calculate` and `/carried-interest/calculate`. Pure math, not used by the fund waterfall.
-- `fee-carried-interest`: `POST /api/fees/funds/:id/carried-interest/calculate` (fund data).
+- `waterfall-distribution`: `POST /api/waterfall/:id/distribution` turns an approved calculation into a draft distribution with one allocation per investor; the page shows **Create distribution**, then **View distribution**. Refused (`409`) when the calculation already has a live distribution or the fund's history changed since it ran.
+- `waterfall-preferred-return`: `POST /api/waterfall/preferred-return/calculate`. Pure math, not used by the fund waterfall.
+- `fee-carried-interest`: `POST /api/fees/funds/:id/carried-interest/calculate` runs this same engine on the fund's history (plus a proposed distribution with `onDistribution`), so its carry equals the GP's catch-up plus carry split here.
 
 ## How the fund waterfall reads a fund
 
@@ -67,7 +68,7 @@ Preconditions: launched, `seed "$RUN" --paid`, signed in. That approves and pays
 ## Gotchas
 
 - Funds are edited with `PATCH /api/funds/:id`. `PUT` answers 404.
-- Approving a capital call or a distribution answers `200` with a `warnings` list when notices cannot be sent. A fresh run has no notification template and no API creates one, so expect `1 investor notice not sent: ...`.
+- Approving a capital call or a distribution answers `200` with a `warnings` list when notices cannot be sent. A fresh run has no SMTP server and the seed's investors have no contact email, so expect `1 investor notice not sent because the investor has no contact email: ...` (see [notices.md](notices.md)).
 - `paidAmount` on `PUT /api/capital-allocations/:id/payment` is the total paid to date, not an instalment. A total that is not larger than the recorded one answers 400.
 - `POST /api/capital-activities/distributions` takes `totalDistributionAmount` and a `distributionBreakdown` with `returnOfCapital`, `gain`, `carriedInterest`, `managementFees`, `otherFees` and `expenses`.
 - Rates are fractions everywhere: `0.2` is 20% carry, `0.08` is an 8% hurdle.

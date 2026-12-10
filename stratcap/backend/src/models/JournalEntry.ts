@@ -1,4 +1,4 @@
-import { Model, DataTypes, Optional } from 'sequelize';
+import { Model, DataTypes, Op, Optional } from 'sequelize';
 import { Decimal } from 'decimal.js';
 import sequelize from '../db/database';
 import { GLAccount } from './GLAccount';
@@ -9,14 +9,23 @@ export interface JournalEntryAttributes {
   entryDate: Date;
   description: string;
   reference?: string;
-  sourceType: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
+  /**
+   * Where the entry came from: `manual`, `adjustment` (a reversal made in the journal), `closing`,
+   * `import`, or the kind of record an automatic posting was made for (`capital_activity`,
+   * `capital_allocation`, `distribution_allocation`, `fee_calculation`, `investment`,
+   * `investment_event`, `credit_drawdown`, `credit_paydown`, `credit_facility`).
+   */
+  sourceType: string;
   sourceId?: string;
+  /** What happened to the source record. Source type, id and event name one automatic posting. */
+  sourceEvent?: string | null;
   status: 'draft' | 'posted' | 'reversed';
   reversalId?: number;
   totalDebitAmount: string; // Stored as string for Decimal precision
   totalCreditAmount: string;
   fundId?: number;
-  createdBy: number;
+  /** Null when the system posted it. */
+  createdBy?: number | null;
   postedBy?: number;
   postedAt?: Date;
   reversedBy?: number;
@@ -35,14 +44,15 @@ export class JournalEntry extends Model<JournalEntryAttributes, JournalEntryCrea
   public declare entryDate: Date;
   public declare description: string;
   public declare reference?: string;
-  public declare sourceType: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
+  public declare sourceType: string;
   public declare sourceId?: string;
+  public declare sourceEvent?: string | null;
   public declare status: 'draft' | 'posted' | 'reversed';
   public declare reversalId?: number;
   public declare totalDebitAmount: string;
   public declare totalCreditAmount: string;
   public declare fundId?: number;
-  public declare createdBy: number;
+  public declare createdBy?: number | null;
   public declare postedBy?: number;
   public declare postedAt?: Date;
   public declare reversedBy?: number;
@@ -94,16 +104,6 @@ export class JournalEntry extends Model<JournalEntryAttributes, JournalEntryCrea
    */
   public canReverse(): boolean {
     return this.status === 'posted' && !this.reversalId;
-  }
-
-  /**
-   * Generate entry number
-   */
-  public static generateEntryNumber(date: Date): string {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const timestamp = Date.now().toString().slice(-6);
-    return `JE${year}${month}-${timestamp}`;
   }
 }
 
@@ -214,10 +214,15 @@ JournalEntry.init(
       allowNull: true,
     },
     sourceType: {
-      type: DataTypes.ENUM('manual', 'automated', 'import', 'closing', 'adjustment'),
+      type: DataTypes.STRING(40),
       allowNull: false,
+      defaultValue: 'manual',
     },
     sourceId: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+    },
+    sourceEvent: {
       type: DataTypes.STRING(100),
       allowNull: true,
     },
@@ -266,7 +271,7 @@ JournalEntry.init(
     },
     createdBy: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
       references: {
         model: 'Users',
         key: 'id',
@@ -321,7 +326,14 @@ JournalEntry.init(
         fields: ['status'],
       },
       {
-        fields: ['source_type'],
+        fields: ['source_type', 'source_id'],
+      },
+      // One live entry per business event, so a retried posting cannot post twice.
+      {
+        name: 'journal_entries_source_event',
+        fields: ['source_type', 'source_id', 'source_event'],
+        unique: true,
+        where: { source_event: { [Op.ne]: null }, status: { [Op.ne]: 'reversed' } },
       },
       {
         fields: ['fund_id'],
@@ -452,7 +464,8 @@ JournalEntryLineItem.belongsTo(GLAccount, { foreignKey: 'glAccountId', as: 'glAc
 GLAccount.hasMany(JournalEntryLineItem, { foreignKey: 'glAccountId', as: 'lineItems' });
 
 // Self-referencing association for reversals
-JournalEntry.belongsTo(JournalEntry, { as: 'originalEntry', foreignKey: 'reversalId' });
-JournalEntry.hasOne(JournalEntry, { as: 'reversalEntry', foreignKey: 'reversalId' });
+// `reversalId` sits on the reversed entry and points at the entry that mirrors it.
+JournalEntry.belongsTo(JournalEntry, { as: 'reversalEntry', foreignKey: 'reversalId' });
+JournalEntry.hasOne(JournalEntry, { as: 'originalEntry', foreignKey: 'reversalId' });
 
 export default { JournalEntry, JournalEntryLineItem };

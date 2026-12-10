@@ -18,6 +18,7 @@ interface CapitalActivityAttributes {
   purpose?: string;
   notices?: Record<string, any>;
   calculations?: Record<string, any>;
+  createdBy?: number | null;
   approvedBy?: number;
   approvedAt?: Date;
   completedAt?: Date;
@@ -46,6 +47,7 @@ class CapitalActivity extends Model<CapitalActivityAttributes, CapitalActivityCr
   public declare purpose?: string;
   public declare notices?: Record<string, any>;
   public declare calculations?: Record<string, any>;
+  public declare createdBy?: number | null;
   public declare approvedBy?: number;
   public declare approvedAt?: Date;
   public declare completedAt?: Date;
@@ -173,6 +175,14 @@ CapitalActivity.init(
       type: DataTypes.JSONB,
       allowNull: true,
     },
+    createdBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'Users',
+        key: 'id',
+      },
+    },
     approvedBy: {
       type: DataTypes.INTEGER,
       allowNull: true,
@@ -203,6 +213,15 @@ CapitalActivity.init(
     sequelize,
     modelName: 'CapitalActivity',
     tableName: 'CapitalActivities',
+    hooks: {
+      // Every service that creates an activity notes its creator in metadata; the column takes it from there.
+      beforeCreate: (activity: CapitalActivity) => {
+        const noted = Number(activity.metadata?.createdBy);
+        if (activity.createdBy == null && Number.isInteger(noted) && noted > 0) {
+          activity.createdBy = noted;
+        }
+      },
+    },
     indexes: [
       {
         fields: ['fund_id'],

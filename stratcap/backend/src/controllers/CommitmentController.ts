@@ -4,6 +4,7 @@ import { Commitment, Fund, InvestorEntity, InvestorClass, Transaction, CapitalAc
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import CommitmentWorkflowService from '../services/CommitmentWorkflowService';
+import commitmentService, { capitalAllocated } from '../services/CommitmentService';
 
 export class CommitmentController {
   private commitmentWorkflowService: CommitmentWorkflowService;
@@ -11,65 +12,10 @@ export class CommitmentController {
   constructor() {
     this.commitmentWorkflowService = new CommitmentWorkflowService();
   }
+  // The routes replace req.body with the validated fields, so nothing else reaches the model.
   async createCommitment(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const {
-        fundId,
-        investorEntityId,
-        investorClassId,
-        commitmentAmount,
-        commitmentDate,
-        closingId,
-        sideLetterTerms,
-        feeOverrides,
-        notes,
-        metadata
-      } = req.body;
-
-      // Validate that the fund exists
-      const fund = await Fund.findByPk(fundId);
-      if (!fund) {
-        throw new AppError('Fund not found', 404);
-      }
-
-      // Validate that the investor exists
-      const investor = await InvestorEntity.findByPk(investorEntityId);
-      if (!investor) {
-        throw new AppError('Investor not found', 404);
-      }
-
-      // Validate that the investor class exists and belongs to the fund
-      const investorClass = await InvestorClass.findOne({
-        where: { 
-          id: investorClassId,
-          fundId: fundId
-        }
-      });
-      if (!investorClass) {
-        throw new AppError('Investor class not found for this fund', 404);
-      }
-
-      // Calculate initial unfunded commitment
-      const unfundedCommitment = commitmentAmount;
-
-      const commitment = await Commitment.create({
-        fundId,
-        investorEntityId,
-        investorClassId,
-        commitmentAmount,
-        commitmentDate,
-        closingId,
-        status: 'active',
-        sideLetterTerms,
-        feeOverrides,
-        capitalCalled: '0',
-        capitalReturned: '0',
-        unfundedCommitment,
-        preferredReturn: '0',
-        carriedInterest: '0',
-        notes,
-        metadata
-      });
+      const commitment = await commitmentService.create(req.body);
 
       const createdCommitment = await Commitment.findByPk(commitment.id, {
         include: [
@@ -158,10 +104,17 @@ export class CommitmentController {
         offset
       });
 
+      // capitalCalled only moves when a payment is recorded, so it is the paid-in figure.
+      // calledAmount is what approved capital calls have asked this commitment for.
+      const called = await capitalAllocated(rows.map((row) => row.id), true);
+
       res.status(200).json({
         success: true,
         data: {
-          commitments: rows,
+          commitments: rows.map((row) => ({
+            ...row.toJSON(),
+            calledAmount: (called.get(row.id)?.toFixed(2)) ?? '0.00',
+          })),
           pagination: {
             currentPage: Number(page),
             totalPages: Math.ceil(count / Number(limit)),
@@ -218,23 +171,8 @@ export class CommitmentController {
   async updateCommitment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      
-      const commitment = await Commitment.findByPk(id);
-      if (!commitment) {
-        throw new AppError('Commitment not found', 404);
-      }
 
-      // Don't allow updating critical financial fields directly
-      const { 
-        capitalCalled, 
-        capitalReturned, 
-        unfundedCommitment, 
-        preferredReturn, 
-        carriedInterest,
-        ...updateData 
-      } = req.body;
-
-      await commitment.update(updateData);
+      await commitmentService.update(Number(id), req.body);
 
       const updatedCommitment = await Commitment.findByPk(id, {
         include: [
@@ -266,24 +204,8 @@ export class CommitmentController {
     try {
       const { id } = req.params;
       const { status, reason } = req.body;
-      
-      if (!['pending', 'active', 'suspended', 'terminated'].includes(status)) {
-        throw new AppError('Invalid commitment status', 400);
-      }
 
-      const commitment = await Commitment.findByPk(id);
-      if (!commitment) {
-        throw new AppError('Commitment not found', 404);
-      }
-
-      const updateData: any = { status };
-      if (reason) {
-        updateData.notes = commitment.notes ? 
-          `${commitment.notes}\n\nStatus change to ${status}: ${reason}` : 
-          `Status change to ${status}: ${reason}`;
-      }
-
-      await commitment.update(updateData);
+      const commitment = await commitmentService.update(Number(id), { status, reason });
 
       res.status(200).json({
         success: true,
@@ -454,22 +376,13 @@ export class CommitmentController {
     }
   }
 
-  async recalculateCommitment(req: Request, res: Response, next: NextFunction): Promise<void> {
+  // The handlers below use `this`, and the routes pass them on their own, so they are arrow properties.
+  recalculateCommitment = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
-      const userId = (req as any).user?.id;
-      const { reason } = req.body;
-      
-      if (!userId) {
-        throw new AppError('User not authenticated', 401);
-      }
+      const { reason } = req.body ?? {};
 
-      const recalculation = await this.commitmentWorkflowService.recalculateCommitment(
-        parseInt(id),
-        'nav_update',
-        userId,
-        reason
-      );
+      const recalculation = await commitmentService.recalculate(Number(id), reason);
 
       res.status(200).json({
         success: true,
@@ -479,9 +392,9 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 
-  async generateCommitmentAnalytics(req: Request, res: Response, next: NextFunction): Promise<void> {
+  generateCommitmentAnalytics = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
       
@@ -494,9 +407,9 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 
-  async updateSideLetterTerms(req: Request, res: Response, next: NextFunction): Promise<void> {
+  updateSideLetterTerms = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { id } = req.params;
       const { terms } = req.body;
@@ -524,9 +437,9 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 
-  async bulkRecalculateCommitments(req: Request, res: Response, next: NextFunction): Promise<void> {
+  bulkRecalculateCommitments = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundId } = req.params;
       const { commitmentIds, recalculationType = 'nav_update' } = req.body;
@@ -557,9 +470,9 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 
-  async getCommitmentsRequiringAttention(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getCommitmentsRequiringAttention = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundId } = req.query;
       
@@ -574,9 +487,9 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 
-  async getCommitmentWorkflowSteps(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  getCommitmentWorkflowSteps = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const steps = this.commitmentWorkflowService.getCommitmentWorkflowSteps();
 
@@ -587,7 +500,7 @@ export class CommitmentController {
     } catch (error) {
       next(error);
     }
-  }
+  };
 }
 
 export default new CommitmentController();

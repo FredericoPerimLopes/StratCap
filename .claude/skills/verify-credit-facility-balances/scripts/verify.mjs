@@ -99,7 +99,9 @@ function tlc(spec, cfg, workers) {
   writeFileSync(join(dir, 'tlc.out'), text);
   const broken = text.match(/Error: Invariant (\w+) is violated/)?.[1];
   if (broken) return { broken, text, file: join(dir, 'tlc.out') };
-  if (/Model checking completed\. No error has been found/.test(text)) return { states: text.match(/([\d,]+) distinct states found/)?.[1] };
+  // The total is the line that leaves nothing queued. Progress lines also count distinct states.
+  const total = text.match(/([\d,]+) distinct states found, 0 states left on queue/)?.[1];
+  if (total && /Model checking completed\. No error has been found/.test(text)) return { states: Number(total.replace(/,/g, '')).toLocaleString('en-US') };
   die(2, `TLC did not finish (see ${join(dir, 'tlc.out')}):\n${text.split('\n').filter((l) => /Error|error|Exception/.test(l)).slice(0, 12).join('\n')}`);
 }
 

@@ -26,6 +26,11 @@ export interface Fund {
   carriedInterestRate: string;
   preferredReturnRate: string;
   investmentPeriodEnd?: Date | string;
+  /** Management fee after the investment period: rate (a fraction) and what it is charged on. */
+  postPeriodFeeRate?: string | null;
+  postPeriodFeeBasis?: 'commitments' | 'invested_capital' | 'nav' | null;
+  feesOutsideCommitment?: boolean;
+  preferredReturnDateBasis?: 'payment_date' | 'call_date';
   termEnd?: Date | string;
   extensionPeriods?: number;
   extensionLength?: number;

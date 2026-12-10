@@ -5,8 +5,9 @@ import Commitment from '../models/Commitment';
 import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
-import NotificationService from './NotificationService';
+import noticeService from './NoticeService';
 import { AppError } from '../middleware/errorHandler';
+import { distributionApproved } from './ledgerPosting';
 import sequelize from '../db/database';
 
 export interface DistributionRequest {
@@ -53,12 +54,6 @@ export interface DistributionResult {
 }
 
 class DistributionService {
-  private notificationService: NotificationService;
-
-  constructor() {
-    this.notificationService = new NotificationService();
-  }
-
   /**
    * Create a new distribution with waterfall calculations
    */
@@ -354,56 +349,11 @@ class DistributionService {
         { status: 'approved' },
         { where: { capitalActivityId, status: 'pending' }, transaction }
       );
+      await distributionApproved(activity, transaction);
       return activity;
     });
 
-    const allocations = await DistributionAllocation.findAll({ where: { capitalActivityId } });
-    return this.notificationService.sendEach(allocations, (allocation) =>
-      this.notificationService.sendDistributionNotification(allocation, capitalActivity)
-    );
-  }
-
-  /**
-   * Process distribution payments
-   */
-  async processDistributionPayments(
-    capitalActivityId: number,
-    paymentDate: Date
-  ): Promise<void> {
-    const allocations = await DistributionAllocation.findAll({
-      where: { 
-        capitalActivityId,
-        status: 'approved'
-      },
-    });
-
-    for (const allocation of allocations) {
-      await allocation.update({
-        status: 'paid',
-        paymentDate,
-      });
-
-      // Update commitment balances
-      const commitment = await Commitment.findByPk(allocation.commitmentId);
-      if (commitment) {
-        const currentCapitalReturned = new Decimal(commitment.capitalReturned);
-        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital));
-        
-        await commitment.update({
-          capitalReturned: newCapitalReturned.toString(),
-          lastUpdated: new Date(),
-        });
-      }
-    }
-
-    // Update capital activity status
-    await CapitalActivity.update(
-      { 
-        status: 'completed',
-        completedAt: new Date(),
-      },
-      { where: { id: capitalActivityId } }
-    );
+    return noticeService.queueForApproval(capitalActivity, approvedBy);
   }
 
   /**

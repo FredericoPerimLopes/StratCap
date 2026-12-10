@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import CapitalActivityController from '../controllers/CapitalActivityController';
 import { protect } from '../middleware/auth';
+import { requireRole } from '../middleware/access';
+import { secondApprover } from '../middleware/fourEyes';
 const router = Router();
 const capitalActivityController = new CapitalActivityController();
 
@@ -23,6 +25,8 @@ const createCapitalCallValidation = [
   body('customAllocations.*.amount').optional().isDecimal({ decimal_digits: '0,2' }),
   body('includeClasses').optional().isArray(),
   body('excludeInvestors').optional().isArray(),
+  body('feeCalculationIds').optional().isArray(),
+  body('feeCalculationIds.*').optional().isInt({ min: 1 }),
 ];
 
 const createDistributionValidation = [
@@ -45,6 +49,7 @@ const createDistributionValidation = [
 
 const updatePaymentValidation = [
   body('paidAmount').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid paid amount is required'),
+  body('amountReceived').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid amount received is required'),
   body('paymentDate').optional().isISO8601().withMessage('Valid payment date is required'),
   body('paidDate').optional().isISO8601().withMessage('Valid paid date is required'),
   body('notes').optional().isString(),
@@ -128,6 +133,8 @@ router.post(
 router.put(
   '/capital-activities/:id/approve',
   protect,
+  requireRole('manager'),
+  secondApprover('capitalActivity'),
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -139,6 +146,7 @@ router.put(
  */
 router.put(
   '/capital-activities/:id/cancel',
+  requireRole('manager'),
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('reason').optional().isString(),
@@ -159,7 +167,7 @@ router.put(
 
 /**
  * @route PUT /api/capital-allocations/:allocationId/payment
- * @desc Update capital allocation payment
+ * @desc Record a capital call payment: amountReceived (this payment) or paidAmount (total to date)
  * @access Private
  */
 router.put(
@@ -205,20 +213,6 @@ router.get(
   '/capital-activities/:id/distribution-summary',
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getDistributionSummary.bind(capitalActivityController)
-);
-
-/**
- * @route POST /api/capital-activities/:id/process-distribution-payments
- * @desc Process distribution payments
- * @access Private
- */
-router.post(
-  '/capital-activities/:id/process-distribution-payments',
-  [
-    param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
-    body('paymentDate').isISO8601().withMessage('Valid payment date is required'),
-  ],
-  capitalActivityController.processDistributionPayments.bind(capitalActivityController)
 );
 
 /**
@@ -332,6 +326,7 @@ router.post(
 router.post(
   '/capital-activities/:id/complete',
   protect,
+  requireRole('manager'),
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.completeCapitalActivity.bind(capitalActivityController)
 );
@@ -344,6 +339,8 @@ router.post(
 router.post(
   '/capital-activities/:id/approve',
   protect,
+  requireRole('manager'),
+  secondApprover('capitalActivity'),
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -357,6 +354,7 @@ router.post(
 router.delete(
   '/capital-activities/:id',
   protect,
+  requireRole('manager'),
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.deleteCapitalActivity.bind(capitalActivityController)
 );

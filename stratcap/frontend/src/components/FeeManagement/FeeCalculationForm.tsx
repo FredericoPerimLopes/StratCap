@@ -12,12 +12,17 @@ import {
 } from '@heroicons/react/24/outline';
 import { fundAPI, feeAPI } from '../../services/api';
 import CalculationTrail, { CalculationTrailData } from './CalculationTrail';
+import FeeCalculationDetail, { stepDownText } from './FeeCalculationDetail';
 
 interface Fund {
   id: number;
   name: string;
   managementFeeRate: string;
   carriedInterestRate: string;
+  investmentPeriodEnd?: string | null;
+  postPeriodFeeRate?: string | null;
+  postPeriodFeeBasis?: string | null;
+  feesOutsideCommitment?: boolean;
 }
 
 interface FeeResult {
@@ -264,8 +269,8 @@ const FeeCalculationForm: React.FC = () => {
                       className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
                     >
                       <option value="commitments">Committed Capital (commitments dated on or before the period end)</option>
-                      <option value="nav">Net Asset Value (needs a basis snapshot)</option>
-                      <option value="invested_capital">Invested Capital (needs a basis snapshot)</option>
+                      <option value="nav">Net Asset Value (a basis snapshot, or the recorded portfolio value)</option>
+                      <option value="invested_capital">Invested Capital (a basis snapshot, or the cost of investments still held)</option>
                       <option value="custom">Custom Basis Amount</option>
                     </select>
                     {basisType === 'custom' && (
@@ -352,7 +357,9 @@ const FeeCalculationForm: React.FC = () => {
                     className="h-4 w-4 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500"
                   />
                   <label htmlFor="isAccrual" className="ml-2 text-sm font-medium text-gray-700">
-                    This is an accrual calculation
+                    {feeType === 'carried_interest'
+                      ? 'Accrue at value: carry if the fund sold its recorded portfolio on the as-of date'
+                      : 'This is an accrual calculation (an estimate; it cannot be billed)'}
                   </label>
                 </div>
               </div>
@@ -403,7 +410,9 @@ const FeeCalculationForm: React.FC = () => {
                 </button>
               </div>
               <div className="px-6 py-4">
-                <CalculationTrail trail={result.calculation.metadata?.trail as CalculationTrailData} />
+                {feeType === 'management'
+                  ? <FeeCalculationDetail calculationId={result.calculationId} />
+                  : <CalculationTrail trail={result.calculation.metadata?.trail as CalculationTrailData} />}
               </div>
             </div>
           )}
@@ -426,6 +435,16 @@ const FeeCalculationForm: React.FC = () => {
                     {(parseFloat(selectedFund.managementFeeRate) * 100).toFixed(2)}%
                   </p>
                 </div>
+                {stepDownText(selectedFund) && (
+                  <div>
+                    <p className="text-sm font-medium text-gray-500">Step-Down</p>
+                    <p className="text-sm text-gray-900">{stepDownText(selectedFund)}</p>
+                  </div>
+                )}
+                <div>
+                  <p className="text-sm font-medium text-gray-500">Fees and Commitment</p>
+                  <p className="text-sm text-gray-900">{selectedFund.feesOutsideCommitment ? 'Outside commitment' : 'Inside commitment'}</p>
+                </div>
                 <div>
                   <p className="text-sm font-medium text-gray-500">Carried Interest Rate</p>
                   <p className="text-sm text-gray-900">
@@ -446,6 +465,8 @@ const FeeCalculationForm: React.FC = () => {
                   <ul className="list-disc list-inside space-y-1">
                     <li>The API calculates from the fund&apos;s own rates; you do not type a rate</li>
                     <li>Day count is actual/365, inclusive of both period dates</li>
+                    <li>A period that straddles the end of the investment period is split by days at the step-down terms</li>
+                    <li>The net fee is shared between investors to the cent; post it, then bill it in a capital call</li>
                     <li>Rates are fractions: 2% is stored and sent as 0.02</li>
                     <li>Every stored calculation keeps its working, so you can open it later</li>
                   </ul>

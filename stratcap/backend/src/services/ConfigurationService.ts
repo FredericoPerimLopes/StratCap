@@ -21,7 +21,7 @@ export interface ConfigurationRequest {
 }
 
 export interface UserPreferenceRequest {
-  userId: string;
+  userId: number;
   category: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
   preferenceKey: string;
   preferenceValue: any;
@@ -294,7 +294,7 @@ export class ConfigurationService {
   /**
    * Get user preference
    */
-  async getUserPreference(userId: string, preferenceKey: string): Promise<any> {
+  async getUserPreference(userId: number, preferenceKey: string): Promise<any> {
     const preference = await UserPreference.findOne({
       where: { userId, preferenceKey },
     });
@@ -309,7 +309,7 @@ export class ConfigurationService {
   /**
    * Get all user preferences
    */
-  async getUserPreferences(userId: string, category?: string): Promise<Record<string, any>> {
+  async getUserPreferences(userId: number, category?: string): Promise<Record<string, any>> {
     const whereClause: any = { userId };
     if (category) {
       whereClause.category = category;
@@ -332,7 +332,7 @@ export class ConfigurationService {
    * Delete user preference
    */
   async deleteUserPreference(
-    userId: string,
+    userId: number,
     preferenceKey: string,
     transaction?: Transaction
   ): Promise<boolean> {

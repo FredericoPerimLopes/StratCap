@@ -1,9 +1,13 @@
 import { Decimal } from 'decimal.js';
-import { Op } from 'sequelize';
+import { Op, Transaction as DbTransaction } from 'sequelize';
+import sequelize from '../db/database';
 import FeeOffset from '../models/FeeOffset';
 import FeeCalculation from '../models/FeeCalculation';
+import FeeWaiver from '../models/FeeWaiver';
+import { AppError } from '../middleware/errorHandler';
 import Fund from '../models/Fund';
 import Transaction from '../models/Transaction';
+import { rebuildFeeCharges } from './feeInvestorShares';
 
 interface CreateOffsetParams {
   feeCalculationId: number;
@@ -22,6 +26,13 @@ interface OffsetCalculationResult {
 }
 
 class FeeOffsetService {
+  /** A posted or reversed fee is final: an offset may only change a fee that is still calculated. */
+  private static assertOpen(feeCalculation: FeeCalculation): void {
+    if (feeCalculation.status !== 'calculated') {
+      throw new AppError(`Fee calculation ${feeCalculation.id} is ${feeCalculation.status}; offsets can only change a fee that has not been posted`, 409);
+    }
+  }
+
   /**
    * Create a new fee offset
    */
@@ -36,33 +47,37 @@ class FeeOffsetService {
       metadata = {},
     } = params;
 
-    // Validate fee calculation exists
-    const feeCalculation = await FeeCalculation.findByPk(feeCalculationId);
-    if (!feeCalculation) {
-      throw new Error('Fee calculation not found');
-    }
+    return sequelize.transaction(async (transaction) => {
+      // Lock the calculation so an offset cannot be created concurrently with posting.
+      const feeCalculation = await FeeCalculation.findByPk(feeCalculationId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
+      FeeOffsetService.assertOpen(feeCalculation);
 
-    // Validate offset amount doesn't exceed gross fee amount
-    const offsetDecimal = new Decimal(offsetAmount);
-    const grossFeeAmount = feeCalculation.grossFeeAmountDecimal;
-    
-    if (offsetDecimal.greaterThan(grossFeeAmount)) {
-      throw new Error('Offset amount cannot exceed gross fee amount');
-    }
+      // Validate offset amount doesn't exceed gross fee amount
+      const offsetDecimal = new Decimal(offsetAmount);
+      const grossFeeAmount = feeCalculation.grossFeeAmountDecimal;
 
-    // Create the offset record
-    const offset = await FeeOffset.create({
-      feeCalculationId,
-      offsetType,
-      offsetAmount,
-      offsetDate,
-      description,
-      sourceReference,
-      isApproved: false, // Requires approval
-      metadata,
+      if (offsetDecimal.greaterThan(grossFeeAmount)) {
+        throw new AppError('Offset amount cannot exceed gross fee amount', 400);
+      }
+
+      // Create the offset record
+      return FeeOffset.create({
+        feeCalculationId,
+        offsetType,
+        offsetAmount,
+        offsetDate,
+        description,
+        sourceReference,
+        isApproved: false, // Requires approval
+        metadata,
+      }, { transaction });
     });
-
-    return offset;
   }
 
   /**
@@ -119,91 +134,140 @@ class FeeOffsetService {
   /**
    * Apply offsets to fee calculation
    */
-  async applyOffsetsToCalculation(feeCalculationId: number): Promise<OffsetCalculationResult> {
-    const feeCalculation = await FeeCalculation.findByPk(feeCalculationId);
-    if (!feeCalculation) {
-      throw new Error('Fee calculation not found');
-    }
+  async applyOffsetsToCalculation(feeCalculationId: number, outer?: DbTransaction): Promise<OffsetCalculationResult> {
+    return sequelize.transaction({ transaction: outer }, async (transaction) => {
+      const feeCalculation = await FeeCalculation.findByPk(feeCalculationId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
+      FeeOffsetService.assertOpen(feeCalculation);
 
-    // Get all approved offsets for this calculation
-    const appliedOffsets = await FeeOffset.findAll({
-      where: {
-        feeCalculationId,
-        isApproved: true,
-      },
-      order: [['offset_date', 'ASC']],
+      // Get all approved offsets for this calculation
+      const appliedOffsets = await FeeOffset.findAll({
+        where: {
+          feeCalculationId,
+          isApproved: true,
+        },
+        order: [['offset_date', 'ASC']],
+        transaction,
+      });
+
+      // Calculate total offset amount
+      const totalOffsets = appliedOffsets.reduce(
+        (sum, offset) => sum.plus(offset.offsetAmountDecimal),
+        new Decimal(0)
+      );
+
+      // Waivers stay applied: the net fee is the gross less both.
+      const grossFeeAmount = feeCalculation.grossFeeAmountDecimal;
+      const waivers = await FeeWaiver.findAll({
+        where: { feeCalculationId, isApproved: true, isActive: true },
+        transaction,
+      });
+      const totalWaivers = waivers.reduce(
+        (sum, waiver) => sum.plus(waiver.calculateWaiverAmount(grossFeeAmount.toString())),
+        new Decimal(0)
+      );
+      const remainingFeeAmount = grossFeeAmount.minus(totalOffsets).minus(totalWaivers);
+
+      // Update the fee calculation with net amount and rebuild investor fee shares in sync.
+      const netAmount = remainingFeeAmount.isPositive() ? remainingFeeAmount : new Decimal(0);
+      await feeCalculation.update({
+        netFeeAmount: netAmount.toString(),
+        metadata: {
+          ...feeCalculation.metadata,
+          totalOffsets: totalOffsets.toString(),
+          totalWaivers: totalWaivers.toString(),
+          offsetsApplied: appliedOffsets.length,
+          lastOffsetApplication: new Date().toISOString(),
+        },
+      }, { transaction });
+      await rebuildFeeCharges(feeCalculation, transaction);
+
+      return {
+        totalOffsets,
+        appliedOffsets,
+        remainingFeeAmount: netAmount,
+      };
     });
-
-    // Calculate total offset amount
-    const totalOffsets = appliedOffsets.reduce(
-      (sum, offset) => sum.plus(offset.offsetAmountDecimal),
-      new Decimal(0)
-    );
-
-    // Calculate remaining fee amount after offsets
-    const grossFeeAmount = feeCalculation.grossFeeAmountDecimal;
-    const remainingFeeAmount = grossFeeAmount.minus(totalOffsets);
-
-    // Update the fee calculation with net amount
-    const netAmount = remainingFeeAmount.isPositive() ? remainingFeeAmount : new Decimal(0);
-    await feeCalculation.update({
-      netFeeAmount: netAmount.toString(),
-      metadata: {
-        ...feeCalculation.metadata,
-        totalOffsets: totalOffsets.toString(),
-        offsetsApplied: appliedOffsets.length,
-        lastOffsetApplication: new Date().toISOString(),
-      },
-    });
-
-    return {
-      totalOffsets,
-      appliedOffsets,
-      remainingFeeAmount: netAmount,
-    };
   }
 
   /**
    * Approve fee offset
    */
   async approveOffset(offsetId: number, approvedBy: number): Promise<FeeOffset> {
-    const offset = await FeeOffset.findByPk(offsetId);
-    if (!offset) {
-      throw new Error('Fee offset not found');
-    }
+    return sequelize.transaction(async (transaction) => {
+      const found = await FeeOffset.findByPk(offsetId, { transaction });
+      if (!found) {
+        throw new AppError('Fee offset not found', 404);
+      }
 
-    if (offset.isApproved) {
-      throw new Error('Fee offset is already approved');
-    }
+      // Lock the parent FeeCalculation first (matching postFeeCalculation's lock order) so approveOffset and post serialize.
+      const feeCalculation = await FeeCalculation.findByPk(found.feeCalculationId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
+      FeeOffsetService.assertOpen(feeCalculation);
 
-    offset.approve(approvedBy);
-    await offset.save();
+      const offset = (await FeeOffset.findByPk(offsetId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      }))!;
+      if (offset.isApproved) {
+        throw new AppError('Fee offset is already approved', 409);
+      }
 
-    // Reapply offsets to the calculation
-    await this.applyOffsetsToCalculation(offset.feeCalculationId);
+      offset.approve(approvedBy);
+      await offset.save({ transaction });
 
-    return offset;
+      // Reapply offsets and rebuild investor FeeCharges inside the same transaction.
+      await this.applyOffsetsToCalculation(offset.feeCalculationId, transaction);
+
+      return offset;
+    });
   }
 
   /**
    * Reject fee offset
    */
   async rejectOffset(offsetId: number, reason: string): Promise<FeeOffset> {
-    const offset = await FeeOffset.findByPk(offsetId);
-    if (!offset) {
-      throw new Error('Fee offset not found');
-    }
+    return sequelize.transaction(async (transaction) => {
+      const found = await FeeOffset.findByPk(offsetId, { transaction });
+      if (!found) {
+        throw new AppError('Fee offset not found', 404);
+      }
 
-    offset.reject();
-    await offset.update({
-      metadata: {
-        ...offset.metadata,
-        rejectionReason: reason,
-        rejectedAt: new Date().toISOString(),
-      },
+      const feeCalculation = await FeeCalculation.findByPk(found.feeCalculationId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      });
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
+      FeeOffsetService.assertOpen(feeCalculation);
+
+      const offset = (await FeeOffset.findByPk(offsetId, {
+        transaction,
+        lock: transaction.LOCK.UPDATE,
+      }))!;
+
+      offset.reject();
+      await offset.update({
+        metadata: {
+          ...offset.metadata,
+          rejectionReason: reason,
+          rejectedAt: new Date().toISOString(),
+        },
+      }, { transaction });
+
+      return offset;
     });
-
-    return offset;
   }
 
   /**
@@ -325,6 +389,15 @@ class FeeOffsetService {
 
     const approvedOffsets: FeeOffset[] = [];
     const affectedCalculationIds = new Set<number>();
+
+    // Check every fee first, so a refusal leaves all the offsets unapproved.
+    for (const calculationId of new Set(offsets.map((offset) => offset.feeCalculationId))) {
+      const feeCalculation = await FeeCalculation.findByPk(calculationId);
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
+      FeeOffsetService.assertOpen(feeCalculation);
+    }
 
     for (const offset of offsets) {
       offset.approve(approvedBy);

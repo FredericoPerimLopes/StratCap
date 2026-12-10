@@ -1,194 +1,57 @@
-import express from 'express';
-import ClosingController from '../controllers/ClosingController';
-import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { NextFunction, Response, Router } from 'express';
+import Joi from 'joi';
+import { AuthRequest } from '../middleware/auth';
+import { requireRole } from '../middleware/access';
+import { validate, validateParams, validateQuery, schemas } from '../middleware/validation';
+import closings from '../services/ClosingService';
+import { finalizeClosing, reopenClosing } from '../services/closingFinalize';
+import { previewEqualization } from '../services/closingPreview';
 
-const router = express.Router();
-const closingController = new ClosingController();
+// A fund's closes: the initial close, and later closes with their commitments and true-up.
+// Mounted at /api/closings behind sign-in.
+const router = Router();
 
-// Validation rules
-const initializeClosingValidation = [
-  param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('closingType')
-    .isIn(['initial', 'subsequent', 'final'])
-    .withMessage('Closing type must be initial, subsequent, or final'),
-  body('closingDate')
-    .isISO8601()
-    .withMessage('Valid closing date is required'),
-];
+const id = Joi.number().integer().positive();
+const amount = Joi.string().pattern(/^\d{1,18}(\.\d{1,2})?$/).messages({
+  'string.pattern.base': 'amount must be a plain amount with at most two decimal places, such as "2500000.00"',
+});
+// The service checks the range, so a refusal reads the same whichever form the rate came in.
+const rate = Joi.alternatives(Joi.number(), Joi.string().pattern(/^\d+(\.\d+)?$/));
+const text = Joi.string().allow('', null);
 
-const updateStepValidation = [
-  param('closingId').isInt({ min: 1 }).withMessage('Valid closing ID is required'),
-  param('stepNumber').isInt({ min: 1, max: 6 }).withMessage('Step number must be between 1 and 6'),
-];
+const createClosing = Joi.object({
+  fundId: id.required(),
+  closingDate: Joi.date().iso().required(),
+  equalizationInterestRate: rate,
+  notes: text,
+});
+const updateClosing = Joi.object({ closingDate: Joi.date().iso(), equalizationInterestRate: rate, notes: text }).min(1);
+const addLine = Joi.object({ investorEntityId: id.required(), investorClassId: id, amount: amount.required(), notes: text });
+const lineParams = Joi.object({ id: id.required(), lineId: id.required() });
 
-const equalizationValidation = [
-  param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('startDate').isISO8601().withMessage('Valid start date is required'),
-  body('endDate').isISO8601().withMessage('Valid end date is required'),
-  body('interestRate')
-    .isFloat({ min: 0, max: 1 })
-    .withMessage('Interest rate must be between 0 and 1 (as decimal)'),
-];
+const clean = (schema: Joi.ObjectSchema, body: unknown) => schema.validate(body, { stripUnknown: true }).value;
 
-// Routes
+const handle = (work: (req: AuthRequest) => Promise<unknown>, status = 200) =>
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      res.status(status).json({ success: true, data: await work(req) });
+    } catch (error) {
+      next(error);
+    }
+  };
 
-/**
- * @route   POST /api/closings/fund/:fundId/initialize
- * @desc    Initialize a new closing workflow
- * @access  Private
- */
-router.post(
-  '/fund/:fundId/initialize',
-  auth,
-  initializeClosingValidation,
-  validate,
-  closingController.initializeClosing
-);
-
-/**
- * @route   GET /api/closings/:closingId/steps
- * @desc    Get closing workflow steps
- * @access  Private
- */
-router.get(
-  '/:closingId/steps',
-  auth,
-  [param('closingId').isInt({ min: 1 })],
-  validate,
-  closingController.getClosingSteps
-);
-
-/**
- * @route   PUT /api/closings/:closingId/steps/:stepNumber
- * @desc    Update a closing workflow step
- * @access  Private
- */
-router.put(
-  '/:closingId/steps/:stepNumber',
-  auth,
-  updateStepValidation,
-  validate,
-  closingController.updateClosingStep
-);
-
-/**
- * @route   GET /api/closings/:closingId/summary
- * @desc    Get closing summary
- * @access  Private
- */
-router.get(
-  '/:closingId/summary',
-  auth,
-  [param('closingId').isInt({ min: 1 })],
-  validate,
-  closingController.getClosingSummary
-);
-
-/**
- * @route   GET /api/closings/:closingId/validate
- * @desc    Validate closing for completion
- * @access  Private
- */
-router.get(
-  '/:closingId/validate',
-  auth,
-  [param('closingId').isInt({ min: 1 })],
-  validate,
-  closingController.validateClosing
-);
-
-/**
- * @route   POST /api/closings/:closingId/clone
- * @desc    Clone closing for amendment
- * @access  Private
- */
-router.post(
-  '/:closingId/clone',
-  auth,
-  [param('closingId').isInt({ min: 1 })],
-  validate,
-  closingController.cloneClosing
-);
-
-/**
- * @route   GET /api/closings/fund/:fundId
- * @desc    Get closings for fund
- * @access  Private
- */
-router.get(
-  '/fund/:fundId',
-  auth,
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('status').optional().isIn(['draft', 'pending', 'completed', 'cancelled']),
-    query('closingType').optional().isIn(['initial', 'subsequent', 'final']),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  validate,
-  closingController.getClosingsForFund
-);
-
-/**
- * @route   POST /api/closings/fund/:fundId/equalization/calculate
- * @desc    Calculate equalization
- * @access  Private
- */
-router.post(
-  '/fund/:fundId/equalization/calculate',
-  auth,
-  equalizationValidation,
-  validate,
-  closingController.calculateEqualization
-);
-
-/**
- * @route   POST /api/closings/fund/:fundId/equalization/apply
- * @desc    Apply equalization adjustments
- * @access  Private
- */
-router.post(
-  '/fund/:fundId/equalization/apply',
-  auth,
-  [
-    param('fundId').isInt({ min: 1 }),
-    body('equalizationSummary').isObject().withMessage('Equalization summary is required'),
-  ],
-  validate,
-  closingController.applyEqualizationAdjustments
-);
-
-/**
- * @route   GET /api/closings/equalization/interest-rate/recommended
- * @desc    Get recommended equalization interest rate
- * @access  Private
- */
-router.get(
-  '/equalization/interest-rate/recommended',
-  auth,
-  [query('effectiveDate').optional().isISO8601()],
-  validate,
-  closingController.getRecommendedInterestRate
-);
-
-/**
- * @route   POST /api/closings/equalization/interest/calculate
- * @desc    Calculate equalization interest for specific amount
- * @access  Private
- */
-router.post(
-  '/equalization/interest/calculate',
-  auth,
-  [
-    body('principal').isFloat({ min: 0 }).withMessage('Principal amount is required'),
-    body('interestRate').isFloat({ min: 0, max: 1 }).withMessage('Valid interest rate is required'),
-    body('startDate').isISO8601().withMessage('Valid start date is required'),
-    body('endDate').isISO8601().withMessage('Valid end date is required'),
-  ],
-  validate,
-  closingController.calculateEqualizationInterest
-);
+router.get('/', validateQuery(Joi.object({ fundId: id.required() })), handle((req) => closings.list(Number(req.query.fundId))));
+router.post('/', validate(createClosing), handle((req) => closings.create(clean(createClosing, req.body), req.user?.id), 201));
+router.get('/:id', validateParams(schemas.id), handle((req) => closings.get(Number(req.params.id))));
+router.patch('/:id', validateParams(schemas.id), validate(updateClosing),
+  handle((req) => closings.update(Number(req.params.id), clean(updateClosing, req.body))));
+router.delete('/:id', validateParams(schemas.id), requireRole('manager'), handle(async (req) => { await closings.remove(Number(req.params.id)); return null; }));
+router.post('/:id/commitments', validateParams(schemas.id), validate(addLine),
+  handle((req) => closings.addLine(Number(req.params.id), clean(addLine, req.body)), 201));
+router.delete('/:id/commitments/:lineId', validateParams(lineParams),
+  handle(async (req) => { await closings.removeLine(Number(req.params.id), Number(req.params.lineId)); return null; }));
+router.get('/:id/equalization', validateParams(schemas.id), handle((req) => previewEqualization(Number(req.params.id))));
+router.post('/:id/finalize', validateParams(schemas.id), requireRole('manager'), handle((req) => finalizeClosing(Number(req.params.id), req.user?.id)));
+router.post('/:id/reopen', validateParams(schemas.id), requireRole('manager'), handle((req) => reopenClosing(Number(req.params.id))));
 
 export default router;

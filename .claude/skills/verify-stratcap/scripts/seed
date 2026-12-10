@@ -24,7 +24,7 @@ const COMMITMENTS = [
   { fundCode: 'AGF1', legalName: 'Northwind Pension Plan', amount: '60000000', date: '2024-01-15' },
   { fundCode: 'AGF2', legalName: 'Helios Endowment', amount: '80000000', date: '2026-01-15' },
 ];
-const CAPITAL_CALL = { fundCode: 'AGF1', eventNumber: 'CC-2026-001', eventDate: '2026-02-01', dueDate: '2026-02-15', description: 'Initial capital call', totalAmount: '10000000.00', baseAmount: '9800000.00', feeAmount: '200000.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' };
+const CAPITAL_CALL = { fundCode: 'AGF1', eventNumber: 'CC-2026-001', eventDate: '2026-02-01', dueDate: '2026-02-15', description: 'Initial capital call', totalAmount: '10000000.00', baseAmount: '10000000.00', feeAmount: '0.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' };
 // Two GL accounts, so a journal entry has a debit and a credit side to post against.
 const GL_ACCOUNTS = [
   { accountNumber: '6100', accountName: 'Audit Fees', accountType: 'expense', category: 'operating_expenses', allowsDirectPosting: true },

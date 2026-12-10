@@ -8,6 +8,7 @@ import User from '../models/User';
 import { AppError } from '../middleware/errorHandler';
 import NotificationService from './NotificationService';
 import { lowestCommitmentFrom } from './creditAccrual';
+import { drawdownFunded } from './ledgerPosting';
 import { assertActivityDay, assertNotFuture, fromDay, loadLedger, lockFacility, toDay } from './creditLedger';
 
 export interface DrawdownRequest {
@@ -123,6 +124,7 @@ export class DrawdownService {
       metadata: { ...drawdown.metadata, fundedBy: userId },
     }, { transaction });
 
+    await drawdownFunded(drawdown, facility, transaction);
     await this.notify('drawdown_funded', 'Drawdown funded', facility, drawdown);
     return drawdown;
   }

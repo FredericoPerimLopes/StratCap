@@ -1,254 +1,156 @@
-import express from 'express';
+import { Router } from 'express';
+import Joi from 'joi';
 import DocumentController from '../controllers/DocumentController';
 import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { requireRole } from '../middleware/access';
+import { validate, validateParams, validateQuery } from '../middleware/validation';
 
-const router = express.Router();
+const router = Router();
 const documentController = new DocumentController();
 
-// Validation rules
-const uploadDocumentValidation = [
-  body('category')
-    .isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'])
-    .withMessage('Invalid document category'),
-  body('entityType')
-    .isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'])
-    .withMessage('Invalid entity type'),
-  body('entityId')
-    .isInt({ min: 1 })
-    .withMessage('Valid entity ID is required'),
-  body('accessLevel')
-    .optional()
-    .isIn(['public', 'internal', 'confidential', 'restricted'])
-    .withMessage('Invalid access level'),
-  body('requiresApproval')
-    .optional()
-    .isBoolean()
-    .withMessage('Requires approval must be boolean'),
-];
+const categories = ['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'] as const;
+const entityTypes = ['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'] as const;
+const accessLevels = ['public', 'internal', 'confidential', 'restricted'] as const;
+const statuses = ['pending', 'processing', 'approved', 'rejected', 'archived'] as const;
 
-const approveDocumentValidation = [
-  param('documentId').isUUID().withMessage('Valid document ID is required'),
-  body('decision')
-    .isIn(['approve', 'reject'])
-    .withMessage('Decision must be approve or reject'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
+const uuidParam = Joi.object({
+  documentId: Joi.string().uuid().required(),
+});
 
-const searchValidation = [
-  query('category')
-    .optional()
-    .isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-  query('entityType')
-    .optional()
-    .isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-  query('entityId')
-    .optional()
-    .isInt({ min: 1 }),
-  query('status')
-    .optional()
-    .isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
-  query('page').optional().isInt({ min: 1 }),
-  query('limit').optional().isInt({ min: 1, max: 100 }),
-];
+const entityParams = Joi.object({
+  entityType: Joi.string().valid(...entityTypes).required(),
+  entityId: Joi.number().integer().positive().required(),
+});
 
-const bulkApprovalValidation = [
-  body('documentIds')
-    .isArray({ min: 1 })
-    .withMessage('Document IDs array is required'),
-  body('documentIds.*')
-    .isUUID()
-    .withMessage('All document IDs must be valid UUIDs'),
-  body('decision')
-    .isIn(['approve', 'reject'])
-    .withMessage('Decision must be approve or reject'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
+const uploadBodySchema = Joi.object({
+  category: Joi.string().valid(...categories).required(),
+  entityType: Joi.string().valid(...entityTypes).required(),
+  entityId: Joi.number().integer().positive().required(),
+  accessLevel: Joi.string().valid(...accessLevels).default('internal'),
+  requiresApproval: Joi.alternatives().try(Joi.boolean(), Joi.string().valid('true', 'false')),
+  tags: Joi.alternatives().try(Joi.array().items(Joi.string()), Joi.string().allow('')),
+  notes: Joi.string().max(2000).allow('', null),
+  metadata: Joi.alternatives().try(Joi.object(), Joi.string().allow('')),
+});
 
-// Routes
+const searchQuerySchema = Joi.object({
+  category: Joi.string().valid(...categories).allow(''),
+  entityType: Joi.string().valid(...entityTypes).allow(''),
+  entityId: Joi.number().integer().positive(),
+  status: Joi.string().valid(...statuses).allow(''),
+  uploadedBy: Joi.number().integer().positive(),
+  uploadDateFrom: Joi.date().iso(),
+  uploadDateTo: Joi.date().iso(),
+  dateFrom: Joi.date().iso(),
+  dateTo: Joi.date().iso(),
+  tags: Joi.string().allow(''),
+  q: Joi.string().max(200).allow(''),
+  textSearch: Joi.string().max(200).allow(''),
+  search: Joi.string().max(200).allow(''),
+  query: Joi.string().max(200).allow(''),
+  page: Joi.number().integer().min(1).default(1),
+  limit: Joi.number().integer().min(1).max(100).default(20),
+});
 
-/**
- * @route   POST /api/documents/upload
- * @desc    Upload a new document
- * @access  Private
- */
+const approveBodySchema = Joi.object({
+  decision: Joi.string().valid('approve', 'reject').required(),
+  comments: Joi.string().max(1000).allow('', null),
+});
+
+const bulkApproveBodySchema = Joi.object({
+  documentIds: Joi.array().items(Joi.string().uuid()).min(1).required(),
+  decision: Joi.string().valid('approve', 'reject').required(),
+  comments: Joi.string().max(1000).allow('', null),
+});
+
+const versionBodySchema = Joi.object({
+  changes: Joi.string().trim().min(1).max(500).required(),
+});
+
+const deleteBodySchema = Joi.object({
+  reason: Joi.string().max(500).allow('', null),
+});
+
+const pendingQuerySchema = Joi.object({
+  category: Joi.string().valid(...categories).allow(''),
+  entityType: Joi.string().valid(...entityTypes).allow(''),
+});
+
+const statsQuerySchema = Joi.object({
+  entityType: Joi.string().valid(...entityTypes).allow(''),
+  entityId: Joi.number().integer().positive(),
+  dateFrom: Joi.date().iso(),
+  dateTo: Joi.date().iso(),
+});
+
+const entityQuerySchema = Joi.object({
+  category: Joi.string().valid(...categories).allow(''),
+  status: Joi.string().valid(...statuses).allow(''),
+});
+
+// Static routes MUST be registered BEFORE /:documentId so Express never treats
+// "search", "upload", "statistics", "approvals", or "entity" as a :documentId.
+
+router.get('/', auth, validateQuery(searchQuerySchema), documentController.searchDocuments);
+router.get('/search', auth, validateQuery(searchQuerySchema), documentController.searchDocuments);
+
 router.post(
   '/upload',
   auth,
   documentController.getUploadMiddleware(),
-  uploadDocumentValidation,
-  validate,
-  documentController.uploadDocument
+  validate(uploadBodySchema),
+  documentController.uploadDocument,
 );
 
-/**
- * @route   GET /api/documents/:documentId
- * @desc    Get document by ID
- * @access  Private
- */
-router.get(
-  '/:documentId',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.getDocument
-);
-
-/**
- * @route   GET /api/documents/:documentId/download
- * @desc    Download document content
- * @access  Private
- */
-router.get(
-  '/:documentId/download',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.downloadDocument
-);
-
-/**
- * @route   PUT /api/documents/:documentId/version
- * @desc    Update document version
- * @access  Private
- */
-router.put(
-  '/:documentId/version',
-  auth,
-  documentController.getUploadMiddleware(),
-  [
-    param('documentId').isUUID(),
-    body('changes').isLength({ min: 1, max: 500 }).withMessage('Changes description is required'),
-  ],
-  validate,
-  documentController.updateDocumentVersion
-);
-
-/**
- * @route   POST /api/documents/:documentId/approve
- * @desc    Approve or reject document
- * @access  Private
- */
-router.post(
-  '/:documentId/approve',
-  auth,
-  approveDocumentValidation,
-  validate,
-  documentController.approveDocument
-);
-
-/**
- * @route   GET /api/documents/search
- * @desc    Search documents
- * @access  Private
- */
-router.get(
-  '/search',
-  auth,
-  searchValidation,
-  validate,
-  documentController.searchDocuments
-);
-
-/**
- * @route   DELETE /api/documents/:documentId
- * @desc    Delete document
- * @access  Private
- */
-router.delete(
-  '/:documentId',
-  auth,
-  [
-    param('documentId').isUUID(),
-    body('reason').optional().isLength({ max: 500 }),
-  ],
-  validate,
-  documentController.deleteDocument
-);
-
-/**
- * @route   GET /api/documents/:documentId/versions
- * @desc    Get document versions
- * @access  Private
- */
-router.get(
-  '/:documentId/versions',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.getDocumentVersions
-);
-
-/**
- * @route   GET /api/documents/entity/:entityType/:entityId
- * @desc    Get documents by entity
- * @access  Private
- */
-router.get(
-  '/entity/:entityType/:entityId',
-  auth,
-  [
-    param('entityType').isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-    param('entityId').isInt({ min: 1 }),
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('status').optional().isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
-  ],
-  validate,
-  documentController.getDocumentsByEntity
-);
-
-/**
- * @route   GET /api/documents/approvals/pending
- * @desc    Get pending approvals
- * @access  Private
- */
-router.get(
-  '/approvals/pending',
-  auth,
-  [
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-  ],
-  validate,
-  documentController.getPendingApprovals
-);
-
-/**
- * @route   POST /api/documents/approvals/bulk
- * @desc    Bulk approve documents
- * @access  Private
- */
+router.get('/approvals/pending', auth, validateQuery(pendingQuerySchema), documentController.getPendingApprovals);
 router.post(
   '/approvals/bulk',
   auth,
-  bulkApprovalValidation,
-  validate,
-  documentController.bulkApproveDocuments
+  requireRole('manager'),
+  validate(bulkApproveBodySchema),
+  documentController.bulkApproveDocuments,
 );
 
-/**
- * @route   GET /api/documents/statistics
- * @desc    Get document statistics
- * @access  Private
- */
+router.get('/statistics', auth, validateQuery(statsQuerySchema), documentController.getDocumentStatistics);
+
 router.get(
-  '/statistics',
+  '/entity/:entityType/:entityId',
   auth,
-  [
-    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-    query('entityId').optional().isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  validate,
-  documentController.getDocumentStatistics
+  validateParams(entityParams),
+  validateQuery(entityQuerySchema),
+  documentController.getDocumentsByEntity,
+);
+
+// Parameterized /:documentId routes
+router.get('/:documentId', auth, validateParams(uuidParam), documentController.getDocument);
+router.get('/:documentId/download', auth, validateParams(uuidParam), documentController.downloadDocument);
+router.get('/:documentId/versions', auth, validateParams(uuidParam), documentController.getDocumentVersions);
+
+router.put(
+  '/:documentId/version',
+  auth,
+  validateParams(uuidParam),
+  documentController.getUploadMiddleware(),
+  validate(versionBodySchema),
+  documentController.updateDocumentVersion,
+);
+
+router.post(
+  '/:documentId/approve',
+  auth,
+  requireRole('manager'),
+  validateParams(uuidParam),
+  validate(approveBodySchema),
+  documentController.approveDocument,
+);
+
+router.delete(
+  '/:documentId',
+  auth,
+  requireRole('manager'),
+  validateParams(uuidParam),
+  validate(deleteBodySchema),
+  documentController.deleteDocument,
 );
 
 export default router;

@@ -1,12 +1,21 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Alert, Box, Button, Chip, IconButton, LinearProgress, MenuItem, Paper, Table, TableBody, TableCell,
+  Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, LinearProgress, MenuItem, Paper, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, TextField, Tooltip, Typography,
 } from '@mui/material';
-import { Add as AddIcon, ContentCopy as CopyIcon, DeleteOutline as DeleteIcon, Edit as EditIcon } from '@mui/icons-material';
+import {
+  Add as AddIcon,
+  CheckCircleOutline as AdoptIcon,
+  ContentCopy as CopyIcon,
+  DeleteOutline as DeleteIcon,
+  Edit as EditIcon,
+} from '@mui/icons-material';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
+import termsApi from '../../services/termsApi';
+import { RootState } from '../../store/store';
 import { describeTerms, dollars, errorText, formatDay, multiple, ratio, Result, Scenario, Terms } from './scenarioShared';
 
 interface Comparison {
@@ -20,11 +29,15 @@ const COLUMNS = ['Scenario', 'To LPs', 'To the GP', 'GP share', 'LP IRR', 'LP mu
 const ScenarioList: React.FC = () => {
   const navigate = useNavigate();
   const { enqueueSnackbar } = useSnackbar();
+  const role = useSelector((state: RootState) => state.auth.user?.role);
+  const isManager = role === 'manager' || role === 'admin';
   const [query, setQuery] = useSearchParams();
   const fundId = query.get('fundId') ?? '';
   const [funds, setFunds] = useState<any[]>([]);
   const [comparison, setComparison] = useState<Comparison>();
   const [error, setError] = useState('');
+  const [adopting, setAdopting] = useState<Scenario | null>(null);
+  const [adoptBusy, setAdoptBusy] = useState(false);
 
   useEffect(() => {
     api.get('/funds')
@@ -61,6 +74,22 @@ const ScenarioList: React.FC = () => {
       load();
     } catch (e) {
       enqueueSnackbar(errorText(e), { variant: 'error' });
+    }
+  };
+
+  const confirmAdopt = async () => {
+    if (!adopting) return;
+    setAdoptBusy(true);
+    try {
+      await termsApi.adoptScenario(adopting.id);
+      enqueueSnackbar(`Adopted "${adopting.name}" as active waterfall terms on ${comparison?.fund.name || 'the fund'}`, { variant: 'success' });
+      setAdopting(null);
+      await load();
+    } catch (e: any) {
+      const msg = e?.response?.data?.message || e?.response?.data?.error || errorText(e);
+      enqueueSnackbar(msg, { variant: 'error' });
+    } finally {
+      setAdoptBusy(false);
     }
   };
 
@@ -156,6 +185,20 @@ const ScenarioList: React.FC = () => {
                   scenario.terms,
                   scenario.result,
                   [
+                    ...(isManager
+                      ? [
+                          <Button
+                            key="adopt"
+                            size="small"
+                            variant="outlined"
+                            startIcon={<AdoptIcon fontSize="small" />}
+                            onClick={() => setAdopting(scenario)}
+                            sx={{ mr: 0.5, textTransform: 'none' }}
+                          >
+                            Adopt on fund
+                          </Button>,
+                        ]
+                      : []),
                     action(`Edit ${scenario.name}`, <EditIcon fontSize="small" />, () => navigate(`/scenarios/${scenario.id}`)),
                     action(`Copy ${scenario.name}`, <CopyIcon fontSize="small" />, () => navigate(`/scenarios/new?fundId=${fundId}&from=${scenario.id}`)),
                     action(`Delete ${scenario.name}`, <DeleteIcon fontSize="small" />, () => remove(scenario)),
@@ -169,6 +212,26 @@ const ScenarioList: React.FC = () => {
           </Typography>
         </>
       )}
+
+      <Dialog open={Boolean(adopting)} onClose={() => !adoptBusy && setAdopting(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Adopt waterfall terms on {comparison?.fund.name || 'fund'}?</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" sx={{ mb: 1.5 }}>
+            This will replace the fund&apos;s active waterfall terms with those from scenario <strong>{adopting?.name}</strong> and sync the fund&apos;s preferred return and carried interest rates to Tier 1. Future waterfall calculations and the scenarios base case will use these terms.
+          </Typography>
+          {adopting && (
+            <Alert severity="info">
+              {describeTerms(adopting.terms)}
+            </Alert>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAdopting(null)} disabled={adoptBusy}>Cancel</Button>
+          <Button variant="contained" onClick={confirmAdopt} disabled={adoptBusy}>
+            {adoptBusy ? 'Adopting...' : 'Adopt on fund'}
+          </Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 };

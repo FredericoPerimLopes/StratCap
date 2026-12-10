@@ -10,6 +10,9 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import sequelize from '../db/database';
 import { AppError } from '../middleware/errorHandler';
+import * as ledgerPosting from './ledgerPosting';
+import { interestSettled, keepEqualization, refundPayout } from './equalizationHooks';
+import feeBilling, { commitmentPortionOfPayment } from './FeeBillingService';
 
 export interface AllocationSummary {
   totalAllocated: string;
@@ -234,10 +237,13 @@ class AllocationService {
       if (activity.status === 'completed' || activity.status === 'cancelled') {
         throw new AppError(`Cannot cancel a ${activity.status} activity`, 400);
       }
+      keepEqualization(activity, 'cancelled');
       if (allocations.some((a) => a.status === 'paid' || a.status === 'partial')) {
         throw new AppError('Money has been recorded against this activity, so it cannot be cancelled', 400);
       }
+      await feeBilling.releaseFeesFromCall(id, transaction);
       await activity.update({ status: 'cancelled', notes: reason || 'Activity cancelled' }, { transaction });
+      await ledgerPosting.capitalActivityCancelled(activity, transaction);
       const options = { where: { capitalActivityId: id }, transaction };
       if (activity.eventType === 'capital_call') {
         await CapitalAllocation.update({ status: 'waived' }, options);
@@ -254,6 +260,7 @@ class AllocationService {
       if (activity.status === 'approved' || activity.status === 'completed') {
         throw new AppError(`This activity is ${activity.status}. Only a draft, pending or cancelled one can be deleted.`, 400);
       }
+      keepEqualization(activity, 'deleted');
       if (allocations.some((a) => a.status === 'paid' || a.status === 'partial')) {
         throw new AppError('Money has been recorded against this activity, so it cannot be deleted', 400);
       }
@@ -261,6 +268,7 @@ class AllocationService {
       if ((await LedgerTransaction.count(options)) || (await WaterfallCalculation.count(options))) {
         throw new AppError('Transactions or waterfall calculations are linked to this activity, so it cannot be deleted', 400);
       }
+      await feeBilling.releaseFeesFromCall(id, transaction);
       await CapitalAllocation.destroy(options);
       await DistributionAllocation.destroy(options);
       await activity.destroy({ transaction });
@@ -283,22 +291,34 @@ class AllocationService {
 
   /**
    * Record money received on a capital call allocation.
-   * `paidAmount` is the total paid on the allocation to date, not an instalment,
-   * so only the increase counts toward the commitment's paid-in capital.
+   * Send either `amountReceived` (this payment, added to what is already recorded under the row lock)
+   * or `paidAmount` (the total paid on the allocation to date). Only the increase counts toward the
+   * commitment's paid-in capital, and the total may never exceed what is due.
    */
   async updateCapitalAllocationPayment(
     allocationId: number,
-    paidAmount: string,
+    payment: { paidAmount?: string | number; amountReceived?: string | number },
     paidDate: Date,
     notes?: string
   ): Promise<void> {
-    if (!/^\d+(\.\d{1,2})?$/.test(String(paidAmount))) {
-      throw new AppError('Paid amount must be a number with at most two decimals', 400);
+    const isBlank = (value: unknown) => value === undefined || value === null || value === '';
+    const byInstalment = !isBlank(payment.amountReceived);
+    if (byInstalment && !isBlank(payment.paidAmount)) {
+      throw new AppError('Send amountReceived (this payment) or paidAmount (the total paid to date), not both', 400);
+    }
+    const given = String(byInstalment ? payment.amountReceived : payment.paidAmount);
+    if (!/^\d+(\.\d{1,2})?$/.test(given)) {
+      throw new AppError(
+        `${byInstalment ? 'Amount received' : 'Paid amount'} must be a number with at most two decimals`,
+        400
+      );
+    }
+    if (byInstalment && new Decimal(given).isZero()) {
+      throw new AppError('Amount received must be more than zero', 400);
     }
     if (Number.isNaN(paidDate.getTime())) {
       throw new AppError('A valid paid date is required', 400);
     }
-    const paid = new Decimal(paidAmount);
 
     await sequelize.transaction(async (transaction) => {
       const lock = transaction.LOCK.UPDATE;
@@ -309,11 +329,17 @@ class AllocationService {
       if (allocation.status === 'waived') {
         throw new AppError('This capital allocation is waived, so no payment is due', 400);
       }
+      await this.requireApproved(allocation.capitalActivityId, 'capital call', 'payments', transaction);
 
       const due = new Decimal(allocation.allocationAmount);
       const alreadyPaid = new Decimal(allocation.paidAmount || 0);
+      const paid = byInstalment ? alreadyPaid.add(given) : new Decimal(given);
       if (paid.greaterThan(due)) {
-        throw new AppError('Paid amount cannot exceed allocation amount', 400);
+        throw new AppError(
+          `That would bring the total paid to ${paid.toFixed(2)}, more than the ${due.toFixed(2)} due on this allocation. ` +
+            `${due.sub(alreadyPaid).toFixed(2)} is outstanding. Overpayments are not accepted.`,
+          400
+        );
       }
       if (paid.lessThanOrEqualTo(alreadyPaid)) {
         throw new AppError(
@@ -335,7 +361,8 @@ class AllocationService {
 
       const commitment = await Commitment.findByPk(allocation.commitmentId, { transaction, lock });
       if (commitment) {
-        const capitalCalled = new Decimal(commitment.capitalCalled).add(paid.sub(alreadyPaid));
+        const counted = commitmentPortionOfPayment(allocation, paid).sub(commitmentPortionOfPayment(allocation, alreadyPaid));
+        const capitalCalled = new Decimal(commitment.capitalCalled).add(counted).sub(interestSettled(allocation, alreadyPaid, paid));
         await commitment.update(
           {
             capitalCalled: capitalCalled.toString(),
@@ -345,11 +372,13 @@ class AllocationService {
           { transaction }
         );
       }
+      await ledgerPosting.callPaymentReceived(allocation, paid.sub(alreadyPaid), paidDate, transaction);
+      await feeBilling.settleFeesOnAllocation(allocation, paidDate, transaction);
     });
   }
 
   /**
-   * Update distribution allocation payment status
+   * Record the payout of a distribution allocation. A payout is always the whole allocation.
    */
   async updateDistributionAllocationPayment(
     allocationId: number,
@@ -369,6 +398,7 @@ class AllocationService {
       if (allocation.status === 'paid' || allocation.status === 'cancelled') {
         throw new AppError(`This distribution allocation is already ${allocation.status}`, 400);
       }
+      await this.requireApproved(allocation.capitalActivityId, 'distribution', 'payouts', transaction);
 
       await allocation.update(
         { paymentDate, status: 'paid', notes: notes || allocation.notes },
@@ -378,7 +408,7 @@ class AllocationService {
       const commitment = await Commitment.findByPk(allocation.commitmentId, { transaction, lock });
       if (commitment) {
         await commitment.update(
-          {
+          refundPayout(allocation, commitment) ?? {
             capitalReturned: new Decimal(commitment.capitalReturned)
               .add(new Decimal(allocation.returnOfCapital))
               .toString(),
@@ -387,7 +417,31 @@ class AllocationService {
           { transaction }
         );
       }
+      await ledgerPosting.distributionPaid(allocation, transaction);
     });
+  }
+
+  /**
+   * Money moves only on an approved activity. Read without a lock: approve, complete and cancel
+   * lock the activity before its allocations, so locking it here, after the allocation, could deadlock.
+   * Cancel and complete still see this payment, because they wait for the allocation row.
+   */
+  private async requireApproved(
+    capitalActivityId: number,
+    kind: 'capital call' | 'distribution',
+    what: 'payments' | 'payouts',
+    transaction: Transaction
+  ): Promise<void> {
+    const activity = await CapitalActivity.findByPk(capitalActivityId, { transaction });
+    if (!activity) {
+      throw new AppError('Capital activity not found', 404);
+    }
+    if (activity.status === 'draft' || activity.status === 'pending') {
+      throw new AppError(`This ${kind} is not approved yet. Approve it before recording ${what}.`, 400);
+    }
+    if (activity.status !== 'approved') {
+      throw new AppError(`This ${kind} is ${activity.status}, so no ${what} can be recorded`, 400);
+    }
   }
 
   /**

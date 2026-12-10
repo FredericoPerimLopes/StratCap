@@ -183,8 +183,11 @@ export const investorAPI = {
 
 // Commitment API
 export const commitmentAPI = {
-  getAll: (params?: { page?: number; limit?: number; fundId?: number; investorId?: number }) =>
-    api.get<APIResponse<any[]>>('/commitments', { params }),
+  // Answers data: { commitments, pagination }. The API refuses a query key it does not know.
+  getAll: (params?: {
+    page?: number; limit?: number; sort?: string; order?: 'asc' | 'desc';
+    fundId?: number; investorEntityId?: number; status?: string;
+  }) => api.get<APIResponse<any>>('/commitments', { params }),
 
   getById: (id: number) => api.get<APIResponse<any>>(`/commitments/${id}`),
 
@@ -212,6 +215,14 @@ export const capitalActivityAPI = {
   complete: (id: number) => api.post<APIResponse>(`/capital-activities/${id}/complete`),
 
   cancel: (id: number) => api.put<APIResponse>(`/capital-activities/${id}/cancel`),
+
+  // amountReceived is this payment; the server adds it to what the allocation already has.
+  recordCapitalCallPayment: (allocationId: number, data: { amountReceived: string; paidDate: string; notes?: string }) =>
+    api.put<APIResponse>(`/capital-allocations/${allocationId}/payment`, data),
+
+  // A distribution allocation is paid out once, in full.
+  recordDistributionPayout: (allocationId: number, data: { paymentDate: string; notes?: string }) =>
+    api.put<APIResponse>(`/distribution-allocations/${allocationId}/payment`, data),
   
   // Capital Call specific endpoints
   createCapitalCall: (data: any) => 
@@ -285,6 +296,23 @@ export const feeAPI = {
 
   reverseFeeCalculation: (calculationId: number, data: { reason: string }) => 
     api.post<APIResponse>(`/fees/calculations/${calculationId}/reverse`, data),
+
+  // From a posted fee to investors: shares, billing in a capital call, payment
+  getFeeCalculation: (calculationId: number) =>
+    api.get<APIResponse<any>>(`/fees/calculations/${calculationId}`),
+  getBillable: (fundId: number) =>
+    api.get<APIResponse<{ fees: any[]; draftCalls: any[] }>>(`/fees/funds/${fundId}/billable`),
+  billInCapitalCall: (calculationId: number, data: {
+    capitalActivityId?: number;
+    eventNumber?: string;
+    eventDate?: string;
+    dueDate?: string;
+    description?: string;
+  }) => api.post<APIResponse<any>>(`/fees/calculations/${calculationId}/bill`, data),
+  removeFromCapitalCall: (calculationId: number) =>
+    api.post<APIResponse<any>>(`/fees/calculations/${calculationId}/unbill`),
+  markFeePaid: (calculationId: number, data: { paidDate?: string; reference?: string }) =>
+    api.post<APIResponse<any>>(`/fees/calculations/${calculationId}/mark-paid`, data),
 
   // Fee Offsets
   createFeeOffset: (calculationId: number, data: {
@@ -361,6 +389,10 @@ export const waterfallAPI = {
   approveCalculation: (calculationId: number) => 
     api.post<APIResponse>(`/waterfall/${calculationId}/approve`),
 
+  /** Creates the draft distribution of an approved calculation; answers data.capitalActivity. */
+  createDistribution: (calculationId: number) =>
+    api.post<APIResponse<any>>(`/waterfall/${calculationId}/distribution`),
+
   // Distribution events
   getDistributionEvents: (calculationId: number) => 
     api.get<APIResponse<any[]>>(`/waterfall/${calculationId}/distributions`),
@@ -378,102 +410,9 @@ export const waterfallAPI = {
     asOfDate: string;
     preferredReturnRate?: number;
   }) => api.post<APIResponse<any>>('/waterfall/preferred-return/calculate', data),
-
-  calculateCarriedInterest: (data: {
-    fundId: number;
-    totalProceeds: number;
-    asOfDate: string;
-  }) => api.post<APIResponse<any>>('/waterfall/carried-interest/calculate', data),
 };
 
-// Investor Transfer API
-export const investorTransferAPI = {
-  // Get all transfers with filtering
-  getAll: (params?: {
-    page?: number;
-    limit?: number;
-    fundId?: number;
-    status?: string;
-    transferType?: string;
-    dateFrom?: string;
-    dateTo?: string;
-  }) => api.get<APIResponse<any[]>>('/investor-transfers', { params }),
-
-  // Get transfer by ID
-  getById: (id: number) => api.get<APIResponse<any>>(`/investor-transfers/${id}`),
-
-  // Create new transfer
-  create: (data: {
-    fromInvestorId: number;
-    toInvestorId: number;
-    fundId: number;
-    transferType: string;
-    interestAmount: number;
-    effectiveDate: string;
-    reason: string;
-    documents?: any[];
-    restrictions?: any;
-    approvalRequired?: boolean;
-    legalDocuments?: any[];
-  }) => api.post<APIResponse<any>>('/investor-transfers', data),
-
-  // Update transfer
-  update: (id: number, data: any) => 
-    api.patch<APIResponse<any>>(`/investor-transfers/${id}`, data),
-
-  // Delete transfer
-  delete: (id: number) => api.delete<APIResponse>(`/investor-transfers/${id}`),
-
-  // Approval workflow
-  submit: (id: number) => api.post<APIResponse>(`/investor-transfers/${id}/submit`),
-  approve: (id: number, data?: { comments?: string }) => 
-    api.post<APIResponse>(`/investor-transfers/${id}/approve`, data),
-  reject: (id: number, data: { reason: string }) => 
-    api.post<APIResponse>(`/investor-transfers/${id}/reject`, data),
-  execute: (id: number) => api.post<APIResponse>(`/investor-transfers/${id}/execute`),
-
-  // Validation and checks
-  validateTransfer: (data: {
-    fromInvestorId: number;
-    toInvestorId: number;
-    fundId: number;
-    interestAmount: number;
-  }) => api.post<APIResponse<any>>('/investor-transfers/validate', data),
-
-  // Document management
-  uploadDocument: (transferId: number, file: FormData) =>
-    api.post<APIResponse<any>>(`/investor-transfers/${transferId}/documents`, file, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    }),
-
-  deleteDocument: (transferId: number, documentId: number) =>
-    api.delete<APIResponse>(`/investor-transfers/${transferId}/documents/${documentId}`),
-
-  // Legal compliance
-  getComplianceChecks: (transferId: number) =>
-    api.get<APIResponse<any>>(`/investor-transfers/${transferId}/compliance`),
-
-  runComplianceCheck: (transferId: number, checkType: string) =>
-    api.post<APIResponse<any>>(`/investor-transfers/${transferId}/compliance/${checkType}`),
-
-  // Transfer templates
-  getTransferTemplate: (fundId: number, transferType: string) =>
-    api.get<APIResponse<any>>(`/investor-transfers/template/${fundId}/${transferType}`),
-
-  // Reporting
-  getTransferSummary: (params?: {
-    fundId?: number;
-    dateFrom?: string;
-    dateTo?: string;
-  }) => api.get<APIResponse<any>>('/investor-transfers/summary', { params }),
-
-  // Notifications
-  sendNotification: (transferId: number, data: {
-    recipients: string[];
-    template: string;
-    customMessage?: string;
-  }) => api.post<APIResponse>(`/investor-transfers/${transferId}/notify`, data),
-};
+// Closings and investor transfers are in closesApi.ts.
 
 // Credit Facility API
 export const creditFacilityAPI = {
@@ -1032,6 +971,31 @@ export const configurationAPI = {
 
   getSystemMetrics: (timeRange?: string) =>
     api.get<APIResponse<any>>('/configuration/metrics', { params: { timeRange } }),
+};
+
+// Portfolio investments: cost, valuations, realizations, write-offs, and the portfolio value on a date.
+export const investmentAPI = {
+  getAll: (fundId: number) => api.get<APIResponse<any[]>>('/investments', { params: { fundId } }),
+  getById: (id: number) => api.get<APIResponse<any>>(`/investments/${id}`),
+  create: (data: {
+    fundId: number; name: string; code: string; investmentType: string; investmentDate: string; initialCost: string;
+    sector?: string; geography?: string; description?: string;
+  }) => api.post<APIResponse<any>>('/investments', data),
+  update: (id: number, data: Record<string, unknown>) => api.patch<APIResponse<any>>(`/investments/${id}`, data),
+  delete: (id: number) => api.delete<APIResponse>(`/investments/${id}`),
+  recordValuation: (id: number, data: { date: string; value: string; method?: string; notes?: string }) =>
+    api.post<APIResponse<any>>(`/investments/${id}/valuations`, data),
+  recordRealization: (id: number, data: { date: string; proceeds: string; remainingValue: string; notes?: string }) =>
+    api.post<APIResponse<any>>(`/investments/${id}/realizations`, data),
+  writeOff: (id: number, data: { date: string; notes?: string }) =>
+    api.post<APIResponse<any>>(`/investments/${id}/write-off`, data),
+  getPortfolio: (fundId: number, asOf?: string) =>
+    api.get<APIResponse<any>>('/investments/portfolio', { params: { fundId, asOf } }),
+};
+
+// Dashboard figures from fund records: committed, paid in, distributed, value held, TVPI, DPI and IRR.
+export const dashboardAPI = {
+  getSummary: (asOf?: string) => api.get<APIResponse<any>>('/dashboard/summary', { params: { asOf } }),
 };
 
 export default api;

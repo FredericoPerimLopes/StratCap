@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import WaterfallController from '../controllers/WaterfallController';
 import { validateWaterfallCalculation, validateHypotheticalScenarios } from '../middleware/validation';
+import { requireRole } from '../middleware/access';
+import { secondApprover } from '../middleware/fourEyes';
 
 const router = Router();
 const waterfallController = new WaterfallController();
@@ -59,14 +61,21 @@ router.get('/:calculationId/distributions', waterfallController.getDistributionE
  * @desc Update distribution event status
  * @access Private
  */
-router.put('/distribution/:eventId/status', waterfallController.updateDistributionEventStatus);
+router.put('/distribution/:eventId/status', requireRole('manager'), waterfallController.updateDistributionEventStatus);
 
 /**
  * @route POST /api/waterfall/:calculationId/approve
  * @desc Approve waterfall calculation
  * @access Private
  */
-router.post('/:calculationId/approve', waterfallController.approveCalculation);
+router.post('/:calculationId/approve', requireRole('manager'), secondApprover('waterfallCalculation', 'calculationId'), waterfallController.approveCalculation);
+
+/**
+ * @route POST /api/waterfall/:calculationId/distribution
+ * @desc Create the draft distribution of an approved calculation
+ * @access Private
+ */
+router.post('/:calculationId/distribution', waterfallController.createDistribution);
 
 /**
  * @route GET /api/waterfall/:calculationId/allocation-summary
@@ -81,12 +90,5 @@ router.get('/:calculationId/allocation-summary', waterfallController.getAllocati
  * @access Private
  */
 router.post('/preferred-return/calculate', waterfallController.calculatePreferredReturn);
-
-/**
- * @route POST /api/waterfall/carried-interest/calculate
- * @desc Calculate carried interest only
- * @access Private
- */
-router.post('/carried-interest/calculate', waterfallController.calculateCarriedInterest);
 
 export default router;

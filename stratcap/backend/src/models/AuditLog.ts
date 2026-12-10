@@ -4,9 +4,9 @@ import sequelize from '../db/database';
 export interface AuditLogAttributes {
   id: number;
   entityType: string;
-  entityId: number;
-  action: 'create' | 'update' | 'delete' | 'approve' | 'reject' | 'view' | 'export' | 'login' | 'logout' | 'access_denied';
-  userId: number;
+  entityId: number | null;
+  action: string;
+  userId: number | null;
   userAgent?: string;
   ipAddress?: string;
   sessionId?: string;
@@ -26,9 +26,9 @@ export interface AuditLogCreationAttributes extends Optional<AuditLogAttributes,
 class AuditLog extends Model<AuditLogAttributes, AuditLogCreationAttributes> implements AuditLogAttributes {
   public declare id: number;
   public declare entityType: string;
-  public declare entityId: number;
-  public declare action: 'create' | 'update' | 'delete' | 'approve' | 'reject' | 'view' | 'export' | 'login' | 'logout' | 'access_denied';
-  public declare userId: number;
+  public declare entityId: number | null;
+  public declare action: string;
+  public declare userId: number | null;
   public declare userAgent?: string;
   public declare ipAddress?: string;
   public declare sessionId?: string;
@@ -217,23 +217,20 @@ AuditLog.init(
         len: [1, 100],
       },
     },
+    // Empty when the request names no single record (a calculation run, a sign-in).
     entityId: {
       type: DataTypes.INTEGER,
-      allowNull: false,
-      validate: {
-        min: 1,
-      },
+      allowNull: true,
     },
+    // The verb the route names: create, update, delete, approve, cancel, post and so on.
     action: {
-      type: DataTypes.ENUM('create', 'update', 'delete', 'approve', 'reject', 'view', 'export', 'login', 'logout', 'access_denied'),
+      type: DataTypes.STRING(60),
       allowNull: false,
-      validate: {
-        isIn: [['create', 'update', 'delete', 'approve', 'reject', 'view', 'export', 'login', 'logout', 'access_denied']],
-      },
     },
+    // Empty for requests that need no sign-in (registering, asking for a password reset).
     userId: {
       type: DataTypes.INTEGER,
-      allowNull: false,
+      allowNull: true,
       references: {
         model: 'Users',
         key: 'id',

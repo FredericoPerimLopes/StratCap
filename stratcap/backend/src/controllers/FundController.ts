@@ -1,8 +1,11 @@
 import { Request, Response, NextFunction } from 'express';
 import { Op } from 'sequelize';
+import sequelize from '../db/database';
 import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { normalizeAndValidateWaterfallTerms } from '../services/fundWaterfall';
+import investorClassService from '../services/InvestorClassService';
 
 export class FundController {
   async createFund(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -136,20 +139,38 @@ export class FundController {
     try {
       const { id } = req.params;
       
-      const fund = await Fund.findByPk(id);
-      if (!fund) {
-        throw new AppError('Fund not found', 404);
-      }
+      const updatedFund = await sequelize.transaction(async (transaction) => {
+        const fund = await Fund.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!fund) {
+          throw new AppError('Fund not found', 404);
+        }
 
-      await fund.update(req.body);
-
-      const updatedFund = await Fund.findByPk(id, {
-        include: [
+        const previousRates = {
+          managementFeeRate: fund.managementFeeRate,
+          carriedInterestRate: fund.carriedInterestRate,
+          preferredReturnRate: fund.preferredReturnRate,
+        };
+        await fund.update(req.body, { transaction });
+        await investorClassService.syncMatchingClassRates(
+          fund.id,
+          previousRates,
           {
-            model: FundFamily,
-            as: 'fundFamily'
-          }
-        ]
+            managementFeeRate: fund.managementFeeRate,
+            carriedInterestRate: fund.carriedInterestRate,
+            preferredReturnRate: fund.preferredReturnRate,
+          },
+          transaction,
+        );
+
+        return Fund.findByPk(id, {
+          include: [
+            {
+              model: FundFamily,
+              as: 'fundFamily'
+            }
+          ],
+          transaction,
+        });
       });
 
       res.status(200).json({
@@ -249,6 +270,61 @@ export class FundController {
         success: true,
         data: fund,
         message: `Fund status updated to ${status}`,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async updateWaterfallTerms(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const id = Number(req.params.id);
+      const body = req.body as Record<string, unknown>;
+      const isReset = Object.prototype.hasOwnProperty.call(body, 'waterfallTerms') && body.waterfallTerms === null;
+      const rawTerms = Object.prototype.hasOwnProperty.call(body, 'waterfallTerms') ? body.waterfallTerms : body;
+      const normalized = isReset ? null : normalizeAndValidateWaterfallTerms(rawTerms);
+
+      const updatedFund = await sequelize.transaction(async (transaction) => {
+        const fund = await Fund.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+        if (!fund) {
+          throw new AppError('Fund not found', 404);
+        }
+
+        const previousRates = {
+          preferredReturnRate: fund.preferredReturnRate,
+          carriedInterestRate: fund.carriedInterestRate,
+        };
+        if (normalized === null) {
+          await fund.update({ waterfallTerms: null }, { transaction });
+        } else {
+          const nextPref = String(normalized.hurdles[0].rate);
+          const nextCarry = String(normalized.hurdles[0].carry);
+          await fund.update(
+            {
+              waterfallTerms: normalized,
+              preferredReturnRate: nextPref,
+              carriedInterestRate: nextCarry,
+            },
+            { transaction },
+          );
+          await investorClassService.syncMatchingClassRates(
+            fund.id,
+            previousRates,
+            { preferredReturnRate: nextPref, carriedInterestRate: nextCarry },
+            transaction,
+          );
+        }
+
+        return Fund.findByPk(id, {
+          include: [{ model: FundFamily, as: 'fundFamily' }],
+          transaction,
+        });
+      });
+
+      res.status(200).json({
+        success: true,
+        data: updatedFund,
+        message: normalized === null ? 'Fund waterfall terms reset to default' : 'Fund waterfall terms updated',
       });
     } catch (error) {
       next(error);

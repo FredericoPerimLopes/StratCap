@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { feeAPI, fundAPI } from '../../services/api';
-import CalculationTrail, { CalculationTrailData } from './CalculationTrail';
+import { CalculationTrailData } from './CalculationTrail';
+import FeeCalculationDetail from './FeeCalculationDetail';
+import AccruedCarryPanel from './AccruedCarryPanel';
 import {
   CalculatorIcon,
   CurrencyDollarIcon,
@@ -41,10 +43,13 @@ interface FeeCalculation {
   feeRate: number;
   grossFeeAmount: number;
   netFeeAmount: number;
-  status: 'calculated' | 'posted' | 'paid' | 'reversed';
+  status: 'calculated' | 'posted' | 'billed' | 'paid' | 'reversed';
   isAccrual: boolean;
   calculationDate: string;
   description?: string;
+  metadata?: Record<string, any>;
+  capitalCall?: { id: number; eventNumber: string; status: string } | null;
+  investorCount: number;
 }
 
 interface FeePosting {
@@ -78,6 +83,7 @@ const FeeManagementDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'calculations' | 'postings' | 'reports'>('dashboard');
   const [selectedPeriod, setSelectedPeriod] = useState('all');
   const [viewing, setViewing] = useState<FeeCalculation | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const navigate = useNavigate();
   const [selectedFund, setSelectedFund] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -87,7 +93,8 @@ const FeeManagementDashboard: React.FC = () => {
 
   useEffect(() => {
     const fetchFeeData = async () => {
-      setLoading(true);
+      // A refresh after an action keeps the page, and the open fee, on screen.
+      if (reloadKey === 0) setLoading(true);
       setError(null);
       
       try {
@@ -123,7 +130,10 @@ const FeeManagementDashboard: React.FC = () => {
               status: calc.status || 'calculated',
               isAccrual: calc.isAccrual || false,
               calculationDate: calc.calculatedAt || calc.createdAt,
-              description: calc.description || `${calc.feeType} fee calculation`
+              description: calc.description || `${calc.feeType} fee calculation`,
+              metadata: calc.metadata,
+              capitalCall: calc.capitalCall ?? null,
+              investorCount: (calc.charges || []).length
             }));
             
             allCalculations.push(...transformedCalcs);
@@ -170,7 +180,7 @@ const FeeManagementDashboard: React.FC = () => {
     };
     
     fetchFeeData();
-  }, []);
+  }, [reloadKey]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -190,6 +200,7 @@ const FeeManagementDashboard: React.FC = () => {
     switch (status) {
       case 'calculated': return 'bg-blue-100 text-blue-800';
       case 'posted': return 'bg-green-100 text-green-800';
+      case 'billed': return 'bg-indigo-100 text-indigo-800';
       case 'paid': return 'bg-purple-100 text-purple-800';
       case 'reversed': return 'bg-red-100 text-red-800';
       case 'pending': return 'bg-yellow-100 text-yellow-800';
@@ -516,6 +527,12 @@ const FeeManagementDashboard: React.FC = () => {
           {/* Dashboard Tab */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
+              <AccruedCarryPanel
+                funds={funds}
+                accruals={feeCalculations.filter((calc) => calc.feeType === 'carried_interest' && calc.isAccrual).sort((a, b) => b.id - a.id)}
+                onCalculated={() => setReloadKey((key) => key + 1)}
+              />
+
               {/* Charts */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div>
@@ -691,6 +708,13 @@ const FeeManagementDashboard: React.FC = () => {
                             {getStatusIcon(calculation.status)}
                             <span className="ml-1">{calculation.status}</span>
                           </span>
+                          {calculation.isAccrual && <span className="ml-2 text-xs text-gray-500">accrual</span>}
+                          {calculation.capitalCall && (
+                            <div className="text-xs text-gray-500 mt-1">in {calculation.capitalCall.eventNumber} ({calculation.capitalCall.status})</div>
+                          )}
+                          {calculation.feeType === 'management' && calculation.investorCount > 0 && (
+                            <div className="text-xs text-gray-500 mt-1">{calculation.investorCount} investor shares</div>
+                          )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                           <div className="flex justify-end space-x-2">
@@ -700,6 +724,14 @@ const FeeManagementDashboard: React.FC = () => {
                             >
                               Working
                             </button>
+                            {calculation.feeType === 'management' && calculation.status === 'posted' && !calculation.isAccrual && (
+                              <button
+                                onClick={() => handleViewCalculation(calculation)}
+                                className="text-indigo-600 hover:text-indigo-900"
+                              >
+                                Bill in capital call
+                              </button>
+                            )}
                             {calculation.status === 'calculated' && (
                               <button 
                                 onClick={() => handlePostCalculation(calculation.id)}
@@ -861,12 +893,12 @@ const FeeManagementDashboard: React.FC = () => {
       {/* Modals */}
       {viewing && (
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-full max-w-2xl shadow-lg rounded-md bg-white">
+          <div className="relative top-10 mx-auto p-5 border w-full max-w-3xl shadow-lg rounded-md bg-white">
             <div className="mt-3">
               <h3 className="text-lg font-medium text-gray-900">{viewing.fundName}</h3>
               <p className="text-sm text-gray-500">{new Date(viewing.periodStartDate).toLocaleDateString()} to {new Date(viewing.periodEndDate).toLocaleDateString()}, {viewing.description}</p>
-              <div className="mt-4 max-h-[60vh] overflow-y-auto">
-                <CalculationTrail trail={viewing.trail as CalculationTrailData} />
+              <div className="mt-4 max-h-[70vh] overflow-y-auto">
+                <FeeCalculationDetail calculationId={viewing.id} onChanged={() => setReloadKey((key) => key + 1)} />
               </div>
               <div className="flex justify-end pt-4">
                 <button

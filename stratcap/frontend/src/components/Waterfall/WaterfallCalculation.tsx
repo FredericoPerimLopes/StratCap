@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { waterfallAPI, fundAPI } from '../../services/api';
+import { resolveFundWaterfallTerms } from '../../services/termsApi';
+import { fractionToPercent } from '../../utils/rates';
 import {
   CalculatorIcon,
   ChevronDownIcon,
@@ -55,6 +57,12 @@ interface InvestorAllocation {
   carriedInterest: number;
   totalDistribution: number;
   remainingBalance: number;
+  effectiveTerms?: {
+    carriedInterestRate: string;
+    preferredReturnRate: string;
+    catchUpRate?: string;
+    source: 'fund' | 'investor_class' | 'side_letter';
+  };
 }
 
 interface WaterfallScenario {
@@ -64,6 +72,10 @@ interface WaterfallScenario {
   lpTotal: number;
   gpTotal: number;
   isActive: boolean;
+  /** False for a hypothetical run, which cannot become a distribution. */
+  isDistribution: boolean;
+  /** The distribution created from this calculation, unless it was cancelled. */
+  distribution: { id: number; eventNumber: string; status: string } | null;
   calculatedAt: string;
   tiers: WaterfallTier[];
   investorAllocations: InvestorAllocation[];
@@ -110,7 +122,7 @@ const toScenario = (calc: any): WaterfallScenario => {
   const byInvestor = new Map<number, InvestorAllocation>();
   for (const event of calc.distributionEvents || []) {
     const amount = parseFloat(event.distributionAmount || '0');
-    const row = byInvestor.get(event.investorEntityId) || {
+    const row: InvestorAllocation = byInvestor.get(event.investorEntityId) || {
       investorId: String(event.investorEntityId),
       investorName: event.investor?.name || `Investor ${event.investorEntityId}`,
       commitmentAmount: parseFloat(event.commitment?.commitmentAmount || '0'),
@@ -124,6 +136,9 @@ const toScenario = (calc: any): WaterfallScenario => {
     if (event.eventType === 'return_of_capital') row.returnOfCapital += amount;
     if (event.eventType === 'preferred_return') row.preferredReturn += amount;
     if (event.eventType === 'catch_up' || event.eventType === 'carried_interest') row.carriedInterest += amount;
+    if (event.metadata?.effectiveTerms && !row.effectiveTerms) {
+      row.effectiveTerms = event.metadata.effectiveTerms;
+    }
     row.totalDistribution += amount;
     byInvestor.set(event.investorEntityId, row);
   }
@@ -139,6 +154,8 @@ const toScenario = (calc: any): WaterfallScenario => {
     lpTotal: parseFloat(calc.tierResults?.summary?.lpTotal || '0'),
     gpTotal: parseFloat(calc.tierResults?.summary?.gpTotal || '0'),
     isActive: calc.status === 'approved',
+    isDistribution: calc.calculationType === 'distribution',
+    distribution: calc.capitalActivity && calc.capitalActivity.status !== 'cancelled' ? calc.capitalActivity : null,
     calculatedAt: calc.createdAt,
     tiers,
     investorAllocations,
@@ -149,6 +166,8 @@ const apiError = (err: any, fallback: string): string =>
   err?.response?.data?.details || err?.response?.data?.error || err?.response?.data?.message || fallback;
 
 const WaterfallCalculation: React.FC = () => {
+  const navigate = useNavigate();
+  const [creatingDistributionFor, setCreatingDistributionFor] = useState<string | null>(null);
   const [scenarios, setScenarios] = useState<WaterfallScenario[]>([]);
   const [activeScenario, setActiveScenario] = useState<WaterfallScenario | null>(null);
   const [expandedTiers, setExpandedTiers] = useState<Set<string>>(new Set());
@@ -303,6 +322,47 @@ const WaterfallCalculation: React.FC = () => {
     }
   };
 
+  /** Creates the draft distribution of an approved calculation and opens it. */
+  const createDistribution = async (scenarioId: string) => {
+    setCreatingDistributionFor(scenarioId);
+    setError(null);
+    try {
+      const response = await waterfallAPI.createDistribution(parseInt(scenarioId));
+      navigate(`/capital-activities/${response.data.data.capitalActivity.id}`);
+    } catch (err) {
+      console.error('Error creating distribution:', err);
+      setError(apiError(err, 'Failed to create the distribution'));
+      // A refusal may mean one exists already: reload so its link shows.
+      await loadScenarioHistory();
+    } finally {
+      setCreatingDistributionFor(null);
+    }
+  };
+
+  /** For an approved calculation: the link to its distribution, or the button that creates it. */
+  const distributionAction = (scenario: WaterfallScenario, className: string) => {
+    if (!scenario.isActive || !scenario.isDistribution) return null;
+    if (scenario.distribution) {
+      return (
+        <Link to={`/capital-activities/${scenario.distribution.id}`} onClick={(e) => e.stopPropagation()} className={className}>
+          View distribution {scenario.distribution.eventNumber}
+        </Link>
+      );
+    }
+    return (
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          createDistribution(scenario.id);
+        }}
+        disabled={creatingDistributionFor !== null}
+        className={`${className} disabled:opacity-50`}
+      >
+        {creatingDistributionFor === scenario.id ? 'Creating...' : 'Create distribution'}
+      </button>
+    );
+  };
+
   const runWaterfallCalculation = async () => {
     if (!selectedFund) {
       alert('Please select a fund first');
@@ -378,6 +438,10 @@ const WaterfallCalculation: React.FC = () => {
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Waterfall Calculation</h1>
         <div className="flex space-x-3">
+          {activeScenario && distributionAction(
+            activeScenario,
+            'inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-green-600 hover:bg-green-700'
+          )}
           <button 
             onClick={exportResults}
             disabled={!activeScenario}
@@ -468,6 +532,41 @@ const WaterfallCalculation: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Active Fund Waterfall Structure */}
+        {(() => {
+          const currentFund = funds.find((f) => f.id.toString() === selectedFund);
+          if (!currentFund) return null;
+          const { terms: wf, isAdopted } = resolveFundWaterfallTerms(currentFund);
+          return (
+            <div className="mt-4 pt-4 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 text-sm" data-testid="active-waterfall-structure">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-gray-900">Active waterfall structure:</span>
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${isAdopted ? 'bg-indigo-100 text-indigo-800' : 'bg-gray-100 text-gray-700'}`}>
+                  {isAdopted ? 'Adopted' : 'Default'}
+                </span>
+                <span className="text-gray-700">
+                  {wf.style === 'american' ? 'American (deal-by-deal)' : 'European (whole-fund)'} ·{' '}
+                  {wf.compounding === 'compound' ? 'Compound' : 'Simple'} ·{' '}
+                  {wf.hurdles.length} {wf.hurdles.length === 1 ? 'hurdle' : 'hurdles'}:{' '}
+                  {wf.hurdles
+                    .map(
+                      (h) =>
+                        `${fractionToPercent(h.rate)}% pref / ${fractionToPercent(h.carry)}% carry` +
+                        (Number(h.catchUp) > 0 ? ` / ${fractionToPercent(h.catchUp)}% catch-up` : ' / no catch-up'),
+                    )
+                    .join(' → ')}
+                </span>
+              </div>
+              <Link
+                to={`/scenarios?fundId=${currentFund.id}`}
+                className="text-indigo-600 hover:text-indigo-800 font-medium text-xs"
+              >
+                Change in Scenarios →
+              </Link>
+            </div>
+          );
+        })()}
       </div>
 
       {activeScenario && (
@@ -723,6 +822,12 @@ const WaterfallCalculation: React.FC = () => {
                       <tr key={investor.investorId} className="hover:bg-gray-50">
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="text-sm font-medium text-gray-900">{investor.investorName}</div>
+                          {investor.effectiveTerms && investor.effectiveTerms.source !== 'fund' && (
+                            <span className="inline-flex items-center px-2 py-0.5 mt-1 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
+                              {investor.effectiveTerms.source === 'side_letter' ? 'Side letter' : 'Class'}:{' '}
+                              {fractionToPercent(investor.effectiveTerms.preferredReturnRate)}% pref / {fractionToPercent(investor.effectiveTerms.carriedInterestRate)}% carry
+                            </span>
+                          )}
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                           {formatCurrency(investor.commitmentAmount)}
@@ -804,6 +909,10 @@ const WaterfallCalculation: React.FC = () => {
                         >
                           Approve
                         </button>
+                      )}
+                      {distributionAction(
+                        scenario,
+                        'px-2 py-1 text-xs font-medium text-indigo-600 hover:text-indigo-900 border border-indigo-300 rounded hover:bg-indigo-50'
                       )}
                     </div>
                   </div>

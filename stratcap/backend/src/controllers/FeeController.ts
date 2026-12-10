@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { Decimal } from 'decimal.js';
 import ManagementFeeService from '../services/ManagementFeeService';
+import { AppError } from '../middleware/errorHandler';
 import CarriedInterestFeeService from '../services/CarriedInterestFeeService';
 import FeeOffsetService from '../services/FeeOffsetService';
 import FeeCalculation from '../models/FeeCalculation';
@@ -8,6 +9,8 @@ import FeeCharge from '../models/FeeCharge';
 import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import FeeBasis from '../models/FeeBasis';
+import InvestorEntity from '../models/InvestorEntity';
+import CapitalActivity from '../models/CapitalActivity';
 
 class FeeController {
   private managementFeeService: ManagementFeeService;
@@ -69,7 +72,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -123,7 +126,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -157,7 +160,7 @@ class FeeController {
         data: trueUpCalculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -191,7 +194,8 @@ class FeeController {
         include: [
           { model: FeeOffset, as: 'offsets' },
           { model: FeeWaiver, as: 'waivers' },
-          { model: FeeCharge, as: 'charges' },
+          { model: FeeCharge, as: 'charges', include: [{ model: InvestorEntity, as: 'investor', attributes: ['id', 'name'] }] },
+          { model: CapitalActivity, as: 'capitalCall', attributes: ['id', 'eventNumber', 'status'] },
         ],
         order: [['period_start_date', 'DESC']],
       });
@@ -201,7 +205,7 @@ class FeeController {
         data: calculations,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -224,7 +228,7 @@ class FeeController {
         data: calculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -257,7 +261,7 @@ class FeeController {
         data: calculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -282,7 +286,7 @@ class FeeController {
         data: offset,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -307,7 +311,7 @@ class FeeController {
         data: offset,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -330,7 +334,7 @@ class FeeController {
         data: offsets,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -367,7 +371,7 @@ class FeeController {
         data: serializedSummary,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -402,7 +406,7 @@ class FeeController {
         data: snapshots,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -441,7 +445,7 @@ class FeeController {
         data: basisHistory,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -550,7 +554,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(error instanceof AppError ? error.statusCode : 500).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });

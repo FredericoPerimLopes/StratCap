@@ -9,6 +9,7 @@ A manager asks what LPs and the GP would get if the waterfall terms or the exits
 - `scenario-edit` at `/scenarios/<id>`, `scenario-copy`, `scenario-delete` (a confirm box).
 - Terms: European or American, simple or compounding hurdle, up to six hurdle tiers, catch-up.
 - `scenario-spread-exits`: adds N equal yearly distributions in one step.
+- `scenario-adopt`: **Adopt on fund** on a saved scenario row (manager/admin only, `POST /api/scenarios/:id/adopt`) writes the scenario's waterfall structure (`waterfall_terms`) onto the fund and syncs hurdle 1 onto the fund's preferred return and carry rates.
 
 ## How to get to it (user POV)
 

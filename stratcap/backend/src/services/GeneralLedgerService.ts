@@ -1,738 +1,361 @@
-import { Transaction, Op, QueryTypes } from 'sequelize';
 import { Decimal } from 'decimal.js';
+import { Op, QueryTypes, WhereOptions } from 'sequelize';
 import sequelize from '../db/database';
+import Fund from '../models/Fund';
+import InvestorEntity from '../models/InvestorEntity';
 import { GLAccount } from '../models/GLAccount';
+import { GLPeriodClose } from '../models/GLPeriodClose';
 import { JournalEntry, JournalEntryLineItem } from '../models/JournalEntry';
-import { GLAccountMapping } from '../models/GLAccountMapping';
+import { AppError } from '../middleware/errorHandler';
+import {
+  DEFAULT_CATEGORY, EntryLine, closedThrough, ensureChart, lockBooks, normalBalance, postDraft, reverseEntry,
+  rewriteDraft, toDay, today, writeEntry,
+} from './ledgerCore';
+import { accrueThroughPeriodEnd, lockFundFacilities } from './ledgerPostingCredit';
 
-export interface JournalEntryRequest {
-  entryDate: Date;
-  description: string;
-  reference?: string;
-  sourceType: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
-  sourceId?: string;
+export interface EntryFilters {
   fundId?: number;
-  lineItems: JournalEntryLineItemRequest[];
-  metadata?: Record<string, any>;
+  from?: string;
+  to?: string;
+  source?: string;
+  status?: string;
+  page?: number;
+  limit?: number;
 }
 
-export interface JournalEntryLineItemRequest {
-  glAccountId: number;
-  debitAmount?: string | number | Decimal;
-  creditAmount?: string | number | Decimal;
-  description?: string;
-  reference?: string;
-  fundId?: number;
-  investorId?: number;
-  investmentId?: number;
-  metadata?: Record<string, any>;
-}
+/** The journal's source filter: a group of source types, or one exact source type. */
+export const SOURCE_GROUPS: Record<string, string[]> = {
+  manual: ['manual', 'adjustment', 'closing', 'import'],
+  capital: ['capital_activity', 'capital_allocation', 'distribution_allocation'],
+  fees: ['fee_calculation'],
+  investments: ['investment', 'investment_event'],
+  credit: ['credit_drawdown', 'credit_paydown', 'credit_facility'],
+};
 
-export interface AutoJournalEntryRequest {
-  sourceSystem: string;
-  sourceType: string;
-  sourceSubType?: string;
-  sourceId: string;
-  sourceData: Record<string, any>;
-  entryDate: Date;
-  description: string;
-  reference?: string;
-  fundId?: number;
-  metadata?: Record<string, any>;
-}
+const lastDayOfMonth = (month: string): string => {
+  const [year, monthNumber] = month.split('-').map(Number);
+  return new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
+};
 
-export interface GLAccountRequest {
-  accountNumber: string;
-  accountName: string;
-  accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
-  category: string;
-  subCategory?: string;
-  parentAccountId?: number;
-  requiresSubAccount?: boolean;
-  allowsDirectPosting?: boolean;
-  description?: string;
-  metadata?: Record<string, any>;
-}
+const linesFrom = (lineItems: any[]): EntryLine[] => lineItems.map((line) => ({
+  glAccountId: Number(line.glAccountId),
+  debit: line.debitAmount,
+  credit: line.creditAmount,
+  description: line.description || null,
+  reference: line.reference || null,
+  investorId: line.investorId || null,
+  investmentId: line.investmentId || null,
+}));
 
-export interface TrialBalanceOptions {
-  asOfDate: Date;
-  fundId?: number;
-  includeInactive?: boolean;
-  accountType?: string;
-  category?: string;
-}
-
-export interface TrialBalanceAccount {
-  accountId: number;
-  accountNumber: string;
-  accountName: string;
-  accountType: string;
-  category: string;
-  normalBalance: 'debit' | 'credit';
-  debitBalance: string;
-  creditBalance: string;
-  netBalance: string;
-}
-
-export interface GLAccountBalance {
-  accountId: number;
-  accountNumber: string;
-  accountName: string;
-  debitTotal: string;
-  creditTotal: string;
-  balance: string;
-  balanceType: 'debit' | 'credit';
-}
+const csvCell = (value: unknown): string => {
+  const text = value === null || value === undefined ? '' : String(value);
+  // A leading =, +, - or @ would run as a formula when the file is opened in a spreadsheet.
+  const safe = /^[=+\-@]/.test(text) && Number.isNaN(Number(text)) ? `'${text}` : text;
+  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+};
 
 export class GeneralLedgerService {
-  
-  // System user ID for automated operations
-  private static readonly SYSTEM_USER_ID = 1;
-  
-  /**
-   * Create a new GL account
-   */
-  async createGLAccount(request: GLAccountRequest, _createdBy: number, transaction?: Transaction): Promise<GLAccount> {
-    // Validate account number uniqueness
-    const existingAccount = await GLAccount.findOne({
-      where: { accountNumber: request.accountNumber },
-      transaction,
+  // ---- Chart of accounts ----
+
+  /** A fund's accounts together with the accounts shared by every fund; without a fund, all of them. */
+  async accounts(options: { fundId?: number; includeInactive?: boolean } = {}): Promise<GLAccount[]> {
+    const where: WhereOptions = {};
+    if (options.fundId) Object.assign(where, { [Op.or]: [{ fundId: options.fundId }, { fundId: null }] });
+    if (!options.includeInactive) Object.assign(where, { isActive: true });
+    return GLAccount.findAll({ where, order: [['accountNumber', 'ASC'], ['id', 'ASC']] });
+  }
+
+  async setUpAccounts(fundId: number): Promise<GLAccount[]> {
+    await sequelize.transaction((transaction) => ensureChart(fundId, transaction));
+    return this.accounts({ fundId, includeInactive: true });
+  }
+
+  async createAccount(body: Record<string, any>): Promise<GLAccount> {
+    const fundId: number | null = body.fundId ?? null;
+    if (fundId && !(await Fund.findByPk(fundId))) throw new AppError('Fund not found', 404);
+    const accountNumber = String(body.accountNumber).trim();
+    if (await GLAccount.findOne({ where: { fundId, accountNumber } })) {
+      throw new AppError(`Account number ${accountNumber} already exists ${fundId ? "in this fund's books" : 'among the shared accounts'}`, 409);
+    }
+    const accountType: GLAccount['accountType'] = body.accountType;
+    return GLAccount.create({
+      fundId,
+      accountNumber,
+      accountName: String(body.accountName).trim(),
+      accountType,
+      category: body.category ?? DEFAULT_CATEGORY[accountType],
+      subCategory: body.subCategory,
+      normalBalance: normalBalance(accountType),
+      description: body.description,
+      isActive: true,
+      requiresSubAccount: false,
+      allowsDirectPosting: true,
     });
-
-    if (existingAccount) {
-      throw new Error(`Account number ${request.accountNumber} already exists`);
-    }
-
-    // Validate parent account if specified
-    if (request.parentAccountId) {
-      const parentAccount = await GLAccount.findByPk(request.parentAccountId, { transaction });
-      if (!parentAccount) {
-        throw new Error('Parent account not found');
-      }
-      if (!parentAccount.isActive) {
-        throw new Error('Parent account is not active');
-      }
-    }
-
-    // Determine normal balance based on account type
-    const normalBalance = this.getNormalBalance(request.accountType);
-
-    const glAccount = await GLAccount.create({
-      accountNumber: request.accountNumber,
-      accountName: request.accountName,
-      accountType: request.accountType,
-      category: request.category as any,
-      subCategory: request.subCategory,
-      parentAccountId: request.parentAccountId,
-      isActive: true,
-      requiresSubAccount: request.requiresSubAccount || false,
-      allowsDirectPosting: request.allowsDirectPosting !== false,
-      normalBalance,
-      description: request.description,
-      metadata: request.metadata,
-    }, { transaction });
-
-    return glAccount;
   }
 
-  /**
-   * Create a manual journal entry
-   */
-  async createJournalEntry(request: JournalEntryRequest, createdBy: number, transaction?: Transaction): Promise<JournalEntry> {
-    const t = transaction || await sequelize.transaction();
-
-    try {
-      // Validate line items
-      await this.validateJournalEntryLineItems(request.lineItems, t);
-
-      // Calculate totals
-      const { totalDebit, totalCredit } = this.calculateJournalEntryTotals(request.lineItems);
-
-      // Check if balanced
-      if (!totalDebit.equals(totalCredit)) {
-        throw new Error(`Journal entry is not balanced. Debits: ${totalDebit.toString()}, Credits: ${totalCredit.toString()}`);
-      }
-
-      // Generate entry number
-      const entryNumber = JournalEntry.generateEntryNumber(request.entryDate);
-
-      // Create journal entry
-      const journalEntry = await JournalEntry.create({
-        entryNumber,
-        entryDate: request.entryDate,
-        description: request.description,
-        reference: request.reference,
-        sourceType: request.sourceType,
-        sourceId: request.sourceId,
-        status: 'draft',
-        totalDebitAmount: totalDebit.toString(),
-        totalCreditAmount: totalCredit.toString(),
-        fundId: request.fundId,
-        createdBy,
-        metadata: request.metadata,
-      }, { transaction: t });
-
-      // Create line items
-      for (let i = 0; i < request.lineItems.length; i++) {
-        const lineItem = request.lineItems[i];
-        await JournalEntryLineItem.create({
-          journalEntryId: journalEntry.id,
-          lineNumber: i + 1,
-          glAccountId: lineItem.glAccountId,
-          debitAmount: lineItem.debitAmount?.toString() || '0',
-          creditAmount: lineItem.creditAmount?.toString() || '0',
-          description: lineItem.description,
-          reference: lineItem.reference,
-          fundId: lineItem.fundId,
-          investorId: lineItem.investorId,
-          investmentId: lineItem.investmentId,
-          metadata: lineItem.metadata,
-        }, { transaction: t });
-      }
-
-      if (!transaction) {
-        await t.commit();
-      }
-
-      // Return with line items
-      // Read inside the caller's transaction when there is one; it has not committed yet.
-      return await this.getJournalEntryById(journalEntry.id, transaction);
-    } catch (error) {
-      if (!transaction) {
-        await t.rollback();
-      }
-      throw error;
-    }
+  async updateAccount(id: number, body: Record<string, any>): Promise<GLAccount> {
+    const account = await GLAccount.findByPk(id);
+    if (!account) throw new AppError('GL account not found', 404);
+    const changes: Record<string, unknown> = {};
+    if (body.accountName !== undefined) changes.accountName = String(body.accountName).trim();
+    if (body.description !== undefined) changes.description = body.description;
+    return account.update(changes);
   }
 
-  /**
-   * Create automated journal entry from system transaction
-   */
-  async createAutomatedJournalEntry(request: AutoJournalEntryRequest, transaction?: Transaction): Promise<JournalEntry> {
-    const t = transaction || await sequelize.transaction();
-
-    try {
-      // Find applicable mappings
-      const mappings = await this.findApplicableMappings(
-        request.sourceSystem,
-        request.sourceType,
-        request.sourceSubType,
-        request.sourceData,
-        request.fundId,
-        t
-      );
-
-      if (mappings.length === 0) {
-        throw new Error(`No GL account mappings found for ${request.sourceSystem}:${request.sourceType}`);
+  /** Deactivating keeps the account and its history; it only stops new lines being written to it. */
+  async setAccountActive(id: number, isActive: boolean): Promise<GLAccount> {
+    return sequelize.transaction(async (transaction) => {
+      // Lock the account row so concurrent journal entry writes (which take SHARE locks on accounts) serialize cleanly.
+      const account = await GLAccount.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!account) throw new AppError('GL account not found', 404);
+      if (!isActive) {
+        if (account.systemKey) {
+          throw new AppError(`${account.accountNumber} ${account.accountName} is a starter account that automatic postings use, so it stays active`, 409);
+        }
+        const [row] = await sequelize.query<{ net: string; drafts: string }>(
+          `SELECT COALESCE(SUM(l.debit_amount - l.credit_amount) FILTER (WHERE e.status <> 'draft'), 0) AS net,
+                  COUNT(*) FILTER (WHERE e.status = 'draft') AS drafts
+             FROM "JournalEntryLineItems" l JOIN "JournalEntries" e ON e.id = l.journal_entry_id
+            WHERE l.gl_account_id = :id`,
+          { replacements: { id }, type: QueryTypes.SELECT, transaction }
+        );
+        if (!new Decimal(row.net).isZero()) {
+          throw new AppError(`${account.accountNumber} ${account.accountName} has a balance of ${new Decimal(row.net).toFixed(2)}. Move it to another account before deactivating.`, 409);
+        }
+        if (Number(row.drafts)) {
+          throw new AppError(`${account.accountNumber} ${account.accountName} is used by ${row.drafts} draft entr${Number(row.drafts) === 1 ? 'y' : 'ies'}. Post or delete them first.`, 409);
+        }
       }
-
-      // Generate line items from mappings
-      const lineItems = await this.generateLineItemsFromMappings(mappings, request.sourceData);
-
-      // Create journal entry
-      const journalEntryRequest: JournalEntryRequest = {
-        entryDate: request.entryDate,
-        description: request.description,
-        reference: request.reference,
-        sourceType: 'automated',
-        sourceId: request.sourceId,
-        fundId: request.fundId,
-        lineItems,
-        metadata: {
-          ...request.metadata,
-          sourceSystem: request.sourceSystem,
-          sourceType: request.sourceType,
-          sourceSubType: request.sourceSubType,
-          autoGenerated: true,
-        },
-      };
-
-      const journalEntry = await this.createJournalEntry(journalEntryRequest, GeneralLedgerService.SYSTEM_USER_ID, t);
-
-      // Auto-post if configured
-      if (this.shouldAutoPost(request.sourceSystem, request.sourceType)) {
-        await this.postJournalEntry(journalEntry.id, GeneralLedgerService.SYSTEM_USER_ID, t);
-      }
-
-      if (!transaction) {
-        await t.commit();
-      }
-
-      return journalEntry;
-    } catch (error) {
-      if (!transaction) {
-        await t.rollback();
-      }
-      throw error;
-    }
+      return account.update({ isActive }, { transaction });
+    });
   }
 
-  /**
-   * Post a journal entry
-   */
-  async postJournalEntry(journalEntryId: number, postedBy: number, transaction?: Transaction): Promise<JournalEntry> {
-    const t = transaction || await sequelize.transaction();
+  // ---- Journal ----
 
-    try {
-      const journalEntry = await JournalEntry.findByPk(journalEntryId, {
-        include: [{ model: JournalEntryLineItem, as: 'lineItems' }],
-        transaction: t,
+  private entryWhere(filters: EntryFilters): WhereOptions {
+    const where: Record<string, unknown> = {};
+    if (filters.fundId) where.fundId = filters.fundId;
+    if (filters.from || filters.to) {
+      where.entryDate = { ...(filters.from && { [Op.gte]: toDay(filters.from) }), ...(filters.to && { [Op.lte]: toDay(filters.to) }) };
+    }
+    if (filters.status) where.status = filters.status;
+    if (filters.source === 'automatic') where.sourceEvent = { [Op.ne]: null };
+    else if (filters.source) where.sourceType = SOURCE_GROUPS[filters.source] ?? filters.source;
+    return where;
+  }
+
+  async entries(filters: EntryFilters) {
+    const limit = Math.min(filters.limit || 50, 200);
+    const page = Math.max(filters.page || 1, 1);
+    const { rows, count } = await JournalEntry.findAndCountAll({
+      where: this.entryWhere(filters),
+      order: [['entryDate', 'DESC'], ['id', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
+    });
+    return { entries: rows, total: count, page, limit };
+  }
+
+  async entry(id: number) {
+    const entry = await JournalEntry.findByPk(id, {
+      include: [
+        { model: JournalEntryLineItem, as: 'lineItems', include: [{ model: GLAccount, as: 'glAccount', attributes: ['id', 'accountNumber', 'accountName', 'accountType'] }] },
+        { model: JournalEntry, as: 'reversalEntry', attributes: ['id', 'entryNumber', 'entryDate'] },
+      ],
+      order: [[{ model: JournalEntryLineItem, as: 'lineItems' }, 'lineNumber', 'ASC']],
+    });
+    if (!entry) throw new AppError('Journal entry not found', 404);
+    const investorIds = [...new Set(entry.lineItems!.map((line) => line.investorId).filter(Boolean))] as number[];
+    const investors = new Map(
+      (investorIds.length ? await InvestorEntity.findAll({ where: { id: investorIds }, attributes: ['id', 'name'] }) : [])
+        .map((investor) => [investor.id, investor.name])
+    );
+    const plain: any = entry.toJSON();
+    plain.lineItems = plain.lineItems.map((line: any) => ({ ...line, investorName: line.investorId ? investors.get(line.investorId) ?? null : null }));
+    return plain;
+  }
+
+  /** A hand-written entry. It is saved as a draft unless `post` is set. */
+  async createEntry(body: Record<string, any>, userId?: number) {
+    const entry = await sequelize.transaction((transaction) => writeEntry({
+      fundId: body.fundId ?? null,
+      entryDate: toDay(body.entryDate),
+      description: body.description,
+      reference: body.reference,
+      sourceType: 'manual',
+      status: body.post ? 'posted' : 'draft',
+      userId,
+      lines: linesFrom(body.lineItems),
+    }, transaction));
+    return this.entry(entry.id);
+  }
+
+  async updateEntry(id: number, body: Record<string, any>) {
+    await sequelize.transaction(async (transaction) => {
+      const entry = await JournalEntry.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!entry) throw new AppError('Journal entry not found', 404);
+      await rewriteDraft(entry, {
+        fundId: body.fundId ?? null,
+        entryDate: toDay(body.entryDate),
+        description: body.description,
+        reference: body.reference,
+        lines: linesFrom(body.lineItems),
+      }, transaction);
+    });
+    return this.entry(id);
+  }
+
+  /** Only a draft can be deleted: it was never part of the ledger. */
+  async deleteDraft(id: number): Promise<void> {
+    await sequelize.transaction(async (transaction) => {
+      const entry = await JournalEntry.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!entry) throw new AppError('Journal entry not found', 404);
+      if (entry.status !== 'draft') throw new AppError(`A ${entry.status} entry cannot be deleted. Reverse it instead.`, 409);
+      await JournalEntryLineItem.destroy({ where: { journalEntryId: id }, transaction });
+      await entry.destroy({ transaction });
+    });
+  }
+
+  async postEntry(id: number, userId?: number) {
+    await sequelize.transaction(async (transaction) => {
+      const entry = await JournalEntry.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!entry) throw new AppError('Journal entry not found', 404);
+      await postDraft(entry, userId ?? null, transaction);
+    });
+    return this.entry(id);
+  }
+
+  /** Returns the mirror entry. */
+  async reverse(id: number, body: { reason: string; date?: string }, userId?: number) {
+    const mirror = await sequelize.transaction((transaction) =>
+      reverseEntry(id, { reason: body.reason, date: body.date ? toDay(body.date) : undefined, userId }, transaction));
+    return this.entry(mirror.id);
+  }
+
+  /** Every line of the entries that match the filters, one CSV row per line. */
+  async exportCsv(filters: EntryFilters): Promise<string> {
+    const entries = await JournalEntry.findAll({
+      where: this.entryWhere(filters),
+      include: [{ model: JournalEntryLineItem, as: 'lineItems', include: [{ model: GLAccount, as: 'glAccount' }] }],
+      order: [['entryDate', 'ASC'], ['id', 'ASC'], [{ model: JournalEntryLineItem, as: 'lineItems' }, 'lineNumber', 'ASC']],
+    });
+    const funds = new Map((await Fund.findAll({ attributes: ['id', 'code'] })).map((fund) => [fund.id, fund.code]));
+    const header = ['Entry', 'Date', 'Status', 'Fund', 'Source', 'Source ID', 'Event', 'Description', 'Reference',
+      'Line', 'Account', 'Account name', 'Debit', 'Credit', 'Investor ID', 'Investment ID', 'Line description'];
+    const rows = entries.flatMap((entry) => entry.lineItems!.map((line) => [
+      entry.entryNumber, toDay(entry.entryDate), entry.status, entry.fundId ? funds.get(entry.fundId) : '', entry.sourceType,
+      entry.sourceId, entry.sourceEvent, entry.description, entry.reference, line.lineNumber, line.glAccount?.accountNumber,
+      line.glAccount?.accountName, new Decimal(line.debitAmount).toFixed(2), new Decimal(line.creditAmount).toFixed(2),
+      line.investorId, line.investmentId, line.description,
+    ]));
+    return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  }
+
+  // ---- Trial balance ----
+
+  /**
+   * Every account's debits and credits up to a date. A reversed entry and its mirror both
+   * count: they are both in the ledger and cancel out. Drafts never count.
+   */
+  async trialBalance(options: { fundId?: number; asOf?: string; includeInactive?: boolean }) {
+    const asOf = options.asOf ? toDay(options.asOf) : today();
+    const rows = await sequelize.query<any>(
+      `SELECT a.id, a.fund_id, a.account_number, a.account_name, a.account_type, a.category, a.normal_balance, a.is_active,
+              COALESCE(SUM(l.debit_amount) FILTER (WHERE e.id IS NOT NULL), 0) AS debits,
+              COALESCE(SUM(l.credit_amount) FILTER (WHERE e.id IS NOT NULL), 0) AS credits
+         FROM "GLAccounts" a
+         LEFT JOIN "JournalEntryLineItems" l ON l.gl_account_id = a.id
+         LEFT JOIN "JournalEntries" e ON e.id = l.journal_entry_id AND e.status <> 'draft' AND e.entry_date <= :asOf
+              ${options.fundId ? 'AND e.fund_id = :fundId' : ''}
+        ${options.fundId ? 'WHERE a.fund_id = :fundId OR a.fund_id IS NULL' : ''}
+        GROUP BY a.id
+        ORDER BY a.account_number, a.id`,
+      { replacements: { asOf, fundId: options.fundId ?? null }, type: QueryTypes.SELECT }
+    );
+    let totalDebits = new Decimal(0);
+    let totalCredits = new Decimal(0);
+    const accounts = rows
+      .filter((row) => options.includeInactive || row.is_active || !new Decimal(row.debits).equals(row.credits))
+      .map((row) => {
+        const net = new Decimal(row.debits).minus(row.credits);
+        const debitBalance = net.isPositive() ? net : new Decimal(0);
+        const creditBalance = net.isNegative() ? net.abs() : new Decimal(0);
+        totalDebits = totalDebits.plus(debitBalance);
+        totalCredits = totalCredits.plus(creditBalance);
+        return {
+          accountId: row.id,
+          fundId: row.fund_id,
+          accountNumber: row.account_number,
+          accountName: row.account_name,
+          accountType: row.account_type,
+          category: row.category,
+          normalBalance: row.normal_balance,
+          debitTotal: new Decimal(row.debits).toFixed(2),
+          creditTotal: new Decimal(row.credits).toFixed(2),
+          debitBalance: debitBalance.toFixed(2),
+          creditBalance: creditBalance.toFixed(2),
+          netBalance: net.toFixed(2),
+        };
       });
-
-      if (!journalEntry) {
-        throw new Error('Journal entry not found');
-      }
-
-      if (!journalEntry.canPost()) {
-        throw new Error('Journal entry cannot be posted');
-      }
-
-      // Update status
-      await journalEntry.update({
-        status: 'posted',
-        postedBy,
-        postedAt: new Date(),
-      }, { transaction: t });
-
-      if (!transaction) {
-        await t.commit();
-      }
-
-      return await this.getJournalEntryById(journalEntryId, transaction);
-    } catch (error) {
-      if (!transaction) {
-        await t.rollback();
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Reverse a journal entry
-   */
-  async reverseJournalEntry(
-    journalEntryId: number,
-    reversalReason: string,
-    reversedBy: number,
-    transaction?: Transaction
-  ): Promise<JournalEntry> {
-    const t = transaction || await sequelize.transaction();
-
-    try {
-      const originalEntry = await JournalEntry.findByPk(journalEntryId, {
-        include: [{ model: JournalEntryLineItem, as: 'lineItems' }],
-        transaction: t,
-      });
-
-      if (!originalEntry) {
-        throw new Error('Original journal entry not found');
-      }
-
-      if (!originalEntry.canReverse()) {
-        throw new Error('Journal entry cannot be reversed');
-      }
-
-      // Create reversal entry with opposite amounts
-      const reversalLineItems: JournalEntryLineItemRequest[] = originalEntry.lineItems!.map(lineItem => ({
-        glAccountId: lineItem.glAccountId,
-        debitAmount: lineItem.creditAmount, // Swap debit and credit
-        creditAmount: lineItem.debitAmount,
-        description: `Reversal: ${lineItem.description || originalEntry.description}`,
-        reference: lineItem.reference,
-        fundId: lineItem.fundId,
-        investorId: lineItem.investorId,
-        investmentId: lineItem.investmentId,
-        metadata: {
-          ...lineItem.metadata,
-          reversalOf: lineItem.id,
-        },
-      }));
-
-      const reversalRequest: JournalEntryRequest = {
-        entryDate: new Date(),
-        description: `Reversal of ${originalEntry.entryNumber}: ${reversalReason}`,
-        reference: originalEntry.reference,
-        sourceType: 'adjustment',
-        sourceId: originalEntry.sourceId,
-        fundId: originalEntry.fundId,
-        lineItems: reversalLineItems,
-        metadata: {
-          ...originalEntry.metadata,
-          reversalOf: originalEntry.id,
-          reversalReason,
-        },
-      };
-
-      const reversalEntry = await this.createJournalEntry(reversalRequest, reversedBy, t);
-
-      // Auto-post the reversal entry
-      await this.postJournalEntry(reversalEntry.id, reversedBy, t);
-
-      // Update original entry
-      await originalEntry.update({
-        status: 'reversed',
-        reversalId: reversalEntry.id,
-        reversedBy: reversedBy,
-        reversedAt: new Date(),
-        reversalReason,
-      }, { transaction: t });
-
-      if (!transaction) {
-        await t.commit();
-      }
-
-      return reversalEntry;
-    } catch (error) {
-      if (!transaction) {
-        await t.rollback();
-      }
-      throw error;
-    }
-  }
-
-  /**
-   * Get trial balance
-   */
-  async getTrialBalance(options: TrialBalanceOptions): Promise<TrialBalanceAccount[]> {
-    const whereClause: any = {
-      isActive: true,
-    };
-
-    if (!options.includeInactive) {
-      whereClause.isActive = true;
-    }
-
-    if (options.accountType) {
-      whereClause.accountType = options.accountType;
-    }
-
-    if (options.category) {
-      whereClause.category = options.category;
-    }
-
-    // Build complex query to calculate balances
-    const query = `
-      WITH account_balances AS (
-        SELECT 
-          gl.id as account_id,
-          gl."accountNumber" as account_number,
-          gl."accountName" as account_name,
-          gl."accountType" as account_type,
-          gl.category,
-          gl."normalBalance" as normal_balance,
-          COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-            THEN CAST(jel."debitAmount" AS DECIMAL(20,4))
-            ELSE 0 END
-          ), 0) as total_debits,
-          COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-            THEN CAST(jel."creditAmount" AS DECIMAL(20,4))
-            ELSE 0 END
-          ), 0) as total_credits
-        FROM "GLAccounts" gl
-        LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel."glAccountId"
-        LEFT JOIN "JournalEntries" je ON jel."journalEntryId" = je.id
-        WHERE gl."isActive" = true
-        ${options.fundId ? 'AND (jel."fundId" = :fundId OR jel."fundId" IS NULL)' : ''}
-        GROUP BY gl.id, gl."accountNumber", gl."accountName", gl."accountType", gl.category, gl."normalBalance"
-      )
-      SELECT 
-        account_id,
-        account_number,
-        account_name,
-        account_type,
-        category,
-        normal_balance,
-        total_debits,
-        total_credits,
-        (total_debits - total_credits) as net_balance,
-        CASE 
-          WHEN normal_balance = 'debit' THEN total_debits
-          ELSE total_credits
-        END as balance_amount,
-        CASE 
-          WHEN (total_debits - total_credits) >= 0 THEN 'debit'
-          ELSE 'credit'
-        END as balance_type
-      FROM account_balances
-      WHERE total_debits > 0 OR total_credits > 0
-      ORDER BY account_number
-    `;
-
-    const results = await sequelize.query(query, {
-      type: QueryTypes.SELECT,
-      replacements: {
-        asOfDate: options.asOfDate,
-        fundId: options.fundId,
-      },
-    }) as any[];
-
-    return results.map(row => ({
-      accountId: row.account_id,
-      accountNumber: row.account_number,
-      accountName: row.account_name,
-      accountType: row.account_type,
-      category: row.category,
-      normalBalance: row.normal_balance,
-      debitBalance: row.normal_balance === 'debit' && parseFloat(row.net_balance) >= 0 
-        ? Math.abs(parseFloat(row.net_balance)).toString() 
-        : '0',
-      creditBalance: row.normal_balance === 'credit' && parseFloat(row.net_balance) <= 0 
-        ? Math.abs(parseFloat(row.net_balance)).toString() 
-        : '0',
-      netBalance: row.net_balance,
-    }));
-  }
-
-  /**
-   * Get account balance for a specific account
-   */
-  async getAccountBalance(accountId: number, asOfDate: Date, fundId?: number): Promise<GLAccountBalance> {
-    const query = `
-      SELECT 
-        gl.id as account_id,
-        gl."accountNumber" as account_number,
-        gl."accountName" as account_name,
-        COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-          THEN CAST(jel."debitAmount" AS DECIMAL(20,4))
-          ELSE 0 END
-        ), 0) as total_debits,
-        COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-          THEN CAST(jel."creditAmount" AS DECIMAL(20,4))
-          ELSE 0 END
-        ), 0) as total_credits
-      FROM "GLAccounts" gl
-      LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel."glAccountId"
-      LEFT JOIN "JournalEntries" je ON jel."journalEntryId" = je.id
-      WHERE gl.id = :accountId
-      ${fundId ? 'AND (jel."fundId" = :fundId OR jel."fundId" IS NULL)' : ''}
-      GROUP BY gl.id, gl."accountNumber", gl."accountName"
-    `;
-
-    const results = await sequelize.query(query, {
-      type: QueryTypes.SELECT,
-      replacements: {
-        accountId,
-        asOfDate,
-        fundId,
-      },
-    }) as any[];
-
-    if (results.length === 0) {
-      throw new Error('GL account not found');
-    }
-
-    const row = results[0];
-    const debitTotal = new Decimal(row.total_debits || '0');
-    const creditTotal = new Decimal(row.total_credits || '0');
-    const balance = debitTotal.minus(creditTotal);
-
     return {
-      accountId: row.account_id,
-      accountNumber: row.account_number,
-      accountName: row.account_name,
-      debitTotal: debitTotal.toString(),
-      creditTotal: creditTotal.toString(),
-      balance: balance.abs().toString(),
-      balanceType: balance.greaterThanOrEqualTo(0) ? 'debit' : 'credit',
+      asOfDate: asOf,
+      fundId: options.fundId ?? null,
+      accounts,
+      totalDebits: totalDebits.toFixed(2),
+      totalCredits: totalCredits.toFixed(2),
+      balanced: totalDebits.equals(totalCredits),
     };
   }
 
-  /**
-   * Get journal entry by ID
-   */
-  async getJournalEntryById(journalEntryId: number, transaction?: Transaction): Promise<JournalEntry> {
-    const journalEntry = await JournalEntry.findByPk(journalEntryId, {
-      transaction,
-      include: [
-        {
-          model: JournalEntryLineItem,
-          as: 'lineItems',
-          include: [{ model: GLAccount, as: 'glAccount' }],
-        },
-      ],
-    });
+  // ---- Period close ----
 
-    if (!journalEntry) {
-      throw new Error('Journal entry not found');
-    }
-
-    return journalEntry;
+  async periods(fundId: number) {
+    if (!(await Fund.findByPk(fundId))) throw new AppError('Fund not found', 404);
+    const periods = await GLPeriodClose.findAll({ where: { fundId }, order: [['periodEnd', 'DESC']] });
+    return { fundId, closedThrough: await closedThrough(fundId), periods };
   }
 
   /**
-   * Private helper methods
+   * Closes a month on a fund's books. From then on nothing can be posted to the fund dated on
+   * or before the month's last day, by hand or automatically. Interest on the fund's credit
+   * facilities is accrued through the month end first.
    */
-
-  private getNormalBalance(accountType: string): 'debit' | 'credit' {
-    switch (accountType) {
-      case 'asset':
-      case 'expense':
-        return 'debit';
-      case 'liability':
-      case 'equity':
-      case 'revenue':
-        return 'credit';
-      default:
-        throw new Error(`Unknown account type: ${accountType}`);
-    }
-  }
-
-  private async validateJournalEntryLineItems(lineItems: JournalEntryLineItemRequest[], transaction: Transaction): Promise<void> {
-    for (const lineItem of lineItems) {
-      // Validate GL account exists and can accept postings
-      const glAccount = await GLAccount.findByPk(lineItem.glAccountId, { transaction });
-      if (!glAccount) {
-        throw new Error(`GL account ${lineItem.glAccountId} not found`);
+  async closePeriod(fundId: number, month: string, userId?: number) {
+    const periodEnd = lastDayOfMonth(month);
+    if (periodEnd >= today()) throw new AppError(`${month} has not ended yet. A month can be closed once it is over.`, 400);
+    return sequelize.transaction(async (transaction) => {
+      if (!(await Fund.findByPk(fundId, { transaction }))) throw new AppError('Fund not found', 404);
+      const facilities = await lockFundFacilities(fundId, transaction);
+      await lockBooks(fundId, transaction);
+      const closed = await closedThrough(fundId, transaction);
+      if (closed && closed >= periodEnd) throw new AppError(`The fund's books are already closed through ${closed}`, 409);
+      const drafts = await JournalEntry.count({ where: { fundId, status: 'draft', entryDate: { [Op.lte]: periodEnd } }, transaction });
+      if (drafts) {
+        throw new AppError(`${drafts} draft entr${drafts === 1 ? 'y is' : 'ies are'} dated on or before ${periodEnd}. Post or delete ${drafts === 1 ? 'it' : 'them'} before closing.`, 409);
       }
-      if (!glAccount.canPostDirectly()) {
-        throw new Error(`GL account ${glAccount.accountName} does not allow direct posting`);
-      }
-
-      // Validate amounts
-      const debitAmount = new Decimal(lineItem.debitAmount || '0');
-      const creditAmount = new Decimal(lineItem.creditAmount || '0');
-
-      if (debitAmount.lessThan(0) || creditAmount.lessThan(0)) {
-        throw new Error('Debit and credit amounts must be non-negative');
-      }
-
-      if (debitAmount.equals(0) && creditAmount.equals(0)) {
-        throw new Error('Line item must have either debit or credit amount');
-      }
-
-      if (debitAmount.greaterThan(0) && creditAmount.greaterThan(0)) {
-        throw new Error('Line item cannot have both debit and credit amounts');
-      }
-    }
-  }
-
-  private calculateJournalEntryTotals(lineItems: JournalEntryLineItemRequest[]): { totalDebit: Decimal; totalCredit: Decimal } {
-    let totalDebit = new Decimal(0);
-    let totalCredit = new Decimal(0);
-
-    for (const lineItem of lineItems) {
-      totalDebit = totalDebit.plus(lineItem.debitAmount || '0');
-      totalCredit = totalCredit.plus(lineItem.creditAmount || '0');
-    }
-
-    return { totalDebit, totalCredit };
-  }
-
-  private async findApplicableMappings(
-    sourceSystem: string,
-    sourceType: string,
-    sourceSubType: string | undefined,
-    sourceData: Record<string, any>,
-    fundId: number | undefined,
-    transaction: Transaction
-  ): Promise<GLAccountMapping[]> {
-    const whereClause: any = {
-      sourceSystem,
-      sourceType,
-      isActive: true,
-    };
-
-    if (sourceSubType) {
-      whereClause.sourceSubType = sourceSubType;
-    }
-
-    if (fundId) {
-      whereClause[Op.or] = [
-        { fundId },
-        { fundId: null },
-      ];
-    }
-
-    const mappings = await GLAccountMapping.findAll({
-      where: whereClause,
-      include: [
-        { model: GLAccount, as: 'glAccount' },
-        { model: GLAccount, as: 'debitAccount' },
-        { model: GLAccount, as: 'creditAccount' },
-      ],
-      order: [['priority', 'ASC']],
-      transaction,
+      const accruals = await accrueThroughPeriodEnd(facilities, periodEnd, transaction);
+      const existing = await GLPeriodClose.findOne({ where: { fundId, periodEnd }, transaction });
+      const values = { status: 'closed' as const, closedBy: userId ?? null, closedAt: new Date(), reopenedBy: null, reopenedAt: null };
+      const period = existing
+        ? await existing.update(values, { transaction })
+        : await GLPeriodClose.create({ fundId, periodEnd, ...values }, { transaction });
+      return { period, closedThrough: periodEnd, interestAccrualsPosted: accruals };
     });
-
-    // Filter by conditions
-    return mappings.filter(mapping => mapping.matchesConditions(sourceData));
   }
 
-  private async generateLineItemsFromMappings(
-    mappings: GLAccountMapping[],
-    sourceData: Record<string, any>
-  ): Promise<JournalEntryLineItemRequest[]> {
-    const lineItems: JournalEntryLineItemRequest[] = [];
-
-    for (const mapping of mappings) {
-      // Extract amount from source data
-      const amount = this.extractAmountFromSourceData(sourceData, mapping);
-      
-      if (amount.greaterThan(0)) {
-        // Create debit line item
-        if (mapping.debitAccountId) {
-          lineItems.push({
-            glAccountId: mapping.debitAccountId,
-            debitAmount: amount.toString(),
-            creditAmount: '0',
-            description: mapping.description || 'Automated entry',
-            metadata: { mappingId: mapping.id },
-          });
-        }
-
-        // Create credit line item
-        if (mapping.creditAccountId) {
-          lineItems.push({
-            glAccountId: mapping.creditAccountId,
-            debitAmount: '0',
-            creditAmount: amount.toString(),
-            description: mapping.description || 'Automated entry',
-            metadata: { mappingId: mapping.id },
-          });
-        }
-
-        // If only one account specified, determine side based on account type
-        if (!mapping.debitAccountId && !mapping.creditAccountId) {
-          const side = this.determineTransactionSide(mapping.glAccount!, sourceData);
-          lineItems.push({
-            glAccountId: mapping.glAccountId,
-            debitAmount: side === 'debit' ? amount.toString() : '0',
-            creditAmount: side === 'credit' ? amount.toString() : '0',
-            description: mapping.description || 'Automated entry',
-            metadata: { mappingId: mapping.id },
-          });
-        }
-      }
-    }
-
-    return lineItems;
-  }
-
-  private extractAmountFromSourceData(sourceData: Record<string, any>, mapping: GLAccountMapping): Decimal {
-    // This would be more sophisticated in practice, extracting amounts based on mapping configuration
-    const amountField = mapping.metadata?.amountField || 'amount';
-    return new Decimal(sourceData[amountField] || '0');
-  }
-
-  private determineTransactionSide(glAccount: GLAccount, sourceData: Record<string, any>): 'debit' | 'credit' {
-    // Determine based on account type and transaction nature
-    // This is a simplified implementation
-    const transactionType = sourceData.transactionType || 'normal';
-    
-    if (transactionType === 'normal') {
-      return glAccount.normalBalance;
-    } else {
-      return glAccount.normalBalance === 'debit' ? 'credit' : 'debit';
-    }
-  }
-
-  private shouldAutoPost(_sourceSystem: string, sourceType: string): boolean {
-    // Configuration would determine which automated entries should be auto-posted
-    const autoPostTypes = ['capital_activity', 'fee', 'distribution'];
-    return autoPostTypes.includes(sourceType);
+  /** Reopens the latest closed month. Earlier months stay closed until the later ones are reopened. */
+  async reopenPeriod(fundId: number, month: string, userId?: number) {
+    const periodEnd = lastDayOfMonth(month);
+    return sequelize.transaction(async (transaction) => {
+      await lockBooks(fundId, transaction);
+      const period = await GLPeriodClose.findOne({ where: { fundId, periodEnd, status: 'closed' }, transaction });
+      if (!period) throw new AppError(`${month} is not closed for this fund`, 409);
+      const closed = await closedThrough(fundId, transaction);
+      if (closed !== periodEnd) throw new AppError(`The books are closed through ${closed}. Reopen the later months first.`, 409);
+      await period.update({ status: 'reopened', reopenedBy: userId ?? null, reopenedAt: new Date() }, { transaction });
+      return { period, closedThrough: await closedThrough(fundId, transaction) };
+    });
   }
 }
+
+export default new GeneralLedgerService();

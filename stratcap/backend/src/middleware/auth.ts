@@ -153,7 +153,7 @@ export const authorize = (...roles: string[]) => {
 };
 
 // Routers that check roles on every write themselves, and give viewers some (running a query).
-const OWN_ROLE_CHECKS = /^\/(credit-facilities|data-analysis|general-ledger|global-entities|scenarios)(\/|$)/;
+const OWN_ROLE_CHECKS = /^\/(credit-facilities|data-analysis|general-ledger|global-entities|scenarios|configuration)(\/|$)/;
 
 export const readOnlyViewers = (req: AuthRequest, _res: Response, next: NextFunction): void => {
   const reads = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);

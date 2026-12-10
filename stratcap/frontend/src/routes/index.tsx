@@ -11,10 +11,8 @@ import SimpleLogin from '../components/Auth/SimpleLogin';
 import UserRegistration from '../components/Auth/UserRegistration';
 import RegistrationSuccess from '../components/Auth/RegistrationSuccess';
 import SetupPassword from '../components/Auth/SetupPassword';
-import MFALogin from '../components/Auth/MFALogin';
 import ForgotPassword from '../components/Auth/ForgotPassword';
 import ResetPassword from '../components/Auth/ResetPassword';
-import MFASetup from '../components/Auth/MFASetup';
 
 // Dashboard
 import Dashboard from '../components/Dashboard/Dashboard';
@@ -39,12 +37,14 @@ import InvestorForm from '../components/Investors/InvestorForm';
 import InvestorDetails from '../components/Investors/InvestorDetails';
 
 // Investor Transfer
-import { InvestorTransferWizard } from '../components/InvestorTransfer';
+import TransferWizard from '../components/InvestorTransfer/TransferWizard';
 
 // Capital Activities
 import CapitalActivityList from '../components/CapitalActivities/CapitalActivityList';
 import CapitalActivityForm from '../components/CapitalActivities/CapitalActivityForm';
 import CapitalActivityDetails from '../components/CapitalActivities/CapitalActivityDetails';
+import MailOutbox from '../components/Notices/MailOutbox';
+import NoticeTemplates from '../components/Notices/NoticeTemplates';
 
 // Waterfall
 import WaterfallCalculation from '../components/Waterfall/WaterfallCalculation';
@@ -55,6 +55,11 @@ import ReportsList from '../components/Reports/ReportsList';
 import ReportBuilder from '../components/Reports/ReportBuilder';
 import ReportViewer from '../components/Reports/ReportViewer';
 import ReportPreview from '../components/Reports/ReportPreview';
+
+// Documents
+import DocumentsList from '../components/Documents/DocumentsList';
+import { DocumentUploadPage } from '../components/Documents/DocumentUploadDialog';
+import DocumentApprovals from '../components/Documents/DocumentApprovals';
 
 // Credit Facilities
 import CreditFacilityList from '../components/CreditFacility/CreditFacilityList';
@@ -74,12 +79,18 @@ import GlobalEntityDirectory from '../components/GlobalEntity/GlobalEntityDirect
 import PivotTableBuilder from '../components/DataAnalysis/PivotTableBuilder';
 
 // General Ledger
+import JournalEntries from '../components/GeneralLedger/JournalEntries';
+import JournalEntryDetail from '../components/GeneralLedger/JournalEntryDetail';
 import JournalEntryForm from '../components/GeneralLedger/JournalEntryForm';
+import ChartOfAccounts from '../components/GeneralLedger/ChartOfAccounts';
 import TrialBalance from '../components/GeneralLedger/TrialBalance';
+import PeriodClose from '../components/GeneralLedger/PeriodClose';
 
 // Configuration Management
 import SystemSettings from '../components/Configuration/SystemSettings';
 import UserPreferences from '../components/Configuration/UserPreferences';
+import Users from '../components/admin/Users';
+import AuditLog from '../components/admin/AuditLog';
 
 // Protected Route Component
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -125,10 +136,10 @@ const AppRoutes: React.FC = () => {
           <Route path="register" element={<UserRegistration />} />
           <Route path="registration-success" element={<RegistrationSuccess />} />
           <Route path="setup-password" element={<SetupPassword />} />
-          <Route path="mfa" element={<MFALogin email="" tempToken="" onSuccess={() => {}} onBack={() => {}} />} />
+          <Route path="mfa" element={<Navigate to="/auth/login" replace />} />
           <Route path="forgot-password" element={<ForgotPassword />} />
           <Route path="reset-password" element={<ResetPassword />} />
-          <Route path="mfa-setup" element={<MFASetup />} />
+          <Route path="mfa-setup" element={<Navigate to="/configuration/preferences" replace />} />
         </Route>
 
         {/* Protected Dashboard Routes */}
@@ -188,8 +199,7 @@ const AppRoutes: React.FC = () => {
             <Route path="new" element={<InvestorForm />} />
             <Route path=":id" element={<InvestorDetails />} />
             <Route path=":id/edit" element={<InvestorForm />} />
-            <Route path="transfer/new" element={<InvestorTransferWizard />} />
-            <Route path="transfer/:id/edit" element={<InvestorTransferWizard />} />
+            <Route path="transfer/new" element={<TransferWizard />} />
           </Route>
 
           {/* Capital Activities */}
@@ -199,6 +209,10 @@ const AppRoutes: React.FC = () => {
             <Route path=":id" element={<CapitalActivityDetails />} />
             <Route path=":id/edit" element={<CapitalActivityForm />} />
           </Route>
+
+          {/* Investor notices and outgoing mail */}
+          <Route path="mail" element={<MailOutbox />} />
+          <Route path="notice-templates" element={<NoticeTemplates />} />
 
           {/* Scenarios */}
           <Route path="scenarios">
@@ -250,15 +264,20 @@ const AppRoutes: React.FC = () => {
 
           {/* General Ledger */}
           <Route path="general-ledger">
-            <Route path="journal-entries" element={<JournalEntryForm />} />
+            <Route index element={<JournalEntries />} />
+            <Route path="journal-entries" element={<JournalEntries />} />
             <Route path="journal-entries/new" element={<JournalEntryForm />} />
+            <Route path="journal-entries/:id" element={<JournalEntryDetail />} />
             <Route path="journal-entries/:id/edit" element={<JournalEntryForm />} />
+            <Route path="accounts" element={<ChartOfAccounts />} />
             <Route path="trial-balance" element={<TrialBalance />} />
+            <Route path="periods" element={<PeriodClose />} />
           </Route>
 
           {/* Reports */}
           <Route path="reports">
             <Route index element={<ReportsList />} />
+            <Route path="capital-account" element={<ReportsList defaultTab="capital-accounts" />} />
             <Route path="builder" element={<ReportBuilder />} />
             <Route path="preview" element={<ReportPreview />} />
             <Route path=":id" element={<ReportViewer />} />
@@ -266,16 +285,22 @@ const AppRoutes: React.FC = () => {
 
           {/* Documents */}
           <Route path="documents">
-            <Route index element={<div>Document List</div>} />
-            <Route path="upload" element={<div>Document Upload</div>} />
-            <Route path="approvals" element={<div>Document Approvals</div>} />
-            <Route path=":id" element={<div>Document Details</div>} />
+            <Route index element={<DocumentsList />} />
+            <Route path="upload" element={<DocumentUploadPage />} />
+            <Route path="approvals" element={<DocumentApprovals />} />
+            <Route path=":id" element={<DocumentsList />} />
           </Route>
 
           {/* Configuration */}
           <Route path="configuration">
             <Route path="system" element={<SystemSettings />} />
             <Route path="preferences" element={<UserPreferences />} />
+          </Route>
+
+          {/* Administration */}
+          <Route path="admin">
+            <Route path="users" element={<Users />} />
+            <Route path="audit-log" element={<AuditLog />} />
           </Route>
         </Route>
 

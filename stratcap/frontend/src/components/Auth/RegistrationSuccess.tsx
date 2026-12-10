@@ -53,9 +53,9 @@ const RegistrationSuccess: React.FC = () => {
                     </div>
                   </div>
                   <div className="ml-3">
-                    <h4 className="text-sm font-medium text-gray-900">Email Confirmation</h4>
+                    <h4 className="text-sm font-medium text-gray-900">Request Received</h4>
                     <p className="text-sm text-gray-500">
-                      Check your inbox for a confirmation email. Click the link to verify your email address.
+                      Your account exists but cannot sign in yet. No email is sent at this step.
                     </p>
                   </div>
                 </div>
@@ -69,7 +69,7 @@ const RegistrationSuccess: React.FC = () => {
                   <div className="ml-3">
                     <h4 className="text-sm font-medium text-gray-900">Administrator Review</h4>
                     <p className="text-sm text-gray-500">
-                      Your account will be reviewed by our administrators. This typically takes 1-2 business days.
+                      An administrator of your firm approves the account and chooses your role.
                     </p>
                   </div>
                 </div>
@@ -83,7 +83,7 @@ const RegistrationSuccess: React.FC = () => {
                   <div className="ml-3">
                     <h4 className="text-sm font-medium text-gray-900">Account Activation</h4>
                     <p className="text-sm text-gray-500">
-                      Once approved, you'll receive an activation email with instructions to complete your setup.
+                      Once approved, sign in with the email and password you just chose. Ask your administrator if it takes long.
                     </p>
                   </div>
                 </div>
@@ -97,10 +97,9 @@ const RegistrationSuccess: React.FC = () => {
                   <h3 className="text-sm font-medium text-blue-800">Important Information</h3>
                   <div className="mt-2 text-sm text-blue-700">
                     <ul className="list-disc list-inside space-y-1">
-                      <li>Your temporary account ID will be sent via email</li>
-                      <li>Multi-factor authentication will be required upon first login</li>
-                      <li>Contact support if you don't receive confirmation within 24 hours</li>
-                      <li>Account approval notifications are sent to your registered email</li>
+                      <li>Signing in before approval tells you the account is still waiting</li>
+                      <li>A new account starts with read-only access unless the administrator chooses otherwise</li>
+                      <li>You can turn on two-step sign-in under User Preferences after you sign in</li>
                     </ul>
                   </div>
                 </div>

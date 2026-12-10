@@ -9,6 +9,7 @@
     "start": "node dist/index.js",
     "test": "jest --coverage",
     "test:watch": "jest --watch",
+    "test:tear": "tear test tests/tear --runs 40",
     "lint": "eslint src --ext .ts",
     "migrate": "sequelize-cli db:migrate",
     "migrate:undo": "sequelize-cli db:migrate:undo",
@@ -48,6 +49,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@anomaly/tear": "^0.3.0",
     "@types/bcrypt": "^5.0.2",
     "@types/compression": "^1.8.1",
     "@types/cookie-parser": "^1.4.9",
@@ -68,6 +70,7 @@
     "@types/uuid": "^9.0.8",
     "@typescript-eslint/eslint-plugin": "^7.7.1",
     "@typescript-eslint/parser": "^7.7.1",
+    "bun": "^1.4.5",
     "eslint": "^8.57.0",
     "jest": "^29.7.0",
     "nodemon": "^3.1.0",

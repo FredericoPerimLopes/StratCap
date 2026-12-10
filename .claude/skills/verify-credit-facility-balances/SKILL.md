@@ -1,6 +1,6 @@
 ---
 name: verify-credit-facility-balances
-description: Model-check the rules that keep a credit facility's balances right (outstanding, available, commitment, terms history, termination) across every order of drawdown, paydown, commitment and status requests. Use before you finish any change to the credit facility services, controller, routes or models, or anything new that writes a credit facility row.
+description: Model-check the rules that keep a credit facility's balances right (outstanding, available, commitment, terms history, termination) across every order of drawdown, paydown, commitment and status requests. Use before you finish any change to the credit facility services, controller, routes or models, or anything new that writes a credit facility, drawdown or paydown row.
 ---
 
 # Verify credit facility balances
@@ -33,7 +33,7 @@ If a rule fails and you decide not to fix it, record it here with a `known-findi
 
 ## Does your change touch this?
 
-Yes, if it changes any file listed under `covers:` below, or adds any code that writes a credit facility row. The run lists changed covered files, and its anchor check fails when the code a model step describes has changed. When in doubt, run it.
+Yes, if it changes any file listed under `covers:` below, or adds any code that writes a credit facility, drawdown or paydown row. The run lists changed covered files, and its anchor check fails when the code a model step describes has changed. When in doubt, run it.
 
 ## Run
 
@@ -43,12 +43,12 @@ From the repo root:
 .claude/skills/verify-credit-facility-balances/scripts/verify
 ```
 
-It takes about two minutes on two cores. It needs Node 18 or later, `git`, `curl`, and `mise` for Java. Set `STRATCAP_FORMAL_JAVA` to a Java 11+ binary to skip mise. The first run downloads TLC (`tla2tools.jar` 1.7.4, checked against its SHA-256) into `~/.cache/stratcap-formal/`. It also installs Java `temurin-21.0.13+9.0.LTS` through mise. The run prints its results folder, a fresh temp folder unless you pass `--out DIR`.
+It takes one to two minutes. It needs Node 18 or later, `git`, `curl`, and `mise` for Java. Set `STRATCAP_FORMAL_JAVA` to a Java 11+ binary to skip mise. The first run downloads TLC (`tla2tools.jar` 1.7.4, checked against its SHA-256) into `~/.cache/stratcap-formal/`. It also installs Java `temurin-21.0.13+9.0.LTS` through mise. The run prints its results folder, a fresh temp folder unless you pass `--out DIR`.
 
 What it does, in order:
 
 1. It lists the covered files that differ from the sync commit, including uncommitted changes.
-2. It checks the anchors in `V/model/anchors.json`. These are the exact code lines that each model step describes, and the allowed list of every call that writes a facility row. Any `DRIFT` stops the run with exit 3.
+2. It checks the anchors in `V/model/anchors.json`. These are the exact code lines that each model step describes, and the allowed list of every line that writes a facility, drawdown or paydown row. Any `DRIFT` stops the run with exit 3.
 3. It runs TLC over `V/model/CreditFacilityBalances.tla` with the bounds in `V/model/CreditFacilityBalances.cfg`. A broken rule is set aside and the rest are checked again. Each broken rule gets its shortest counterexample, printed as steps that show which variables each step changed.
 
 | Exit | Meaning |
@@ -60,7 +60,10 @@ What it does, in order:
 
 ## Reading a result
 
-Read every TLC result with the pstack `/statechart` skill, whether it fails or passes. Run it on `V/model/CreditFacilityBalances.tla` with config `V/model/chart.cfg` and view `V/model/view.mjs`, and send its output to a scratch folder outside the repo. `chart.cfg` has smaller bounds, so the chart stays readable and every rule gets checked. `/statechart` gives each broken rule's shortest path in plain words. When everything holds, it draws how a facility moves between open, suspended and terminated, drawn and undrawn.
+Read every TLC result with the pstack `/statechart` skill, whether it fails or passes. Run it on `V/model/CreditFacilityBalances.tla` with view `V/model/view.mjs`, and send its output to a scratch folder outside the repo. Pick the config by the result:
+
+- **A rule fails:** use `V/model/chart.cfg`. It is small enough to read and still reaches every break in `variants.json`, and `/statechart` gives each broken rule's shortest path in plain words. It is too big for a diagram.
+- **Everything holds:** use `V/model/picture.cfg`. It draws how a facility moves between open, suspended and terminated, drawn and undrawn. Its bounds are too small to prove anything or to find every bug.
 
 To tell a real bug from a modeling error, map each step of the path back to the code using the table below:
 
@@ -70,7 +73,7 @@ To tell a real bug from a modeling error, map each step of the path back to the 
 ## When you change the covered code on purpose
 
 1. Read the diff against each model step it touches, using the table below.
-2. Change the model so that it describes the new code, and update that step's anchors in `V/model/anchors.json` to the new lines. If the change adds a path that writes a facility row, add the path to the model and to `writers.allowed`.
+2. Change the model so that it describes the new code, and update that step's anchors in `V/model/anchors.json` to the new lines. If the change adds a path that writes a facility, drawdown or paydown row, add the path to the model and to `writers.allowed`.
 3. Run `V/scripts/verify --self-test`. Every break must be `caught`. If you changed a line that an edit in `V/model/variants.json` replaces, update that edit first.
 4. Run `V/scripts/verify` and read the result with `/statechart`.
 5. If a known finding was fixed, delete its `known-finding:` line. If you confirmed a new one, add a line and explain it under Known findings.
@@ -79,7 +82,7 @@ To tell a real bug from a modeling error, map each step of the path back to the 
 ## Coverage
 
 ```text
-sync-commit: e483ce91238b6a4206b6e7a3e12ff3e351771dd8
+sync-commit: d3ef4542fbba8eab6ffcfe9e1f0ce55b19d668f0
 covers: stratcap/backend/src/services/DrawdownService.ts
 covers: stratcap/backend/src/services/PaydownService.ts
 covers: stratcap/backend/src/services/CreditFacilityService.ts
@@ -113,7 +116,7 @@ covers: stratcap/backend/src/models/CreditPaydown.ts
 
 ## Scope
 
-**Verified.** All six rules, over every order of these requests on one facility: two drawdowns, two paydowns, amounts of 1 to 3, a starting commitment of 2 that can change to 1 or 3, three server days, maturity on day 1, and up to 1 of interest plus fees due. The four balance rules hold for all of them, about 6.6 million distinct states. Symmetry treats the two drawdowns as interchangeable, and the two paydowns too. That is sound for these rules, which only check states.
+**Verified.** All six rules, over every order of these requests on one facility: two drawdowns, two paydowns, amounts of 1 to 3, a starting commitment of 2 that can change to 1 or 3, three server days, maturity on day 1, and up to 1 of interest plus fees due. All six rules hold for all of them, 3,323,024 distinct states. Symmetry treats the two drawdowns as interchangeable, and the two paydowns too. That is sound for these rules, which only check states.
 
 **Assumed, as abstractions that cover more than the code allows:**
 - Interest and fees due on a day can be any amount from 0 to 1. A payment's split is therefore checked for every possible amount due, not for the accrual arithmetic in `computePosition`.
@@ -123,7 +126,8 @@ covers: stratcap/backend/src/models/CreditPaydown.ts
 - The accrual arithmetic: rates, day counts and rounding to cents. `stratcap/backend/tests/creditAccrual.test.ts` covers those.
 - The borrowing base. The model has `borrowingBaseRequired` false.
 - Upfront fees, rate changes, and the termination date's effect on fees.
-- More than one facility, and any code path that skips the row lock. The anchors fail if a known path stops locking, and the writer list fails if new code writes a facility row.
+- More than one facility, and any code path that skips the row lock. The anchors fail if a known path stops locking, and the writer list fails if new code writes a facility, drawdown or paydown row.
+- A write the writer list cannot see: it matches by name, so a row held in a variable not named for what it is (`record.update(...)`), an association helper, or SQL assembled from pieces gets through.
 - Whether the database actually serializes `SELECT ... FOR UPDATE` as assumed.
 - Bigger bounds than those above. A bug that needs three drawdowns, or four days, is not ruled out.
 
@@ -131,7 +135,8 @@ covers: stratcap/backend/src/models/CreditPaydown.ts
 
 - `V/model/CreditFacilityBalances.tla`: the model, with each step commented with the code it describes.
 - `V/model/CreditFacilityBalances.cfg`: the bounds for `verify`.
-- `V/model/chart.cfg`: smaller bounds for `/statechart`.
+- `V/model/chart.cfg`: smaller bounds for a broken rule's path.
+- `V/model/picture.cfg`: tiny bounds for the diagram of the passing system.
 - `V/model/view.mjs`: plain-English state and step labels for `/statechart`.
 - `V/model/anchors.json`: the code lines each step depends on, and the allowed facility writers.
 - `V/model/variants.json`: the self-test's breaks.

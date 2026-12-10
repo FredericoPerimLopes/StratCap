@@ -17,11 +17,16 @@ interface UserAttributes {
   passwordResetToken?: string;
   passwordResetExpires?: Date;
   passwordChangedAt?: Date;
+  approvedAt?: Date | null;
+  approvedBy?: number | null;
+  disabledAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
-interface UserCreationAttributes extends Optional<UserAttributes, 'id' | 'isActive' | 'mfaEnabled' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordChangedAt' | 'createdAt' | 'updatedAt'> {}
+export type AccountStatus = 'active' | 'pending' | 'disabled';
+
+interface UserCreationAttributes extends Optional<UserAttributes, 'id' | 'isActive' | 'mfaEnabled' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordChangedAt' | 'approvedAt' | 'approvedBy' | 'disabledAt' | 'createdAt' | 'updatedAt'> {}
 
 class User extends Model<UserAttributes, UserCreationAttributes> implements UserAttributes {
   public declare id: number;
@@ -38,12 +43,28 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public declare passwordResetToken?: string;
   public declare passwordResetExpires?: Date;
   public declare passwordChangedAt?: Date;
+  public declare approvedAt?: Date | null;
+  public declare approvedBy?: number | null;
+  public declare disabledAt?: Date | null;
   public declare readonly createdAt: Date;
   public declare readonly updatedAt: Date;
 
   // Instance methods
   public async validatePassword(password: string): Promise<boolean> {
     return bcrypt.compare(password, this.password);
+  }
+
+  // isActive alone decides whether the account may sign in. An inactive account is pending until
+  // an admin has approved or disabled it once.
+  public get accountStatus(): AccountStatus {
+    if (this.isActive) return 'active';
+    return this.disabledAt || this.approvedAt ? 'disabled' : 'pending';
+  }
+
+  // What leaves the API never carries the password hash, the two-step secret or a reset token.
+  public toJSON(): object {
+    const { password, mfaSecret, mfaBackupCodes, passwordResetToken, passwordResetExpires, ...safe } = this.get() as any;
+    return { ...safe, status: this.accountStatus };
   }
 
   public get fullName(): string {
@@ -120,6 +141,19 @@ User.init(
       allowNull: true,
     },
     passwordChangedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    approvedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    approvedBy: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: 'Users', key: 'id' },
+    },
+    disabledAt: {
       type: DataTypes.DATE,
       allowNull: true,
     },

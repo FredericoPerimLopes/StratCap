@@ -1,6 +1,52 @@
-import { Request, Response } from 'express';
+import { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
-import DocumentService from '../services/DocumentService';
+import DocumentService, { ALLOWED_MIME_TYPES } from '../services/DocumentService';
+import { AppError } from '../middleware/errorHandler';
+import { AuthRequest } from '../middleware/auth';
+
+const safeFilename = (name: string) => name.replace(/["\r\n]/g, '_');
+
+const parseTags = (raw: unknown): string[] | undefined => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : undefined;
+      } catch {
+        throw new AppError('tags must be valid JSON array or comma-separated list', 400);
+      }
+    }
+    return trimmed.split(',').map((s) => s.trim()).filter(Boolean);
+  }
+  return undefined;
+};
+
+const parseMetadata = (raw: unknown): Record<string, any> | undefined => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'object') return raw as Record<string, any>;
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      throw new AppError('metadata must be valid JSON', 400);
+    }
+  }
+  return undefined;
+};
+
+const parseBoolean = (raw: unknown): boolean | undefined => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    if (raw.toLowerCase() === 'true') return true;
+    if (raw.toLowerCase() === 'false') return false;
+  }
+  return undefined;
+};
 
 class DocumentController {
   private documentService: DocumentService;
@@ -8,97 +54,61 @@ class DocumentController {
 
   constructor() {
     this.documentService = new DocumentService();
-    
-    // Configure multer for file uploads
+
     this.upload = multer({
       storage: multer.memoryStorage(),
       limits: {
         fileSize: 50 * 1024 * 1024, // 50MB
       },
       fileFilter: (_req, file, cb) => {
-        const allowedMimes = [
-          'application/pdf',
-          'application/msword',
-          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-          'application/vnd.ms-excel',
-          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'image/jpeg',
-          'image/png',
-          'image/tiff',
-          'text/plain',
-        ];
-
-        if (allowedMimes.includes(file.mimetype)) {
+        if (ALLOWED_MIME_TYPES.has(file.mimetype)) {
           cb(null, true);
         } else {
-          cb(new Error('Unsupported file type'));
+          cb(new AppError(`Unsupported file type: ${file.mimetype}`, 400));
         }
       },
     });
   }
 
-  /**
-   * Get multer upload middleware
-   */
   getUploadMiddleware() {
-    return this.upload.single('document');
+    return (req: Request, res: Response, next: NextFunction) => {
+      this.upload.single('document')(req, res, (err: any) => {
+        if (err) {
+          if (err instanceof AppError) return next(err);
+          return next(new AppError(err.message || 'File upload failed', 400));
+        }
+        next();
+      });
+    };
   }
 
-  /**
-   * Upload a new document
-   */
-  uploadDocument = async (req: Request, res: Response): Promise<void> => {
+  uploadDocument = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
-      const file = req.file;
-
+      const userId = req.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+        throw new AppError('User not authenticated', 401);
       }
 
+      const file = req.file;
       if (!file) {
-        res.status(400).json({
-          success: false,
-          error: 'No file uploaded',
-        });
-        return;
+        throw new AppError('No file uploaded (expected multipart field "document")', 400);
       }
 
-      const {
-        category,
-        entityType,
-        entityId,
-        accessLevel,
-        requiresApproval,
-        tags,
-        notes,
-        metadata,
-      } = req.body;
-
-      if (!category || !entityType || !entityId) {
-        res.status(400).json({
-          success: false,
-          error: 'Category, entityType, and entityId are required',
-        });
-        return;
-      }
-
-      const uploadRequest = {
+      const { category, entityType, entityId, accessLevel, requiresApproval, tags, notes, metadata } = req.body;
+      const document = await this.documentService.uploadDocument({
         file: file.buffer,
-        name: file.originalname,
+        originalName: file.originalname,
+        mimeType: file.mimetype,
         category,
         entityType,
-        entityId: parseInt(entityId),
+        entityId: Number(entityId),
         uploadedBy: userId,
         accessLevel,
-        requiresApproval: requiresApproval === 'true',
-        tags: tags ? JSON.parse(tags) : undefined,
-        notes,
-        metadata: metadata ? JSON.parse(metadata) : undefined,
-      };
-
-      const document = await this.documentService.uploadDocument(uploadRequest);
+        requiresApproval: parseBoolean(requiresApproval),
+        tags: parseTags(tags),
+        notes: typeof notes === 'string' ? notes : undefined,
+        metadata: parseMetadata(metadata),
+      });
 
       res.status(201).json({
         success: true,
@@ -106,190 +116,94 @@ class DocumentController {
         message: 'Document uploaded successfully',
       });
     } catch (error) {
-      console.error('Error uploading document:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to upload document',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Get document by ID
-   */
-  getDocument = async (req: Request, res: Response): Promise<void> => {
+  getDocument = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
-      const userId = (req as any).user?.id;
-
-      const document = await this.documentService.getDocument(documentId, userId);
-
-      if (!document) {
-        res.status(404).json({
-          success: false,
-          error: 'Document not found',
-        });
-        return;
-      }
-
-      res.json({
+      const document = await this.documentService.getDocument(documentId);
+      res.status(200).json({
         success: true,
         data: document,
       });
     } catch (error) {
-      console.error('Error getting document:', error);
-      if (error instanceof Error && error.message === 'Access denied') {
-        res.status(403).json({
-          success: false,
-          error: 'Access denied',
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to get document',
-        });
-      }
+      next(error);
     }
   };
 
-  /**
-   * Download document content
-   */
-  downloadDocument = async (req: Request, res: Response): Promise<void> => {
+  downloadDocument = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
-      const userId = (req as any).user?.id;
+      const { content, document } = await this.documentService.downloadDocument(documentId);
 
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const { content, document } = await this.documentService.downloadDocument(documentId, userId);
-
-      // Set appropriate headers
-      res.setHeader('Content-Type', document.mimeType);
-      res.setHeader('Content-Length', content.length);
-      res.setHeader('Content-Disposition', `attachment; filename="${document.originalName}"`);
-
-      res.send(content);
+      res
+        .status(200)
+        .setHeader('Content-Type', document.mimeType)
+        .setHeader('Content-Length', String(content.length))
+        .setHeader('Content-Disposition', `attachment; filename="${safeFilename(document.originalName)}"`)
+        .send(content);
     } catch (error) {
-      console.error('Error downloading document:', error);
-      if (error instanceof Error && error.message === 'Access denied') {
-        res.status(403).json({
-          success: false,
-          error: 'Access denied',
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to download document',
-        });
-      }
+      next(error);
     }
   };
 
-  /**
-   * Update document version
-   */
-  updateDocumentVersion = async (req: Request, res: Response): Promise<void> => {
+  updateDocumentVersion = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
-      const userId = (req as any).user?.id;
-      const file = req.file;
-      const { changes } = req.body;
-
+      const userId = req.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+        throw new AppError('User not authenticated', 401);
+      }
+      if (!req.file) {
+        throw new AppError('No file uploaded', 400);
       }
 
-      if (!file) {
-        res.status(400).json({
-          success: false,
-          error: 'No file uploaded',
-        });
-        return;
-      }
-
-      if (!changes) {
-        res.status(400).json({
-          success: false,
-          error: 'Changes description is required',
-        });
-        return;
-      }
-
-      const updatedDocument = await this.documentService.updateDocumentVersion(
+      const updated = await this.documentService.updateDocumentVersion(
         documentId,
-        file.buffer,
+        req.file.buffer,
         userId,
-        changes
+        req.body.changes,
       );
 
-      res.json({
+      res.status(200).json({
         success: true,
-        data: updatedDocument,
+        data: updated,
         message: 'Document version updated successfully',
       });
     } catch (error) {
-      console.error('Error updating document version:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to update document version',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Approve or reject document
-   */
-  approveDocument = async (req: Request, res: Response): Promise<void> => {
+  approveDocument = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
       const { decision, comments } = req.body;
-      const userId = (req as any).user?.id;
-
+      const userId = req.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
+        throw new AppError('User not authenticated', 401);
       }
 
-      if (!decision || !['approve', 'reject'].includes(decision)) {
-        res.status(400).json({
-          success: false,
-          error: 'Decision must be either "approve" or "reject"',
-        });
-        return;
-      }
-
-      const approvalRequest = {
+      const document = await this.documentService.approveDocument({
         documentId,
         approvedBy: userId,
         decision,
         comments,
-      };
+      });
 
-      const document = await this.documentService.approveDocument(approvalRequest);
-
-      res.json({
+      res.status(200).json({
         success: true,
         data: document,
         message: `Document ${decision}d successfully`,
       });
     } catch (error) {
-      console.error('Error approving document:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : `Failed to ${req.body.decision} document`,
-      });
+      next(error);
     }
   };
 
-  /**
-   * Search documents
-   */
-  searchDocuments = async (req: Request, res: Response): Promise<void> => {
+  searchDocuments = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const {
         category,
@@ -299,211 +213,126 @@ class DocumentController {
         uploadedBy,
         uploadDateFrom,
         uploadDateTo,
+        dateFrom,
+        dateTo,
         tags,
+        q,
         textSearch,
+        search,
+        query,
         page = '1',
         limit = '20',
       } = req.query;
 
       const filters: any = {};
-      if (category) filters.category = category as string;
-      if (entityType) filters.entityType = entityType as string;
-      if (entityId) filters.entityId = parseInt(entityId as string);
-      if (status) filters.status = status as string;
-      if (uploadedBy) filters.uploadedBy = parseInt(uploadedBy as string);
-      if (uploadDateFrom) filters.uploadDateFrom = new Date(uploadDateFrom as string);
-      if (uploadDateTo) filters.uploadDateTo = new Date(uploadDateTo as string);
-      if (tags) filters.tags = (tags as string).split(',');
-      if (textSearch) filters.textSearch = textSearch as string;
+      if (category) filters.category = String(category);
+      if (entityType) filters.entityType = String(entityType);
+      if (entityId) filters.entityId = Number(entityId);
+      if (status) filters.status = String(status);
+      if (uploadedBy) filters.uploadedBy = Number(uploadedBy);
+      const fromStr = (uploadDateFrom || dateFrom) as string | undefined;
+      const toStr = (uploadDateTo || dateTo) as string | undefined;
+      if (fromStr) filters.uploadDateFrom = new Date(fromStr);
+      if (toStr) filters.uploadDateTo = new Date(toStr);
+      if (tags) filters.tags = String(tags).split(',').map((s) => s.trim()).filter(Boolean);
+      const searchText = (q || textSearch || search || query) as string | undefined;
+      if (searchText) filters.q = String(searchText);
 
-      const pageNum = parseInt(page as string);
-      const pageSize = parseInt(limit as string);
+      const pageNum = Math.max(1, Number(page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(limit) || 20));
       const offset = (pageNum - 1) * pageSize;
 
       const result = await this.documentService.searchDocuments(filters, pageSize, offset);
 
-      res.json({
+      res.status(200).json({
         success: true,
-        data: {
-          documents: result.documents,
-          pagination: {
-            page: pageNum,
-            limit: pageSize,
-            total: result.total,
-            totalPages: Math.ceil(result.total / pageSize),
-          },
+        data: result.documents,
+        pagination: {
+          page: pageNum,
+          limit: pageSize,
+          total: result.total,
+          totalPages: Math.ceil(result.total / pageSize),
         },
       });
     } catch (error) {
-      console.error('Error searching documents:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to search documents',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Delete document
-   */
-  deleteDocument = async (req: Request, res: Response): Promise<void> => {
+  deleteDocument = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
-      const { reason } = req.body;
-      const userId = (req as any).user?.id;
-
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      await this.documentService.deleteDocument(documentId, userId, reason);
-
-      res.json({
+      await this.documentService.deleteDocument(documentId);
+      res.status(200).json({
         success: true,
         message: 'Document deleted successfully',
       });
     } catch (error) {
-      console.error('Error deleting document:', error);
-      if (error instanceof Error && error.message === 'Permission denied') {
-        res.status(403).json({
-          success: false,
-          error: 'Permission denied',
-        });
-      } else {
-        res.status(400).json({
-          success: false,
-          error: error instanceof Error ? error.message : 'Failed to delete document',
-        });
-      }
+      next(error);
     }
   };
 
-  /**
-   * Get document versions
-   */
-  getDocumentVersions = async (req: Request, res: Response): Promise<void> => {
+  getDocumentVersions = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentId } = req.params;
-
       const versions = await this.documentService.getDocumentVersions(documentId);
-
-      res.json({
+      res.status(200).json({
         success: true,
         data: versions,
       });
     } catch (error) {
-      console.error('Error getting document versions:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get document versions',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Get documents by entity
-   */
-  getDocumentsByEntity = async (req: Request, res: Response): Promise<void> => {
+  getDocumentsByEntity = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { entityType, entityId } = req.params;
       const { category, status } = req.query;
 
       const filters: any = {
         entityType,
-        entityId: parseInt(entityId),
+        entityId: Number(entityId),
       };
+      if (category) filters.category = String(category);
+      if (status) filters.status = String(status);
 
-      if (category) filters.category = category as string;
-      if (status) filters.status = status as string;
-
-      const result = await this.documentService.searchDocuments(filters);
-
-      res.json({
+      const result = await this.documentService.searchDocuments(filters, 100, 0);
+      res.status(200).json({
         success: true,
         data: result.documents,
       });
     } catch (error) {
-      console.error('Error getting documents by entity:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get documents by entity',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Get pending approvals
-   */
-  getPendingApprovals = async (req: Request, res: Response): Promise<void> => {
+  getPendingApprovals = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
       const { category, entityType } = req.query;
+      const pending = await this.documentService.getPendingApprovals({
+        category: category ? String(category) : undefined,
+        entityType: entityType ? String(entityType) : undefined,
+      });
 
-      if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      const filters: any = {
-        status: 'pending',
-      };
-
-      if (category) filters.category = category as string;
-      if (entityType) filters.entityType = entityType as string;
-
-      const result = await this.documentService.searchDocuments(filters);
-
-      // Filter documents that require approval from this user
-      // In a real implementation, this would check user roles and approval workflows
-      const pendingDocuments = result.documents.filter(doc => 
-        doc.requiresApproval && doc.status === 'pending'
-      );
-
-      res.json({
+      res.status(200).json({
         success: true,
-        data: pendingDocuments,
+        data: pending,
       });
     } catch (error) {
-      console.error('Error getting pending approvals:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get pending approvals',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Bulk approve documents
-   */
-  bulkApproveDocuments = async (req: Request, res: Response): Promise<void> => {
+  bulkApproveDocuments = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { documentIds, decision, comments } = req.body;
-      const userId = (req as any).user?.id;
-
+      const userId = req.user?.id;
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
-        return;
-      }
-
-      if (!Array.isArray(documentIds) || documentIds.length === 0) {
-        res.status(400).json({
-          success: false,
-          error: 'Document IDs array is required',
-        });
-        return;
-      }
-
-      if (!decision || !['approve', 'reject'].includes(decision)) {
-        res.status(400).json({
-          success: false,
-          error: 'Decision must be either "approve" or "reject"',
-        });
-        return;
+        throw new AppError('User not authenticated', 401);
       }
 
       const results = [];
-
       for (const documentId of documentIds) {
         try {
           const document = await this.documentService.approveDocument({
@@ -512,12 +341,7 @@ class DocumentController {
             decision,
             comments,
           });
-          
-          results.push({
-            documentId,
-            success: true,
-            data: document,
-          });
+          results.push({ documentId, success: true, data: document });
         } catch (error) {
           results.push({
             documentId,
@@ -527,94 +351,42 @@ class DocumentController {
         }
       }
 
-      const successCount = results.filter(r => r.success).length;
-      const failureCount = results.filter(r => !r.success).length;
+      const processed = results.filter((r) => r.success).length;
+      const failed = results.length - processed;
 
-      res.json({
+      res.status(200).json({
         success: true,
-        message: `Bulk ${decision} completed: ${successCount} processed, ${failureCount} failed`,
+        message: `Bulk ${decision} completed: ${processed} processed, ${failed} failed`,
         data: {
           results,
           summary: {
             total: documentIds.length,
-            processed: successCount,
-            failed: failureCount,
+            processed,
+            failed,
           },
         },
       });
     } catch (error) {
-      console.error('Error in bulk approve documents:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to bulk process documents',
-      });
+      next(error);
     }
   };
 
-  /**
-   * Get document statistics
-   */
-  getDocumentStatistics = async (req: Request, res: Response): Promise<void> => {
+  getDocumentStatistics = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { entityType, entityId, dateFrom, dateTo } = req.query;
-
-      const filters: any = {};
-      if (entityType) filters.entityType = entityType as string;
-      if (entityId) filters.entityId = parseInt(entityId as string);
-      if (dateFrom) filters.uploadDateFrom = new Date(dateFrom as string);
-      if (dateTo) filters.uploadDateTo = new Date(dateTo as string);
-
-      const result = await this.documentService.searchDocuments(filters, 1000); // Get more documents for stats
-
-      const stats = {
-        total: result.total,
-        byCategory: {} as Record<string, number>,
-        byStatus: {} as Record<string, number>,
-        byAccessLevel: {} as Record<string, number>,
-        totalSize: 0,
-        averageSize: 0,
-        pendingApprovals: 0,
-        recentUploads: 0, // Last 7 days
-      };
-
-      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-
-      result.documents.forEach(doc => {
-        // Count by category
-        stats.byCategory[doc.category] = (stats.byCategory[doc.category] || 0) + 1;
-        
-        // Count by status
-        stats.byStatus[doc.status] = (stats.byStatus[doc.status] || 0) + 1;
-        
-        // Count by access level
-        stats.byAccessLevel[doc.accessLevel] = (stats.byAccessLevel[doc.accessLevel] || 0) + 1;
-
-        // Sum sizes
-        stats.totalSize += doc.size;
-
-        // Count pending approvals
-        if (doc.status === 'pending') {
-          stats.pendingApprovals++;
-        }
-
-        // Count recent uploads
-        if (doc.uploadDate > sevenDaysAgo) {
-          stats.recentUploads++;
-        }
+      const stats = await this.documentService.getDocumentStatistics({
+        entityType: entityType ? String(entityType) : undefined,
+        entityId: entityId ? Number(entityId) : undefined,
+        dateFrom: dateFrom ? new Date(String(dateFrom)) : undefined,
+        dateTo: dateTo ? new Date(String(dateTo)) : undefined,
       });
 
-      stats.averageSize = result.total > 0 ? stats.totalSize / result.total : 0;
-
-      res.json({
+      res.status(200).json({
         success: true,
         data: stats,
       });
     } catch (error) {
-      console.error('Error getting document statistics:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get document statistics',
-      });
+      next(error);
     }
   };
 }

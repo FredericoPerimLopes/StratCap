@@ -10,7 +10,7 @@ router.post('/register', validate(schemas.register), authController.register);
 router.post('/login', validate(schemas.login), authController.login);
 router.post('/logout', authController.logout);
 router.post('/refresh-token', authController.refreshToken);
-router.post('/password/forgot', authController.requestPasswordReset);
+router.post('/password/forgot', validate(schemas.forgotPassword), authController.requestPasswordReset);
 router.post('/password/reset', validate(schemas.resetPassword), authController.resetPassword);
 
 // Protected routes
@@ -21,6 +21,7 @@ router.patch('/profile', authController.updateProfile);
 router.post('/password/change', validate(schemas.changePassword), authController.changePassword);
 
 // MFA routes
+router.get('/mfa/status', authController.mfaStatus);
 router.post('/mfa/setup', authController.setupMFA);
 router.post('/mfa/verify', authController.verifyMFA);
 router.post('/mfa/disable', authController.disableMFA);

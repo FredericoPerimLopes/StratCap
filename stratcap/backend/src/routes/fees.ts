@@ -1,6 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import FeeController from '../controllers/FeeController';
 import { body, param, query, validationResult } from 'express-validator';
+import { requireRole } from '../middleware/access';
+import feeBilling from '../services/FeeBillingService';
+import { AppError } from '../middleware/errorHandler';
 
 // Ends the request with the failed checks from the chains before it, or passes on.
 const rejectInvalid = (req: Request, res: Response, next: NextFunction): void => {
@@ -94,6 +97,7 @@ router.get(
 
 router.post(
   '/calculations/:calculationId/post',
+  requireRole('manager'),
   [param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required')],
   rejectInvalid,
   feeController.postFeeCalculation
@@ -101,12 +105,74 @@ router.post(
 
 router.post(
   '/calculations/:calculationId/reverse',
+  requireRole('manager'),
   [
     param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required'),
     body('reason').isString().isLength({ min: 10 }).withMessage('Reversal reason is required and must be at least 10 characters'),
   ],
   rejectInvalid,
   feeController.reverseFeeCalculation
+);
+
+// From a posted fee to investors: each investor's share, billing in a capital call, and payment.
+const calculationId = param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required');
+const handle = (work: (req: Request) => Promise<unknown>) => async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json({ success: true, data: await work(req) });
+  } catch (error) {
+    if (!(error instanceof AppError)) return next(error);
+    res.status(error.statusCode).json({ success: false, message: error.message, error: error.message });
+  }
+};
+
+router.get('/calculations/:calculationId', [calculationId], rejectInvalid, handle((req) => feeBilling.detail(Number(req.params.calculationId))));
+
+router.get(
+  '/funds/:fundId/billable',
+  [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
+  rejectInvalid,
+  handle((req) => feeBilling.billableForFund(Number(req.params.fundId)))
+);
+
+router.post(
+  '/calculations/:calculationId/bill',
+  [
+    calculationId,
+    body('capitalActivityId').optional({ nullable: true }).isInt({ min: 1 }).withMessage('Capital call must be a valid ID'),
+    body('eventNumber').optional({ nullable: true }).isString().isLength({ max: 50 }),
+    body('eventDate').optional({ nullable: true }).isISO8601().withMessage('Call date must be a valid date'),
+    body('dueDate').optional({ nullable: true }).isISO8601().withMessage('Due date must be a valid date'),
+    body('description').optional({ nullable: true }).isString().isLength({ max: 255 }),
+  ],
+  rejectInvalid,
+  handle((req) => {
+    const { capitalActivityId, eventNumber, eventDate, dueDate, description } = req.body;
+    return feeBilling.billFeeInCapitalCall(
+      Number(req.params.calculationId),
+      {
+        capitalActivityId: capitalActivityId ? Number(capitalActivityId) : undefined,
+        eventNumber: eventNumber || undefined,
+        eventDate: eventDate || undefined,
+        dueDate: dueDate || undefined,
+        description: description || undefined,
+      },
+      (req as any).user?.id
+    );
+  })
+);
+
+router.post('/calculations/:calculationId/unbill', [calculationId], rejectInvalid, handle((req) => feeBilling.removeFeeFromCapitalCall(Number(req.params.calculationId))));
+
+router.post(
+  '/calculations/:calculationId/mark-paid',
+  requireRole('manager'),
+  [
+    calculationId,
+    body('paidDate').optional({ nullable: true }).isISO8601().withMessage('Paid date must be a valid date'),
+    body('reference').optional({ nullable: true }).isString().isLength({ max: 255 }),
+  ],
+  rejectInvalid,
+  handle((req) => feeBilling.markFeePaidFromFundCash(Number(req.params.calculationId), { paidDate: req.body.paidDate || undefined, reference: req.body.reference || undefined }))
 );
 
 // Fee Offset Routes
@@ -119,6 +185,7 @@ router.post(
 
 router.post(
   '/offsets/:offsetId/approve',
+  requireRole('manager'),
   [
     param('offsetId').isInt({ min: 1 }).withMessage('Valid offset ID is required'),
     body('userId').optional().isInt({ min: 1 }).withMessage('Valid user ID is required'),

@@ -15,11 +15,16 @@ interface FundAttributes {
   carriedInterestRate: string;
   preferredReturnRate: string;
   investmentPeriodEnd?: Date;
+  postPeriodFeeRate?: string | null;
+  postPeriodFeeBasis?: 'commitments' | 'invested_capital' | 'nav' | null;
+  feesOutsideCommitment?: boolean;
+  preferredReturnDateBasis?: 'payment_date' | 'call_date';
   termEnd?: Date;
   extensionPeriods?: number;
   extensionLength?: number; // in months
   currency: string;
   status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
+  waterfallTerms?: Record<string, any> | null;
   settings?: Record<string, any>;
   createdAt?: Date;
   updatedAt?: Date;
@@ -40,11 +45,21 @@ class Fund extends Model<FundAttributes, FundCreationAttributes> implements Fund
   public declare carriedInterestRate: string;
   public declare preferredReturnRate: string;
   public declare investmentPeriodEnd?: Date;
+  /** The management fee rate from the day after the investment period ends. Null keeps the fund rate. */
+  public declare postPeriodFeeRate?: string | null;
+  /** What the fee is charged on after the investment period. Null keeps the basis the fee is calculated on. */
+  public declare postPeriodFeeBasis?: 'commitments' | 'invested_capital' | 'nav' | null;
+  /** True when management fees are called on top of commitments instead of reducing what is unfunded. */
+  public declare feesOutsideCommitment?: boolean;
+  /** Whether preferred return accrues from the date investors pay in (default) or the capital call date. */
+  public declare preferredReturnDateBasis?: 'payment_date' | 'call_date';
   public declare termEnd?: Date;
   public declare extensionPeriods?: number;
   public declare extensionLength?: number;
   public declare currency: string;
   public declare status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
+  /** Adopted scenario waterfall structure (style, compounding, hurdles). Null falls back to preferredReturnRate / carriedInterestRate. */
+  public declare waterfallTerms?: Record<string, any> | null;
   public declare settings?: Record<string, any>;
   public declare readonly createdAt: Date;
   public declare readonly updatedAt: Date;
@@ -164,6 +179,30 @@ Fund.init(
       type: DataTypes.DATE,
       allowNull: true,
     },
+    postPeriodFeeRate: {
+      type: DataTypes.DECIMAL(5, 4),
+      allowNull: true,
+      get() {
+        const value = this.getDataValue('postPeriodFeeRate');
+        return value === null || value === undefined ? null : value.toString();
+      },
+    },
+    postPeriodFeeBasis: {
+      type: DataTypes.STRING(20),
+      allowNull: true,
+      validate: { isIn: [['commitments', 'invested_capital', 'nav']] },
+    },
+    feesOutsideCommitment: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+    },
+    preferredReturnDateBasis: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: 'payment_date',
+      validate: { isIn: [['payment_date', 'call_date']] },
+    },
     termEnd: {
       type: DataTypes.DATE,
       allowNull: true,
@@ -186,6 +225,11 @@ Fund.init(
     status: {
       type: DataTypes.ENUM('fundraising', 'investing', 'harvesting', 'closed'),
       defaultValue: 'fundraising',
+    },
+    waterfallTerms: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      defaultValue: null,
     },
     settings: {
       type: DataTypes.JSONB,

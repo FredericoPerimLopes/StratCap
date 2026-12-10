@@ -71,9 +71,9 @@ for (const path of walk(join(root, writers.dir))) {
   });
 }
 writers.allowed.forEach((a, k) => report(counts[k] === a.count,
-  `facility writes in ${a.file} ${a.scope.trim()}: ${counts[k]}${counts[k] === a.count ? '' : ` (the model expects ${a.count})`}`));
+  `credit writes in ${a.file} ${a.scope.trim()}: ${counts[k]}${counts[k] === a.count ? '' : ` (the model expects ${a.count})`}`));
 report(unexpected.length === 0, unexpected.length === 0
-  ? 'no other code writes a credit facility row'
-  : `code the model does not have writes a credit facility row:\n      ${unexpected.join('\n      ')}`);
+  ? 'no other code writes a credit facility, drawdown or paydown row'
+  : `code the model does not have writes a credit facility, drawdown or paydown row:\n      ${unexpected.join('\n      ')}`);
 
 process.exit(drift ? 1 : 0);

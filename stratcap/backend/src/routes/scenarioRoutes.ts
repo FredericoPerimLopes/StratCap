@@ -52,6 +52,7 @@ const validate = (part: 'body' | 'query') => (schema: Joi.ObjectSchema) =>
 
 const read = authorize('fund_manager', 'analyst', 'viewer');
 const write = authorize('fund_manager', 'analyst');
+const manage = authorize('fund_manager');
 
 const router = Router();
 router.use(protect);
@@ -62,5 +63,7 @@ router.post('/', write, validate('body')(createSchema), scenarioController.creat
 router.get('/:id(\\d+)', read, scenarioController.get);
 router.put('/:id(\\d+)', write, validate('body')(updateSchema), scenarioController.update);
 router.delete('/:id(\\d+)', write, scenarioController.remove);
+router.post('/:id(\\d+)/adopt', manage, scenarioController.adopt);
 
+export { terms as waterfallTermsSchema };
 export default router;

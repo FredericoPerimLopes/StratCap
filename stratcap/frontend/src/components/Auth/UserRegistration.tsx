@@ -528,8 +528,8 @@ const UserRegistration: React.FC = () => {
                       <h4 className="text-sm font-medium text-blue-800">Security Notice</h4>
                       <div className="mt-1 text-sm text-blue-700">
                         <p>• Your account will require administrator approval before activation</p>
-                        <p>• You'll receive an email confirmation once your account is approved</p>
-                        <p>• Multi-factor authentication will be enabled by default</p>
+                        <p>• Until then, signing in tells you the account is waiting for approval</p>
+                        <p>• You can turn on two-step sign-in under User Preferences once you are in</p>
                       </div>
                     </div>
                   </div>

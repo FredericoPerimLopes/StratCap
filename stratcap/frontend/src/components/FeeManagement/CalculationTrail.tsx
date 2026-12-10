@@ -34,7 +34,7 @@ const formatAmount = (value: string | number): string => {
 };
 
 const looksLikeMoney = (label: string): boolean => {
-  const moneySteps = ['basis', 'gross', 'net', 'offset', 'waiver', 'returns', 'preferred', 'excess', 'carried', 'fee', 'total'];
+  const moneySteps = ['basis', 'gross', 'net', 'offset', 'waiver', 'returns', 'preferred', 'excess', 'carried', 'fee', 'total', 'portfolio', 'uninvested', 'liquidation'];
   return moneySteps.some((word) => label.toLowerCase().includes(word));
 };
 

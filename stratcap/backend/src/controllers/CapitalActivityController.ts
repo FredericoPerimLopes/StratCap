@@ -11,7 +11,9 @@ import CapitalCallService from '../services/CapitalCallService';
 import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
+import noticeService from '../services/NoticeService';
 import { AppError } from '../middleware/errorHandler';
+import { assertNoTypedCallFee } from '../services/FeeBillingService';
 
 // A service refusal carries its own status; anything else is a server fault.
 const statusOf = (error: unknown): number => (error instanceof AppError ? error.statusCode : 500);
@@ -264,11 +266,11 @@ class CapitalActivityController {
   async updateCapitalAllocationPayment(req: Request, res: Response) {
     try {
       const { allocationId } = req.params;
-      const { paidAmount, paidDate, notes } = req.body;
+      const { paidAmount, amountReceived, paidDate, notes } = req.body;
 
       await this.allocationService.updateCapitalAllocationPayment(
         parseInt(allocationId),
-        paidAmount,
+        { paidAmount, amountReceived },
         new Date(paidDate),
         notes
       );
@@ -382,9 +384,9 @@ class CapitalActivityController {
     try {
       const { allocationId } = req.params;
       
-      await this.notificationService.sendCapitalCallReminder(parseInt(allocationId));
-      
-      return res.json({ message: 'Reminder sent successfully' });
+      const report = await noticeService.sendReminderFor(parseInt(allocationId), (req as any).user?.id);
+
+      return res.json({ success: true, message: report.message, data: report });
     } catch (error) {
       console.error('Error sending reminder:', error);
       return res.status(statusOf(error)).json({ 
@@ -428,28 +430,6 @@ class CapitalActivityController {
       console.error('Error validating allocations:', error);
       return res.status(statusOf(error)).json({ 
         error: error instanceof Error ? error.message : 'Failed to validate allocations' 
-      });
-    }
-  }
-
-  /**
-   * Process distribution payments
-   */
-  async processDistributionPayments(req: Request, res: Response) {
-    try {
-      const { id } = req.params;
-      const { paymentDate } = req.body;
-
-      await this.distributionService.processDistributionPayments(
-        parseInt(id),
-        new Date(paymentDate)
-      );
-
-      return res.json({ message: 'Distribution payments processed successfully' });
-    } catch (error) {
-      console.error('Error processing distribution payments:', error);
-      return res.status(statusOf(error)).json({ 
-        error: error instanceof Error ? error.message : 'Failed to process payments' 
       });
     }
   }
@@ -517,6 +497,9 @@ class CapitalActivityController {
       }
       if (updates.status !== undefined && updates.status !== activity.status) {
         return res.status(400).json({ error: 'Status changes only through approve, complete or cancel' });
+      }
+      if (activity.eventType === 'capital_call') {
+        assertNoTypedCallFee(updates.feeAmount, activity.feeAmount || 0);
       }
 
       await activity.update(updates);
@@ -695,62 +678,35 @@ class CapitalActivityController {
   async sendNotifications(req: Request, res: Response) {
     try {
       const { id } = req.params;
-      const { recipients, template, customMessage } = req.body;
+      const { recipients, template } = req.body;
 
-      const activity = await CapitalActivity.findByPk(id, {
-        include: [
-          { model: Fund },
-          {
-            model: CapitalAllocation,
-            include: [
-              {
-                model: Commitment,
-                include: [{ model: InvestorEntity }]
-              }
-            ]
-          },
-          {
-            model: DistributionAllocation,
-            include: [
-              {
-                model: Commitment,
-                include: [{ model: InvestorEntity }]
-              }
-            ]
-          }
-        ]
-      });
-
-      if (!activity) {
-        return res.status(404).json({
+      // Notices go out on approval, so the only thing to send from here is a payment reminder:
+      // to the investors named in `recipients` (investor ids), or to everyone unpaid when it is empty.
+      if (!/reminder/i.test(String(template))) {
+        return res.status(400).json({
           success: false,
-          message: 'Capital activity not found',
+          error: 'Only the "reminder" template can be sent from here. Notices are sent when the activity is approved and can be resent from Outbox & Sent Mail.',
         });
       }
+      let allocationIds: number[] | undefined;
+      if (recipients.length > 0) {
+        const named = await CapitalAllocation.findAll({
+          attributes: ['id'],
+          where: { capitalActivityId: parseInt(id), investorEntityId: recipients.map(Number).filter(Number.isInteger) },
+        });
+        if (named.length === 0) {
+          return res.status(400).json({ success: false, error: 'None of the recipients is an investor on this capital call' });
+        }
+        allocationIds = named.map((allocation) => allocation.id);
+      }
+      const report = await noticeService.sendReminders(parseInt(id), (req as any).user?.id, allocationIds);
 
-      // For now, return a mock result since the notification service method doesn't exist yet
-      // TODO: Implement actual notification service
-      console.log('Notification request:', { recipients, template, customMessage });
-      const result = {
-        id: 'mock-notification-id',
-        sentCount: recipients.length,
-        status: 'sent'
-      };
-
-      return res.json({
-        success: true,
-        data: {
-          notificationId: result.id,
-          sentCount: result.sentCount,
-          status: result.status,
-        },
-      });
+      return res.json({ success: true, message: report.message, data: report });
     } catch (error) {
       console.error('Error sending notifications:', error);
       return res.status(statusOf(error)).json({
         success: false,
-        message: 'Failed to send notifications',
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: error instanceof Error ? error.message : 'Failed to send notifications',
       });
     }
   }

@@ -1,231 +1,69 @@
-import express from 'express';
-import InvestorTransferController from '../controllers/InvestorTransferController';
-import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { NextFunction, Response, Router } from 'express';
+import Joi from 'joi';
+import { AuthRequest } from '../middleware/auth';
+import { requireRole } from '../middleware/access';
+import { validate, validateParams, validateQuery, schemas } from '../middleware/validation';
+import transfers from '../services/TransferService';
 
-const router = express.Router();
-const investorTransferController = new InvestorTransferController();
+// Transfers of commitments between investors: draft, approve, complete. Mounted at /api/investor-transfers behind sign-in.
+const router = Router();
 
-// Validation rules
-const initializeTransferValidation = [
-  param('commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
-  param('transferorId').isInt({ min: 1 }).withMessage('Valid transferor ID is required'),
-  body('transferType')
-    .isIn(['full', 'partial'])
-    .withMessage('Transfer type must be full or partial'),
-  body('transferDate')
-    .isISO8601()
-    .withMessage('Valid transfer date is required'),
-  body('effectiveDate')
-    .isISO8601()
-    .withMessage('Valid effective date is required'),
-  body('transferReason')
-    .isLength({ min: 1, max: 500 })
-    .withMessage('Transfer reason is required and must be less than 500 characters'),
-];
+const id = Joi.number().integer().positive();
+const amount = Joi.string().pattern(/^\d{1,18}(\.\d{1,2})?$/).messages({
+  'string.pattern.base': 'transferAmount must be a plain amount with at most two decimal places, such as "250000.00"',
+});
+const percentage = Joi.string().pattern(/^\d{1,3}(\.\d{1,4})?$/).messages({
+  'string.pattern.base': 'transferPercentage is a percentage of the commitment, such as "25" or "33.3333"',
+});
+const text = Joi.string().allow('', null);
 
-const updateStepValidation = [
-  param('transferId').isInt({ min: 1 }).withMessage('Valid transfer ID is required'),
-  param('stepNumber').isInt({ min: 1, max: 5 }).withMessage('Step number must be between 1 and 5'),
-];
+const terms = {
+  commitmentId: id.required(),
+  transfereeId: id,
+  transferAmount: amount,
+  transferPercentage: percentage,
+  effectiveDate: Joi.date().iso().required(),
+};
+const createTransfer = Joi.object({
+  ...terms,
+  newTransferee: Joi.object({
+    name: Joi.string().trim().min(1).required(),
+    legalName: text,
+    type: Joi.string().valid('individual', 'institution', 'fund', 'trust', 'other').required(),
+    domicile: Joi.string().trim().min(1).required(),
+  }),
+  transferReason: text,
+  notes: text,
+}).xor('transferAmount', 'transferPercentage').xor('transfereeId', 'newTransferee');
+const previewTransfer = Joi.object(terms).xor('transferAmount', 'transferPercentage');
+const listQuery = Joi.object({
+  fundId: id,
+  investorEntityId: id,
+  status: Joi.string().valid('draft', 'approved', 'completed', 'cancelled'),
+});
 
-const bulkApprovalValidation = [
-  body('transferIds')
-    .isArray({ min: 1 })
-    .withMessage('Transfer IDs array is required'),
-  body('transferIds.*')
-    .isInt({ min: 1 })
-    .withMessage('All transfer IDs must be valid integers'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
+const clean = (schema: Joi.ObjectSchema, body: unknown) => schema.validate(body, { stripUnknown: true }).value;
 
-// Routes
+const handle = (work: (req: AuthRequest) => Promise<unknown>, status = 200) =>
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      res.status(status).json({ success: true, data: await work(req) });
+    } catch (error) {
+      next(error);
+    }
+  };
 
-/**
- * @route   POST /api/investor-transfers/commitment/:commitmentId/transferor/:transferorId/initialize
- * @desc    Initialize a new investor transfer workflow
- * @access  Private
- */
-router.post(
-  '/commitment/:commitmentId/transferor/:transferorId/initialize',
-  auth,
-  initializeTransferValidation,
-  validate,
-  investorTransferController.initializeTransfer
-);
-
-/**
- * @route   PUT /api/investor-transfers/:transferId/steps/:stepNumber
- * @desc    Update transfer step
- * @access  Private
- */
-router.put(
-  '/:transferId/steps/:stepNumber',
-  auth,
-  updateStepValidation,
-  validate,
-  investorTransferController.updateTransferStep
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId/summary
- * @desc    Get transfer summary
- * @access  Private
- */
-router.get(
-  '/:transferId/summary',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.getTransferSummary
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId
- * @desc    Get transfer by ID
- * @access  Private
- */
-router.get(
-  '/:transferId',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.getTransfer
-);
-
-/**
- * @route   POST /api/investor-transfers/:transferId/submit
- * @desc    Submit transfer for review
- * @access  Private
- */
-router.post(
-  '/:transferId/submit',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.submitTransfer
-);
-
-/**
- * @route   POST /api/investor-transfers/:transferId/cancel
- * @desc    Cancel transfer
- * @access  Private
- */
-router.post(
-  '/:transferId/cancel',
-  auth,
-  [
-    param('transferId').isInt({ min: 1 }),
-    body('reason').isLength({ min: 1, max: 500 }).withMessage('Cancellation reason is required'),
-  ],
-  validate,
-  investorTransferController.cancelTransfer
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId/validate
- * @desc    Validate transfer for completion
- * @access  Private
- */
-router.get(
-  '/:transferId/validate',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.validateTransfer
-);
-
-/**
- * @route   GET /api/investor-transfers/fund/:fundId
- * @desc    Get transfers for fund
- * @access  Private
- */
-router.get(
-  '/fund/:fundId',
-  auth,
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('status').optional().isIn([
-      'draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'
-    ]),
-    query('transferType').optional().isIn(['full', 'partial']),
-    query('transferorId').optional().isInt({ min: 1 }),
-    query('transfereeId').optional().isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-    query('page').optional().isInt({ min: 1 }),
-    query('limit').optional().isInt({ min: 1, max: 100 }),
-  ],
-  validate,
-  investorTransferController.getTransfersForFund
-);
-
-/**
- * @route   GET /api/investor-transfers/investor/:investorId
- * @desc    Get transfers by investor
- * @access  Private
- */
-router.get(
-  '/investor/:investorId',
-  auth,
-  [
-    param('investorId').isInt({ min: 1 }),
-    query('status').optional().isIn([
-      'draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'
-    ]),
-    query('transferType').optional().isIn(['full', 'partial']),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  validate,
-  investorTransferController.getTransfersByInvestor
-);
-
-/**
- * @route   GET /api/investor-transfers/fund/:fundId/statistics
- * @desc    Get transfer statistics
- * @access  Private
- */
-router.get(
-  '/fund/:fundId/statistics',
-  auth,
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  validate,
-  investorTransferController.getTransferStatistics
-);
-
-/**
- * @route   GET /api/investor-transfers/approvals/pending
- * @desc    Get pending approvals for user
- * @access  Private
- */
-router.get(
-  '/approvals/pending',
-  auth,
-  [query('fundId').optional().isInt({ min: 1 })],
-  validate,
-  investorTransferController.getPendingApprovals
-);
-
-/**
- * @route   POST /api/investor-transfers/approvals/bulk
- * @desc    Bulk approve transfers
- * @access  Private
- */
-router.post(
-  '/approvals/bulk',
-  auth,
-  bulkApprovalValidation,
-  validate,
-  investorTransferController.bulkApproveTransfers
-);
+router.get('/', validateQuery(listQuery), handle((req) => transfers.list({
+  fundId: req.query.fundId ? Number(req.query.fundId) : undefined,
+  investorEntityId: req.query.investorEntityId ? Number(req.query.investorEntityId) : undefined,
+  status: req.query.status ? String(req.query.status) : undefined,
+})));
+router.post('/', validate(createTransfer), handle((req) => transfers.create(clean(createTransfer, req.body), req.user?.id), 201));
+router.post('/preview', validate(previewTransfer), handle((req) => transfers.preview(clean(previewTransfer, req.body))));
+router.get('/:id', validateParams(schemas.id), handle((req) => transfers.get(Number(req.params.id))));
+router.post('/:id/approve', validateParams(schemas.id), requireRole('manager'), handle((req) => transfers.approve(Number(req.params.id), req.user?.id)));
+router.post('/:id/complete', validateParams(schemas.id), requireRole('manager'), handle((req) => transfers.complete(Number(req.params.id))));
+router.post('/:id/cancel', validateParams(schemas.id), requireRole('manager'), validate(Joi.object({ reason: text })),
+  handle((req) => transfers.cancel(Number(req.params.id), req.body?.reason || undefined)));
 
 export default router;

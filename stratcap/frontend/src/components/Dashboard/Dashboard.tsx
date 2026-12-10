@@ -16,24 +16,22 @@ import {
   Notifications as NotificationsIcon
 } from '@mui/icons-material';
 import { format } from 'date-fns';
-import { fundAPI, investorAPI, capitalActivityAPI } from '../../services/api';
+import { capitalActivityAPI, dashboardAPI } from '../../services/api';
 import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
 
 interface DashboardMetrics {
-  totalAUM: number;
-  aumChange: number;
+  valueHeld: number;
   totalFunds: number;
-  activeFunds: number;
-  totalInvestors: number;
-  activeInvestors: number;
+  openFunds: number;
+  investors: number;
   totalCommitments: number;
   unfundedCommitments: number;
   ytdDistributions: number;
   ytdCapitalCalls: number;
-  averageIRR: number;
-  averageMOIC: number;
+  irr: number | null;
+  tvpi: number | null;
+  dpi: number | null;
   pendingActivities: number;
-  upcomingFees: number;
 }
 
 const Dashboard: React.FC = () => {
@@ -53,35 +51,13 @@ const Dashboard: React.FC = () => {
     setError(null);
     
     try {
-      // Get core dashboard data (fees API temporarily disabled due to missing endpoints)
-      const [fundsRes, investorsRes, activitiesRes] = await Promise.all([
-        fundAPI.getAll({ limit: 100 }),
-        investorAPI.getAll({ limit: 100 }),
-        capitalActivityAPI.getAll({ page: 1, limit: 100 })
+      const [summaryRes, activitiesRes] = await Promise.all([
+        dashboardAPI.getSummary(),
+        capitalActivityAPI.getAll({ page: 1, limit: 100 }),
       ]);
-
-      // TODO: Re-enable when fee endpoints are implemented
-      // const feesRes = await feeAPI.getFeeCalculations(fundId, {...});
-      const feesRes = { data: { data: { fees: [] } } }; // Mock empty response
-
-      // Extract data from nested backend response structure with proper typing
-      // List endpoints answer { success, data: T[] }; older shapes nested the list under a key.
-      const listOf = (body: any, key: string): any[] =>
-        Array.isArray(body?.data) ? body.data : body?.data?.[key] || body?.[key] || [];
-      const funds: any[] = listOf(fundsRes.data, 'funds');
-      const investors: any[] = listOf(investorsRes.data, 'investors');
-      const activities: any[] = listOf(activitiesRes.data, 'activities');
-      const fees: any[] = (feesRes.data as any)?.data?.fees || (feesRes.data as any)?.fees || [];
-
-      const totalAUM = funds.reduce((sum: number, fund: any) => sum + (fund.currentNAV || 0), 0);
-      const previousAUM = funds.reduce((sum: number, fund: any) => sum + (fund.previousNAV || fund.currentNAV || 0), 0);
-      const aumChange = previousAUM > 0 ? ((totalAUM - previousAUM) / previousAUM) * 100 : 0;
-
-      const activeFunds = funds.filter((f: any) => f.status === 'active').length;
-      const activeInvestors = investors.filter((i: any) => i.status === 'active').length;
-      
-      const totalCommitments = funds.reduce((sum: number, fund: any) => sum + (fund.totalCommitments || 0), 0);
-      const unfundedCommitments = funds.reduce((sum: number, fund: any) => sum + (fund.unfundedCommitments || 0), 0);
+      const totals = summaryRes.data.data.totals;
+      const body: any = activitiesRes.data;
+      const activities: any[] = Array.isArray(body?.data) ? body.data : body?.data?.activities || body?.activities || [];
 
       const currentYear = new Date().getFullYear();
       const ytdActivities = activities.filter((a: any) => new Date(a.eventDate).getFullYear() === currentYear);
@@ -94,32 +70,19 @@ const Dashboard: React.FC = () => {
         .filter((a: any) => activityType(a) === 'distribution')
         .reduce((sum: number, a: any) => sum + Number(a.totalAmount || 0), 0);
 
-      const pendingActivities = activities.filter((a: any) => a.status === 'pending' || a.status === 'draft').length;
-      const upcomingFees = fees.filter((f: any) => f.status === 'pending').length;
-
-      const fundPerformance = funds.filter((f: any) => f.performance);
-      const averageIRR = fundPerformance.length > 0
-        ? fundPerformance.reduce((sum: number, f: any) => sum + (f.performance?.netIRR || 0), 0) / fundPerformance.length
-        : 0;
-      const averageMOIC = fundPerformance.length > 0
-        ? fundPerformance.reduce((sum: number, f: any) => sum + (f.performance?.moic || 0), 0) / fundPerformance.length
-        : 0;
-
       setMetrics({
-        totalAUM,
-        aumChange,
-        totalFunds: funds.length,
-        activeFunds,
-        totalInvestors: investors.length,
-        activeInvestors,
-        totalCommitments,
-        unfundedCommitments,
+        valueHeld: Number(totals.valueHeld),
+        totalFunds: totals.funds,
+        openFunds: totals.openFunds,
+        investors: totals.investors,
+        totalCommitments: Number(totals.committed),
+        unfundedCommitments: Number(totals.unfunded),
         ytdDistributions,
         ytdCapitalCalls,
-        averageIRR,
-        averageMOIC,
-        pendingActivities,
-        upcomingFees
+        irr: totals.irr,
+        tvpi: totals.tvpi,
+        dpi: totals.dpi,
+        pendingActivities: activities.filter((a: any) => a.status === 'pending' || a.status === 'draft').length,
       });
 
       setLastRefresh(new Date());
@@ -145,17 +108,13 @@ const Dashboard: React.FC = () => {
   // Prepare metrics for the template
   const dashboardMetrics: MetricCard[] = [
     {
-      title: 'Total AUM',
-      value: formatCurrency(metrics?.totalAUM || 0),
-      change: {
-        value: metrics?.aumChange || 0,
-        trend: metrics?.aumChange && metrics.aumChange >= 0 ? 'up' : 'down'
-      },
+      title: 'Value Held',
+      value: formatCurrency(metrics?.valueHeld || 0),
       loading
     },
     {
-      title: 'Active Funds',
-      value: `${metrics?.activeFunds || 0}${metrics ? ` of ${metrics.totalFunds}` : ''}`,
+      title: 'Open Funds',
+      value: `${metrics?.openFunds || 0}${metrics ? ` of ${metrics.totalFunds}` : ''}`,
       loading
     },
     {
@@ -164,8 +123,8 @@ const Dashboard: React.FC = () => {
       loading
     },
     {
-      title: 'Active Investors',
-      value: `${metrics?.activeInvestors || 0}${metrics ? ` of ${metrics.totalInvestors}` : ''}`,
+      title: 'Investors Committed',
+      value: `${metrics?.investors || 0}`,
       loading
     }
   ];
@@ -262,29 +221,26 @@ const Dashboard: React.FC = () => {
             </Box>
           </Paper>
 
-          {/* Average Performance */}
+          {/* Performance across all funds, from paid-in capital, distributions and the portfolio at value */}
           <Paper sx={{ p: 3, flex: '1 1 calc(50% - 12px)', minWidth: 400 }}>
             <Typography variant="h6" gutterBottom>
-              Average Performance
+              Performance, All Funds
             </Typography>
             <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  Net IRR
-                </Typography>
-                <Typography variant="h6">
-                  {metrics?.averageIRR?.toFixed(1) || 0}%
-                </Typography>
-              </Box>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  MOIC
-                </Typography>
-                <Typography variant="h6">
-                  {metrics?.averageMOIC?.toFixed(2) || 0}x
-                </Typography>
-              </Box>
+              {[
+                ['IRR', metrics?.irr == null ? '–' : `${(metrics.irr * 100).toFixed(1)}%`],
+                ['TVPI', metrics?.tvpi == null ? '–' : `${metrics.tvpi.toFixed(2)}x`],
+                ['DPI', metrics?.dpi == null ? '–' : `${metrics.dpi.toFixed(2)}x`],
+              ].map(([label, value]) => (
+                <Box key={label} sx={{ flex: '1 1 calc(33% - 8px)' }}>
+                  <Typography variant="body2" color="text.secondary">{label}</Typography>
+                  <Typography variant="h6">{value}</Typography>
+                </Box>
+              ))}
             </Box>
+            <Typography variant="caption" color="text.secondary">
+              Investor cash flows, with value held counted at today: investments at their latest value plus paid-in cash not yet invested or distributed. Fees and expenses are not recorded, so value held is an estimate.
+            </Typography>
           </Paper>
         </Box>
       )}
