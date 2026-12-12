@@ -23,8 +23,9 @@ const databaseConfig = {
     acquire: parseInt(process.env.DB_POOL_ACQUIRE_TIMEOUT || '60000'),
     idle: parseInt(process.env.DB_POOL_IDLE_TIMEOUT || '30000'),
   },
-  // SSL/TLS configuration for encrypted connections
-  ...(config.env === 'production' && {
+  // SSL/TLS for production connections. DB_SSL=false turns it off for a local or Docker Postgres
+  // without TLS; managed remote Postgres keeps TLS by default.
+  ...(config.env === 'production' && process.env.DB_SSL !== 'false' && {
     dialectOptions: databaseEncryptionConfig.dialectOptions,
   }),
   // Query timeout - removed as incompatible with Sequelize Options type
