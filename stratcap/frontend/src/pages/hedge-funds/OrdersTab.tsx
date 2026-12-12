@@ -23,8 +23,9 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon } from '@mui/icons-material';
-import { HedgeOrderType, hedgeFundAPI } from '../../services/api';
+import { Add as AddIcon, Gavel as GateIcon } from '@mui/icons-material';
+import { HedgeOrderType, RedemptionBatchOrderResult, RedemptionBatchResult, hedgeFundAPI } from '../../services/api';
+import BatchRedemptionDialog from './BatchRedemptionDialog';
 import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 import { pct } from '../../utils/strategy';
 
@@ -88,6 +89,8 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [lastResult, setLastResult] = useState<any | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchResult, setBatchResult] = useState<RedemptionBatchResult | null>(null);
 
   const classById = useMemo(() => new Map(shareClasses.map((c) => [c.id, c])), [shareClasses]);
   const investorsById = useMemo(() => new Map(investors.map((i) => [i.id, i])), [investors]);
@@ -183,6 +186,9 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
     .filter((o) => !typeFilter || o.orderType === typeFilter)
     .filter((o) => !statusFilter || o.status === statusFilter)
     .sort((x, y) => String(y.requestDate).localeCompare(String(x.requestDate)) || (y.id ?? 0) - (x.id ?? 0));
+  const batchRows: RedemptionBatchOrderResult[] = batchResult
+    ? (Array.isArray(batchResult.orders) ? batchResult.orders : Array.isArray(batchResult.results) ? batchResult.results : [])
+    : [];
   const estShares =
     shareClass && toNumber(shareClass.currentNavPerShare) > 0
       ? toNumber(form.requestedAmount) / toNumber(shareClass.currentNavPerShare)
@@ -201,9 +207,14 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
             {Object.keys(STATUS_COLORS).map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
           </TextField>
         </Box>
-        <Button variant="contained" startIcon={<AddIcon />} onClick={openDialog} disabled={shareClasses.length === 0}>
-          Submit Order
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button variant="outlined" color="warning" startIcon={<GateIcon />} onClick={() => setBatchOpen(true)} disabled={shareClasses.length === 0}>
+            Process Batch Redemption Gate
+          </Button>
+          <Button variant="contained" startIcon={<AddIcon />} onClick={openDialog} disabled={shareClasses.length === 0}>
+            Submit Order
+          </Button>
+        </Box>
       </Box>
 
       {shareClasses.length === 0 && <Alert severity="info" sx={{ mb: 2 }}>Add a share class before submitting orders.</Alert>}
@@ -214,6 +225,56 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
           Requested {money(lastResult.requestedAmount)} · approved {money(lastResult.approvedAmount)}
           {toNumber(lastResult.gatedAmount) > 0 ? ` · gated ${money(lastResult.gatedAmount)}` : ''} ·{' '}
           {toNumber(lastResult.shares).toLocaleString('en-US', { maximumFractionDigits: 4 })} shares @ {toNumber(lastResult.navPerShare).toFixed(4)}
+        </Alert>
+      )}
+
+      {batchResult && (
+        <Alert
+          severity={batchResult.fundGateApplied ? 'warning' : 'success'}
+          sx={{ mb: 2, '& .MuiAlert-message': { width: '100%' } }}
+          onClose={() => setBatchResult(null)}
+        >
+          <AlertTitle>
+            Batch processed · {batchResult.fundGateApplied ? 'fund gate applied pro rata' : 'no fund gate applied'}
+          </AlertTitle>
+          {batchResult.totalRequested !== undefined ? `Requested ${money(batchResult.totalRequested)} · ` : ''}
+          Approved {money(batchResult.totalApproved)} · gated {money(batchResult.totalGated)}
+          {batchResult.fundGatePct ? ` · fund gate ${pct(batchResult.fundGatePct, 0)}` : ''}
+          {batchRows.length > 0 && (
+            <Table size="small" sx={{ mt: 1 }} aria-label="Batch redemption results">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Investor</TableCell>
+                  <TableCell align="right">Requested</TableCell>
+                  <TableCell align="right">Approved</TableCell>
+                  <TableCell align="right">Gated</TableCell>
+                  <TableCell>Status</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {batchRows.map((r, i) => (
+                  <TableRow key={r.id ?? `${r.investorEntityId}-${i}`}>
+                    <TableCell>
+                      {investorName(r, investorsById)}
+                      {r.reason && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {r.reason}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell align="right">{money(r.requestedAmount)}</TableCell>
+                    <TableCell align="right">{money(r.approvedAmount)}</TableCell>
+                    <TableCell align="right" sx={{ color: toNumber(r.gatedAmount) > 0 ? 'warning.main' : undefined }}>
+                      {money(r.gatedAmount)}
+                    </TableCell>
+                    <TableCell>
+                      <Chip size="small" label={r.status ?? '—'} color={STATUS_COLORS[r.status ?? ''] || 'default'} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
         </Alert>
       )}
 
@@ -326,6 +387,21 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
           </Button>
         </DialogActions>
       </Dialog>
+
+      <BatchRedemptionDialog
+        open={batchOpen}
+        fundId={fundId}
+        currency={currency}
+        shareClasses={shareClasses}
+        investors={investors}
+        onClose={() => setBatchOpen(false)}
+        onProcessed={async (result) => {
+          setBatchResult(result);
+          setBatchOpen(false);
+          await loadOrders();
+          onChanged();
+        }}
+      />
     </Box>
   );
 };

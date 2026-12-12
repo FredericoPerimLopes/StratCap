@@ -10,7 +10,11 @@ import RealEstateProperty, {
   RealEstatePropertyAttributes,
 } from '../models/RealEstateProperty';
 import PropertyDebt, { DEBT_STATUSES, DrawScheduleEntry, LOAN_TYPES, RATE_TYPES } from '../models/PropertyDebt';
+import CapitalActivity from '../models/CapitalActivity';
+import Commitment from '../models/Commitment';
+import DistributionAllocation from '../models/DistributionAllocation';
 import { toDecimalRate } from './PreferredReturnService';
+import { GeneralLedgerService } from './GeneralLedgerService';
 
 // ---- Types ---------------------------------------------------------------
 
@@ -41,6 +45,29 @@ export interface DrawInput {
   drawDate?: unknown;
   description?: unknown;
   capexCategory?: unknown;
+}
+
+export type RealEstateDistributionCategory =
+  | 'operating_income'
+  | 'refinancing_proceeds'
+  | 'return_of_capital'
+  | 'disposition_gain';
+export const REAL_ESTATE_DISTRIBUTION_CATEGORIES: RealEstateDistributionCategory[] = [
+  'operating_income',
+  'refinancing_proceeds',
+  'return_of_capital',
+  'disposition_gain',
+];
+
+export interface RealEstateDistributionInput {
+  eventNumber: unknown;
+  eventDate: unknown;
+  description?: unknown;
+  distributionCategory: unknown;
+  totalDistributionAmount: unknown;
+  propertyId?: unknown;
+  notes?: unknown;
+  createdBy?: unknown;
 }
 
 export interface RealEstateFeeInput {
@@ -95,6 +122,18 @@ interface NormalizedTier {
 
 /** Debt that still sits on the property; paid-off and defaulted loans are excluded from metrics. */
 const OUTSTANDING_DEBT_STATUSES = ['active', 'drawn'] as const;
+
+/**
+ * Which DistributionAllocation bucket each category lands in. `gain` on the allocation row holds
+ * preferred return + capital gains (same convention as DistributionService); the named bucket is
+ * recorded in waterfallCalculations.
+ */
+const DISTRIBUTION_BUCKETS: Record<RealEstateDistributionCategory, 'preferredReturn' | 'returnOfCapital' | 'capitalGains'> = {
+  operating_income: 'preferredReturn',
+  refinancing_proceeds: 'returnOfCapital',
+  return_of_capital: 'returnOfCapital',
+  disposition_gain: 'capitalGains',
+};
 
 const DEFAULT_FEE_RATES: Record<RealEstateFeeType, string> = {
   acquisition: '0.01',
@@ -325,6 +364,8 @@ const hurdleAmount = (tier: NormalizedTier, invested: Decimal, years: Decimal | 
 // ---- Service -------------------------------------------------------------
 
 class RealEstateService {
+  private generalLedgerService = new GeneralLedgerService();
+
   // ---------- Properties ----------
 
   async listProperties(fundId?: number | string | null, options: { fundIds?: number[] | null } = {}) {
@@ -538,7 +579,7 @@ class RealEstateService {
    * Funds a draw on a loan (typically construction): checks the commitment, raises the balance,
    * logs the draw, adds construction draws to the property's capex spent, and re-tests covenants.
    */
-  async drawConstructionDebt(debtId: number | string, input: DrawInput) {
+  async drawConstructionDebt(debtId: number | string, input: DrawInput, options: { userId?: number } = {}) {
     const id = toPositiveInt(debtId, 'debtId');
     const body = toObject(input, 'body');
     const drawAmount = toMoney(body.drawAmount, 'drawAmount');
@@ -594,8 +635,154 @@ class RealEstateService {
         await property.save({ transaction });
       }
 
+      const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'property_debt_draw',
+        fundId: debt.fundId,
+        amount: drawAmount.toFixed(2),
+        entryDate: drawDate,
+        reference: `PROPDEBT-${debt.id}`,
+        description: `Property debt draw on loan ${debt.id} (${debt.lender ?? 'lender'})`,
+        sourceId: debt.id,
+        userId: options.userId,
+        metadata: { propertyId: debt.propertyId, debtId: debt.id, loanType: debt.loanType, capexCategory },
+      }, transaction);
+
       const metrics = await this.recalculatePropertyMetrics(debt.propertyId, transaction);
-      return { debt, property: metrics.property, metrics: this.stripProperty(metrics), covenantBreaches: metrics.covenantBreaches };
+      return {
+        debt,
+        property: metrics.property,
+        metrics: this.stripProperty(metrics),
+        covenantBreaches: metrics.covenantBreaches,
+        journalEntryId: journalEntry?.id ?? null,
+      };
+    });
+  }
+
+  // ---------- Distributions ----------
+
+  /**
+   * Records a completed real estate distribution (operating income, refinancing proceeds,
+   * return of capital or disposition gain), allocates it pro rata by commitment across the fund's
+   * active commitments, and posts the Dr Distributions / Cr Cash GL entry in the same transaction.
+   */
+  async createRealEstateDistribution(fundId: number | string, input: RealEstateDistributionInput) {
+    const fid = toPositiveInt(fundId, 'fundId');
+    const body = toObject(input, 'body');
+    const distributionCategory = toEnum(body.distributionCategory, 'distributionCategory', REAL_ESTATE_DISTRIBUTION_CATEGORIES);
+    const eventNumber = toText(body.eventNumber, 'eventNumber', true) as string;
+    const eventDate = toDate(body.eventDate, 'eventDate');
+    const totalAmount = toMoney(body.totalDistributionAmount, 'totalDistributionAmount');
+    if (totalAmount.lte(0)) throw new AppError('totalDistributionAmount must be greater than 0', 400);
+    const propertyId = isBlank(body.propertyId) ? null : toPositiveInt(body.propertyId, 'propertyId');
+    const notes = toText(body.notes, 'notes');
+    const createdBy = isBlank(body.createdBy) ? undefined : toPositiveInt(body.createdBy, 'createdBy');
+    const description = toText(body.description, 'description')
+      ?? `Real estate distribution (${distributionCategory.replace(/_/g, ' ')})`;
+    const bucket = DISTRIBUTION_BUCKETS[distributionCategory];
+
+    return sequelize.transaction(async (transaction) => {
+      const fund = await Fund.findByPk(fid, { attributes: ['id', 'currency'], transaction });
+      if (!fund) throw new AppError('Fund not found', 404);
+
+      if (propertyId !== null) {
+        const property = await RealEstateProperty.findByPk(propertyId, { attributes: ['id', 'fundId'], transaction });
+        if (!property || property.fundId !== fid) throw new AppError('Property not found in this fund', 404);
+      }
+
+      const duplicate = await CapitalActivity.findOne({ where: { fundId: fid, eventNumber }, attributes: ['id'], transaction });
+      if (duplicate) throw new AppError(`Event number '${eventNumber}' already exists for this fund`, 409);
+
+      const commitments = await Commitment.findAll({
+        where: { fundId: fid, status: 'active' },
+        order: [['id', 'ASC']],
+        transaction,
+      });
+      const totalCommitted = commitments.reduce((sum, c) => sum.plus(dec(c.commitmentAmount)), new Decimal(0));
+      if (commitments.length === 0 || totalCommitted.lte(0)) {
+        throw new AppError('Fund has no active commitments to allocate the distribution to', 400);
+      }
+
+      const capitalActivity = await CapitalActivity.create({
+        fundId: fid,
+        eventType: 'distribution',
+        eventNumber,
+        eventDate,
+        description: description.slice(0, 255),
+        status: 'completed',
+        totalAmount: totalAmount.toFixed(2),
+        baseAmount: totalAmount.toFixed(2),
+        currency: fund.currency || 'USD',
+        purpose: distributionCategory,
+        calculations: { distributionCategory, propertyId },
+        completedAt: new Date(),
+        notes: notes ?? undefined,
+        metadata: { distributionCategory, source: 'real_estate', createdBy: createdBy ?? null },
+      } as any, { transaction });
+
+      // Pro rata by commitment, floored to cents; the rounding remainder goes to the largest commitment.
+      const shares = commitments.map((c) => {
+        const pct = dec(c.commitmentAmount).div(totalCommitted);
+        return { commitment: c, pct, amount: totalAmount.times(pct).toDecimalPlaces(2, Decimal.ROUND_DOWN) };
+      });
+      const allocated = shares.reduce((sum, s) => sum.plus(s.amount), new Decimal(0));
+      const remainder = totalAmount.minus(allocated);
+      if (remainder.gt(0)) {
+        const largest = shares.reduce((a, b) => (dec(b.commitment.commitmentAmount).gt(dec(a.commitment.commitmentAmount)) ? b : a));
+        largest.amount = largest.amount.plus(remainder);
+      }
+
+      const allocations: DistributionAllocation[] = [];
+      for (const { commitment, pct, amount } of shares) {
+        const isRoc = bucket === 'returnOfCapital';
+        const allocation = await DistributionAllocation.create({
+          capitalActivityId: capitalActivity.id,
+          commitmentId: commitment.id,
+          fundId: fid,
+          investorEntityId: commitment.investorEntityId,
+          investorClassId: commitment.investorClassId,
+          totalDistribution: amount.toFixed(2),
+          returnOfCapital: isRoc ? amount.toFixed(2) : '0.00',
+          gain: isRoc ? '0.00' : amount.toFixed(2),
+          carriedInterest: '0.00',
+          managementFees: '0.00',
+          otherFees: '0.00',
+          expenses: '0.00',
+          netDistribution: amount.toFixed(2),
+          percentageOfTotal: pct.toDecimalPlaces(6).toFixed(6),
+          distributionDate: eventDate,
+          paymentDate: eventDate,
+          status: 'paid',
+          waterfallCalculations: {
+            distributionCategory,
+            bucket,
+            returnOfCapital: isRoc ? amount.toFixed(2) : '0',
+            preferredReturn: bucket === 'preferredReturn' ? amount.toFixed(2) : '0',
+            capitalGains: bucket === 'capitalGains' ? amount.toFixed(2) : '0',
+            other: '0',
+          },
+          metadata: { distributionCategory, propertyId },
+        }, { transaction });
+        allocations.push(allocation);
+      }
+
+      const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 're_distribution',
+        fundId: fid,
+        amount: totalAmount.toFixed(2),
+        entryDate: eventDate,
+        reference: eventNumber,
+        description: `${description} (${eventNumber})`,
+        sourceId: capitalActivity.id,
+        userId: createdBy,
+        metadata: { capitalActivityId: capitalActivity.id, distributionCategory, propertyId },
+      }, transaction);
+
+      return {
+        capitalActivity,
+        allocations,
+        distributionCategory,
+        journalEntryId: journalEntry?.id ?? null,
+      };
     });
   }
 

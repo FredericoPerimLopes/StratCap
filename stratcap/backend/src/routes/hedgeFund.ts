@@ -16,6 +16,8 @@ router.post('/funds/:fundId/nav/strike', authorize(...WRITE_ROLES), hedgeFundCon
 
 router.get('/funds/:fundId/orders', hedgeFundController.listOrders);
 router.post('/funds/:fundId/orders', authorize(...WRITE_ROLES), hedgeFundController.submitOrder);
+router.post('/funds/:fundId/orders/process-batch', authorize(...WRITE_ROLES), hedgeFundController.processRedemptionBatch);
+router.post('/funds/:fundId/series/roll-up', authorize(...WRITE_ROLES), hedgeFundController.rollUpSeries);
 
 router.get('/funds/:fundId/high-water-marks', hedgeFundController.listHighWaterMarks);
 router.post('/funds/:fundId/crystallize', authorize(...WRITE_ROLES), hedgeFundController.crystallize);

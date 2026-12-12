@@ -21,8 +21,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { Bolt as CrystallizeIcon } from '@mui/icons-material';
-import { hedgeFundAPI } from '../../services/api';
+import { Bolt as CrystallizeIcon, CallMerge as RollUpIcon } from '@mui/icons-material';
+import { SeriesRollUpResult, hedgeFundAPI } from '../../services/api';
 import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 import { ResultRowsTable } from '../../components/MultiStrategy/StrategyWidgets';
 import { investorName } from './OrdersTab';
@@ -47,6 +47,12 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
   const [crystallizeError, setCrystallizeError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<any | null>(null);
+
+  const [rollOpen, setRollOpen] = useState(false);
+  const [rollForm, setRollForm] = useState({ shareClassId: '', asOfDate: todayISO(), navPerShare: '' });
+  const [rollError, setRollError] = useState<string | null>(null);
+  const [rolling, setRolling] = useState(false);
+  const [rollResult, setRollResult] = useState<SeriesRollUpResult | null>(null);
 
   const classById = useMemo(() => new Map(shareClasses.map((c) => [c.id, c])), [shareClasses]);
   const investorsById = useMemo(() => new Map(investors.map((i) => [i.id, i])), [investors]);
@@ -116,6 +122,44 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
 
   const resultRecords: any[] = Array.isArray(result?.records) ? result.records : [];
 
+  const openRollUp = () => {
+    setRollForm({ shareClassId: shareClasses[0] ? String(shareClasses[0].id) : '', asOfDate: todayISO(), navPerShare: '' });
+    setRollError(null);
+    setRollOpen(true);
+  };
+
+  const rollClass = classById.get(Number(rollForm.shareClassId));
+  const seriesToRoll = records.filter(
+    (r) => Number(r.shareClassId) === Number(rollForm.shareClassId) && (r.seriesCode || 'MAIN') !== 'MAIN' && toNumber(r.currentShares) > 0
+  );
+
+  const rollUp = async () => {
+    if (!rollForm.shareClassId) return setRollError('Choose a share class');
+    if (rollForm.navPerShare.trim() && !(toNumber(rollForm.navPerShare) > 0)) return setRollError('NAV per share must be positive');
+    setRolling(true);
+    setRollError(null);
+    try {
+      const res = await hedgeFundAPI.rollUpSeries(fundId, {
+        shareClassId: Number(rollForm.shareClassId),
+        asOfDate: rollForm.asOfDate || undefined,
+        navPerShare: rollForm.navPerShare.trim() || undefined,
+      });
+      setRollResult(asRecord<SeriesRollUpResult>(res.data) ?? {});
+      setRollOpen(false);
+      await load();
+      onChanged();
+    } catch (err) {
+      setRollError(apiErrorMessage(err, 'Series roll-up failed'));
+    } finally {
+      setRolling(false);
+    }
+  };
+
+  const rolledRows = Array.isArray(rollResult?.rolledUp) ? rollResult.rolledUp : [];
+  const skippedRows = Array.isArray(rollResult?.skipped) ? rollResult.skipped : [];
+  const rolledCount = typeof rollResult?.rolledUp === 'number' ? rollResult.rolledUp : rolledRows.length;
+  const skippedCount = typeof rollResult?.skipped === 'number' ? rollResult.skipped : skippedRows.length;
+
   return (
     <Box>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 2, mb: 2 }}>
@@ -125,10 +169,36 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
             Invested {money(totals.invested)} · side pockets {money(totals.sidePocket)} · fees crystallized {money(totals.crystallized)}
           </Typography>
         </Box>
-        <Button variant="contained" color="secondary" startIcon={<CrystallizeIcon />} onClick={openDialog} disabled={shareClasses.length === 0}>
-          Crystallize Performance Fees
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button variant="outlined" startIcon={<RollUpIcon />} onClick={openRollUp} disabled={shareClasses.length === 0}>
+            Roll Up Series to MAIN
+          </Button>
+          <Button variant="contained" color="secondary" startIcon={<CrystallizeIcon />} onClick={openDialog} disabled={shareClasses.length === 0}>
+            Crystallize Performance Fees
+          </Button>
+        </Box>
       </Box>
+
+      {rollResult && (
+        <Alert severity={rolledCount > 0 ? 'success' : 'info'} sx={{ mb: 2 }} onClose={() => setRollResult(null)}>
+          <AlertTitle>
+            Rolled up {rolledCount} series into MAIN · skipped {skippedCount}
+          </AlertTitle>
+          {rolledRows.length > 0 && (
+            <Box sx={{ mt: 1 }}>
+              <Typography variant="subtitle2">Rolled up</Typography>
+              <ResultRowsTable rows={rolledRows} currency={currency} />
+            </Box>
+          )}
+          {skippedRows.length > 0 && (
+            <Box sx={{ mt: 1 }}>
+              <Typography variant="subtitle2">Skipped</Typography>
+              <ResultRowsTable rows={skippedRows} currency={currency} />
+            </Box>
+          )}
+          {rolledCount === 0 && skippedCount === 0 && 'No outstanding series were eligible for roll-up.'}
+        </Alert>
+      )}
 
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
       {result && (
@@ -232,6 +302,44 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
           <Button onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
           <Button variant="contained" color="secondary" onClick={crystallize} disabled={busy}>
             {busy ? 'Crystallizing…' : 'Crystallize'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={rollOpen} onClose={() => !rolling && setRollOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Roll Up Series to MAIN</DialogTitle>
+        <DialogContent dividers>
+          <DialogContentText sx={{ mb: 2 }}>
+            Converts each investor&apos;s non-MAIN series shares into the MAIN series of this class at the roll-up NAV.
+            Any series the server does not roll up is listed as skipped in the result.
+          </DialogContentText>
+          {rollError && <Alert severity="error" sx={{ mb: 2 }}>{rollError}</Alert>}
+          <Box sx={{ display: 'grid', gap: 2 }}>
+            <TextField select size="small" label="Share Class *" value={rollForm.shareClassId} onChange={(e) => setRollForm({ ...rollForm, shareClassId: e.target.value })}>
+              {shareClasses.map((c) => <MenuItem key={c.id} value={String(c.id)}>{c.name} ({c.code})</MenuItem>)}
+            </TextField>
+            <TextField size="small" type="date" label="As-Of Date" InputLabelProps={{ shrink: true }} value={rollForm.asOfDate} onChange={(e) => setRollForm({ ...rollForm, asOfDate: e.target.value })} />
+            <TextField
+              size="small"
+              type="number"
+              label="NAV / Share override"
+              helperText={rollClass ? `Blank = current NAV/share ${toNumber(rollClass.currentNavPerShare).toFixed(4)}` : undefined}
+              value={rollForm.navPerShare}
+              onChange={(e) => setRollForm({ ...rollForm, navPerShare: e.target.value })}
+            />
+          </Box>
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+            {seriesToRoll.length === 0
+              ? 'No non-MAIN series with open shares in this class on the current ledger.'
+              : `${seriesToRoll.length} non-MAIN series position${seriesToRoll.length === 1 ? '' : 's'} will be evaluated: ${seriesToRoll
+                  .map((r) => r.seriesCode)
+                  .join(', ')}`}
+          </Typography>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRollOpen(false)} disabled={rolling}>Cancel</Button>
+          <Button variant="contained" onClick={rollUp} disabled={rolling}>
+            {rolling ? 'Rolling up…' : 'Confirm Roll-Up'}
           </Button>
         </DialogActions>
       </Dialog>

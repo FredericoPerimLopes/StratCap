@@ -130,8 +130,24 @@ export class RealEstateController {
       const debt = await PropertyDebt.findByPk(debtId, { attributes: ['id', 'fundId'] });
       if (!debt) throw new AppError('Debt not found', 404);
       await assertFundAccess(req, debt.fundId);
-      const result = await realEstateService.drawConstructionDebt(debtId, req.body ?? {});
+      const result = await realEstateService.drawConstructionDebt(debtId, req.body ?? {}, { userId: req.user?.id });
       res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  /** POST /funds/:fundId/distributions */
+  createDistribution = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const fundId = parseId(req.params.fundId, 'fundId');
+      await assertFundAccess(req, fundId);
+      const body = req.body ?? {};
+      const result = await realEstateService.createRealEstateDistribution(fundId, {
+        ...body,
+        createdBy: body.createdBy ?? req.user?.id,
+      });
+      res.status(201).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }

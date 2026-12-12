@@ -16,6 +16,7 @@ import SubscriptionRedemption, {
 } from '../models/SubscriptionRedemption';
 import InvestorHighWaterMark from '../models/InvestorHighWaterMark';
 import { toDecimalRate } from './PreferredReturnService';
+import { GeneralLedgerService } from './GeneralLedgerService';
 
 const ZERO = new Decimal(0);
 const DEFAULT_SERIES = 'MAIN';
@@ -273,7 +274,23 @@ export const computeSeriesMetrics = (points: SeriesPoint[], riskFreeRate: Decima
 // Service
 // ---------------------------------------------------------------------------
 
+export interface HedgeServiceOptions {
+  /** Acting user, attributed on automated GL postings. */
+  userId?: number;
+}
+
+export interface RedemptionBatchRequest {
+  investorEntityId: unknown;
+  requestedAmount: unknown;
+  requestDate?: unknown;
+  waiveLockUp?: unknown;
+  waiveNotice?: unknown;
+  seriesCode?: unknown;
+}
+
 export class HedgeFundService {
+  private generalLedgerService = new GeneralLedgerService();
+
   // ----- Share classes -----
 
   async listShareClasses(fundId: number) {
@@ -438,7 +455,7 @@ export class HedgeFundService {
     });
   }
 
-  async submitOrder(fundId: number, data: Record<string, any>) {
+  async submitOrder(fundId: number, data: Record<string, any>, options: HedgeServiceOptions = {}) {
     await ensureFund(fundId);
     const orderType = data.orderType as HedgeOrderType;
     if (!HEDGE_ORDER_TYPES.includes(orderType)) {
@@ -540,7 +557,19 @@ export class HedgeFundService {
           },
           { transaction: t },
         );
-        return { order, highWaterMark: hwm, shareClass };
+        const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'hedge_subscription',
+          fundId,
+          amount: requestedAmount.toFixed(2),
+          entryDate: settlementDate,
+          reference: `HF-SUB-${order.id}`,
+          description: `Hedge fund subscription into ${shareClass.code || shareClass.name} (order ${order.id})`,
+          sourceId: order.id,
+          investorId: investorEntityId,
+          userId: options.userId,
+          metadata: { shareClassId: shareClass.id, seriesCode, orderId: order.id, shares: shares.toFixed(6) },
+        }, t);
+        return { order, highWaterMark: hwm, shareClass, journalEntryId: journalEntry?.id ?? null };
       }
 
       // Redemptions and side-pocket transfers draw on an existing liquid position.
@@ -662,7 +691,391 @@ export class HedgeFundService {
         },
         { transaction: t },
       );
-      return { order, highWaterMark: position, shareClass };
+      let journalEntryId: number | null = null;
+      if (approvedAmount.gt(0)) {
+        const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'hedge_redemption',
+          fundId,
+          amount: approvedAmount.toFixed(2),
+          entryDate: settlementDate,
+          reference: `HF-RED-${order.id}`,
+          description: `Hedge fund redemption from ${shareClass.code || shareClass.name} (order ${order.id})`,
+          sourceId: order.id,
+          investorId: investorEntityId,
+          userId: options.userId,
+          metadata: { shareClassId: shareClass.id, seriesCode, orderId: order.id, shares: shares.toFixed(6), status },
+        }, t);
+        journalEntryId = journalEntry?.id ?? null;
+      }
+      return { order, highWaterMark: position, shareClass, journalEntryId };
+    });
+  }
+
+  /**
+   * Processes every redemption request for one dealing date as a single batch, so the fund-level
+   * gate is applied period-wide rather than first-come-first-served.
+   *
+   * Per request: lock-up / notice checks, cap at position value, then the investor-level gate
+   * (investorAllowable). If the sum of investorAllowable exceeds the fund gate
+   * (class NAV * fundGatePct), every request is scaled by fundGateCap / totalAllowable and floored
+   * to cents, so total approved never exceeds the cap.
+   */
+  async processRedemptionBatch(
+    fundId: number,
+    data: { shareClassId: unknown; settlementDate: unknown; requestDate?: unknown; requests: unknown },
+    options: HedgeServiceOptions = {},
+  ) {
+    await ensureFund(fundId);
+    const settlementDate = parseDate(data.settlementDate, 'settlementDate');
+    const batchRequestDate = parseDate(data.requestDate, 'requestDate', settlementDate);
+    if (!Array.isArray(data.requests) || data.requests.length === 0) {
+      throw new AppError('requests must be a non-empty array', 400);
+    }
+
+    const seen = new Set<string>();
+    const requests = (data.requests as RedemptionBatchRequest[]).map((raw, index) => {
+      if (!raw || typeof raw !== 'object') throw new AppError(`requests[${index}] must be an object`, 400);
+      const investorEntityId = parseId(raw.investorEntityId, `requests[${index}].investorEntityId`);
+      const requestedAmount = requireDecimal(raw.requestedAmount, `requests[${index}].requestedAmount`).toDecimalPlaces(2);
+      if (!requestedAmount.gt(0)) throw new AppError(`requests[${index}].requestedAmount must be greater than zero`, 400);
+      const requestDate = parseDate(raw.requestDate, `requests[${index}].requestDate`, batchRequestDate);
+      if (settlementDate < requestDate) {
+        throw new AppError(`requests[${index}]: settlementDate cannot be before requestDate`, 400);
+      }
+      const seriesCode = raw.seriesCode ? String(raw.seriesCode).trim() : DEFAULT_SERIES;
+      const key = `${investorEntityId}:${seriesCode}`;
+      if (seen.has(key)) {
+        throw new AppError(`Duplicate request for investor ${investorEntityId} series ${seriesCode} in batch`, 400);
+      }
+      seen.add(key);
+      return {
+        index,
+        investorEntityId,
+        requestedAmount,
+        requestDate,
+        seriesCode,
+        waiveLockUp: raw.waiveLockUp === true,
+        waiveNotice: raw.waiveNotice === true,
+      };
+    });
+
+    return sequelize.transaction(async (t) => {
+      const shareClass = await loadShareClass(fundId, data.shareClassId, t);
+      const navPerShare = dec(shareClass.currentNavPerShare);
+      if (!navPerShare.gt(0)) throw new AppError('Share class has no valid NAV per share', 400);
+      const classTotalNav = navPerShare.times(dec(shareClass.totalShares)).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      const investorGateRate = shareClass.investorGatePct !== null && shareClass.investorGatePct !== undefined
+        ? toDecimalRate(shareClass.investorGatePct)
+        : null;
+
+      // Pass 1: validate every request and compute its investor-level allowable amount.
+      const evaluated = [];
+      for (const req of requests) {
+        const position = await InvestorHighWaterMark.findOne({
+          where: { fundId, shareClassId: shareClass.id, investorEntityId: req.investorEntityId, seriesCode: req.seriesCode },
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        const currentShares = position ? dec(position.currentShares) : ZERO;
+        if (!position || !currentShares.gt(0)) {
+          throw new AppError(
+            `requests[${req.index}]: investor ${req.investorEntityId} holds no shares in series ${req.seriesCode}`,
+            400,
+          );
+        }
+        const lockUpExpiry = position.lockUpExpiryDate ? new Date(position.lockUpExpiryDate) : null;
+        if (lockUpExpiry && settlementDate < lockUpExpiry && !req.waiveLockUp) {
+          throw new AppError(
+            `requests[${req.index}]: shares of investor ${req.investorEntityId} are locked up until ${isoDate(lockUpExpiry)}`,
+            400,
+          );
+        }
+        const noticeDays = Math.floor((settlementDate.getTime() - req.requestDate.getTime()) / MS_PER_DAY);
+        if (!req.waiveNotice && shareClass.noticePeriodDays > 0 && noticeDays < shareClass.noticePeriodDays) {
+          throw new AppError(
+            `requests[${req.index}]: notice period of ${shareClass.noticePeriodDays} days is required (${noticeDays} days given)`,
+            400,
+          );
+        }
+
+        const positionValue = currentShares.times(navPerShare).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+        const effectiveRequest = Decimal.min(req.requestedAmount, positionValue);
+        const investorGateCap = investorGateRate
+          ? positionValue.times(investorGateRate).toDecimalPlaces(2, Decimal.ROUND_DOWN)
+          : null;
+        const investorAllowable = investorGateCap ? Decimal.min(effectiveRequest, investorGateCap) : effectiveRequest;
+        evaluated.push({ req, position, currentShares, positionValue, effectiveRequest, investorGateCap, investorAllowable });
+      }
+
+      // Pass 2: apply the fund-level gate pro rata across the whole period.
+      const totalAllowable = evaluated.reduce((acc, e) => acc.plus(e.investorAllowable), ZERO);
+      const fundGateCap = shareClass.fundGatePct !== null && shareClass.fundGatePct !== undefined
+        ? classTotalNav.times(toDecimalRate(shareClass.fundGatePct)).toDecimalPlaces(2, Decimal.ROUND_DOWN)
+        : null;
+      const fundGateApplied = fundGateCap !== null && totalAllowable.gt(fundGateCap);
+      const scale = fundGateApplied ? (fundGateCap as Decimal).div(totalAllowable) : new Decimal(1);
+
+      let totalRequested = ZERO;
+      let totalApproved = ZERO;
+      let totalGated = ZERO;
+      let totalSharesRedeemed = ZERO;
+      const orders: SubscriptionRedemption[] = [];
+
+      for (const e of evaluated) {
+        const { req, position, currentShares, positionValue, effectiveRequest } = e;
+        // Strict floor on every prorated amount keeps the batch total at or under the fund gate cap.
+        const approvedAmount = fundGateApplied
+          ? e.investorAllowable.times(scale).toDecimalPlaces(2, Decimal.ROUND_DOWN)
+          : e.investorAllowable;
+        const gatedAmount = effectiveRequest.minus(approvedAmount);
+        const status: 'settled' | 'gated' = gatedAmount.gt(0) ? 'gated' : 'settled';
+
+        const shares = approvedAmount.eq(positionValue)
+          ? currentShares
+          : Decimal.min(approvedAmount.div(navPerShare).toDecimalPlaces(6), currentShares);
+        const remainingShares = currentShares.minus(shares);
+        const remainingCapital = dec(position.investedCapital).times(remainingShares).div(currentShares);
+
+        if (shares.gt(0)) {
+          await position.update(
+            { currentShares: remainingShares.toFixed(6), investedCapital: remainingCapital.toFixed(2) },
+            { transaction: t },
+          );
+        }
+
+        const metadata: Record<string, any> = {
+          batch: true,
+          fundGateApplied,
+          investorAllowable: e.investorAllowable.toFixed(2),
+          ...(e.investorGateCap ? { investorGateCap: e.investorGateCap.toFixed(2) } : {}),
+          ...(fundGateApplied ? { fundGateCap: (fundGateCap as Decimal).toFixed(2), prorationFactor: scale.toFixed(10) } : {}),
+          ...(req.requestedAmount.gt(effectiveRequest) ? { originalRequestedAmount: req.requestedAmount.toFixed(2) } : {}),
+        };
+
+        const order = await SubscriptionRedemption.create(
+          {
+            fundId,
+            shareClassId: shareClass.id,
+            investorEntityId: req.investorEntityId,
+            orderType: 'redemption',
+            seriesCode: req.seriesCode,
+            requestDate: req.requestDate,
+            settlementDate,
+            navPerShare: navPerShare.toFixed(6),
+            waiveLockUp: req.waiveLockUp,
+            notes: null,
+            requestedAmount: effectiveRequest.toFixed(2),
+            approvedAmount: approvedAmount.toFixed(2),
+            gatedAmount: gatedAmount.toFixed(2),
+            shares: shares.toFixed(6),
+            status,
+            lockUpExpiryDate: position.lockUpExpiryDate ?? null,
+            metadata,
+          },
+          { transaction: t },
+        );
+        orders.push(order);
+
+        totalRequested = totalRequested.plus(effectiveRequest);
+        totalApproved = totalApproved.plus(approvedAmount);
+        totalGated = totalGated.plus(gatedAmount);
+        totalSharesRedeemed = totalSharesRedeemed.plus(shares);
+      }
+
+      await shareClass.update(
+        {
+          totalShares: maxDecimal(dec(shareClass.totalShares).minus(totalSharesRedeemed), ZERO).toFixed(6),
+          totalNav: maxDecimal(dec(shareClass.totalNav).minus(totalApproved), ZERO).toFixed(2),
+        },
+        { transaction: t },
+      );
+
+      let journalEntryId: number | null = null;
+      if (totalApproved.gt(0)) {
+        const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'hedge_redemption',
+          fundId,
+          amount: totalApproved.toFixed(2),
+          entryDate: settlementDate,
+          reference: `HF-REDBATCH-${shareClass.id}-${isoDate(settlementDate)}`,
+          description: `Hedge fund redemption batch for ${shareClass.code || shareClass.name} on ${isoDate(settlementDate)}`,
+          sourceId: `batch:${shareClass.id}:${isoDate(settlementDate)}:${orders[0]?.id ?? ''}`,
+          userId: options.userId,
+          metadata: {
+            shareClassId: shareClass.id,
+            orderIds: orders.map((o) => o.id),
+            fundGateApplied,
+            fundGateCap: fundGateCap ? fundGateCap.toFixed(2) : null,
+          },
+        }, t);
+        journalEntryId = journalEntry?.id ?? null;
+      }
+
+      return {
+        fundGateApplied,
+        fundGateCap: fundGateCap ? fundGateCap.toFixed(2) : null,
+        totalRequested: totalRequested.toFixed(2),
+        totalApproved: totalApproved.toFixed(2),
+        totalGated: totalGated.toFixed(2),
+        classTotalNav: classTotalNav.toFixed(2),
+        navPerShare: navPerShare.toFixed(6),
+        journalEntryId,
+        orders,
+      };
+    });
+  }
+
+  // ----- Series roll-up -----
+
+  /**
+   * Consolidates every non-MAIN series in a share class into each investor's MAIN series once the
+   * series is at or above its high-water mark (no unrecovered loss to protect). Shares move 1:1
+   * because all series in a class are priced at the class NAV per share. Series still below their
+   * HWM are skipped and reported.
+   */
+  async rollUpSeries(fundId: number, data: { shareClassId: unknown; asOfDate?: unknown; navPerShare?: unknown }) {
+    await ensureFund(fundId);
+    const asOfDate = parseDate(data.asOfDate, 'asOfDate', new Date());
+    const overrideNav = parseDecimal(data.navPerShare, 'navPerShare', { required: false });
+    if (overrideNav && !overrideNav.gt(0)) throw new AppError('navPerShare must be greater than zero', 400);
+
+    return sequelize.transaction(async (t) => {
+      const shareClass = await loadShareClass(fundId, data.shareClassId, t);
+      const nav = overrideNav ?? dec(shareClass.currentNavPerShare);
+      if (!nav.gt(0)) throw new AppError('Share class has no valid NAV per share', 400);
+
+      const seriesRows = await InvestorHighWaterMark.findAll({
+        where: {
+          fundId,
+          shareClassId: shareClass.id,
+          seriesCode: { [Op.ne]: DEFAULT_SERIES },
+          currentShares: { [Op.gt]: 0 },
+        },
+        order: [['investorEntityId', 'ASC'], ['id', 'ASC']],
+        transaction: t,
+        lock: t.LOCK.UPDATE,
+      });
+
+      let rolledUpCount = 0;
+      let skippedCount = 0;
+      const details: Record<string, any>[] = [];
+
+      for (const series of seriesRows) {
+        const shares = dec(series.currentShares);
+        const seriesHwm = dec(series.highWaterMarkNav);
+        if (nav.lt(seriesHwm)) {
+          skippedCount += 1;
+          details.push({
+            highWaterMarkId: series.id,
+            investorEntityId: series.investorEntityId,
+            seriesCode: series.seriesCode,
+            status: 'skipped',
+            reason: `NAV per share ${nav.toFixed(6)} is below the series high-water mark ${seriesHwm.toFixed(6)}`,
+            shares: shares.toFixed(6),
+            highWaterMarkNav: seriesHwm.toFixed(6),
+          });
+          continue;
+        }
+
+        const dollarValue = shares.times(nav).toDecimalPlaces(2);
+        const investedCapital = dec(series.investedCapital);
+        const sidePocket = dec(series.sidePocketBalance);
+        const lossCarryforward = dec(series.lossCarryforward);
+
+        let main = await InvestorHighWaterMark.findOne({
+          where: { fundId, shareClassId: shareClass.id, investorEntityId: series.investorEntityId, seriesCode: DEFAULT_SERIES },
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        });
+        const createdMain = !main;
+        const mainHwmBefore = main ? dec(main.highWaterMarkNav) : null;
+
+        if (main) {
+          const mainExpiry = main.lockUpExpiryDate ? new Date(main.lockUpExpiryDate) : null;
+          const seriesExpiry = series.lockUpExpiryDate ? new Date(series.lockUpExpiryDate) : null;
+          const lockUpExpiryDate = mainExpiry && seriesExpiry
+            ? (mainExpiry > seriesExpiry ? mainExpiry : seriesExpiry)
+            : (mainExpiry ?? seriesExpiry);
+          // The MAIN series keeps its own HWM; an empty MAIN row adopts the incoming series' HWM.
+          const mainEmpty = !dec(main.currentShares).gt(0);
+          main = await main.update(
+            {
+              currentShares: dec(main.currentShares).plus(shares).toFixed(6),
+              investedCapital: dec(main.investedCapital).plus(investedCapital).toFixed(2),
+              sidePocketBalance: dec(main.sidePocketBalance).plus(sidePocket).toFixed(2),
+              lossCarryforward: dec(main.lossCarryforward).plus(lossCarryforward).toFixed(2),
+              lockUpExpiryDate,
+              ...(mainEmpty ? { highWaterMarkNav: seriesHwm.toFixed(6) } : {}),
+            },
+            { transaction: t },
+          );
+        } else {
+          main = await InvestorHighWaterMark.create(
+            {
+              fundId,
+              shareClassId: shareClass.id,
+              investorEntityId: series.investorEntityId,
+              seriesCode: DEFAULT_SERIES,
+              subscriptionDate: series.subscriptionDate,
+              lockUpExpiryDate: series.lockUpExpiryDate ?? null,
+              currentShares: shares.toFixed(6),
+              investedCapital: investedCapital.toFixed(2),
+              highWaterMarkNav: seriesHwm.toFixed(6),
+              lastCrystallizedNav: series.lastCrystallizedNav ?? null,
+              lossCarryforward: lossCarryforward.toFixed(2),
+              sidePocketBalance: sidePocket.toFixed(2),
+              metadata: { createdByRollUp: true, rolledUpAt: isoDate(asOfDate) },
+            },
+            { transaction: t },
+          );
+        }
+
+        await series.update(
+          {
+            currentShares: '0.000000',
+            investedCapital: '0.00',
+            sidePocketBalance: '0.00',
+            lossCarryforward: '0.00',
+            metadata: {
+              ...(series.metadata || {}),
+              rolledUpTo: DEFAULT_SERIES,
+              rolledUpAt: isoDate(asOfDate),
+              rolledUpShares: shares.toFixed(6),
+              rolledUpNavPerShare: nav.toFixed(6),
+              rolledUpIntoHighWaterMarkId: main.id,
+            },
+          },
+          { transaction: t },
+        );
+
+        rolledUpCount += 1;
+        details.push({
+          highWaterMarkId: series.id,
+          investorEntityId: series.investorEntityId,
+          seriesCode: series.seriesCode,
+          status: 'rolled_up',
+          shares: shares.toFixed(6),
+          dollarValue: dollarValue.toFixed(2),
+          investedCapital: investedCapital.toFixed(2),
+          sidePocketBalance: sidePocket.toFixed(2),
+          seriesHighWaterMark: seriesHwm.toFixed(6),
+          targetHighWaterMarkId: main.id,
+          targetCreated: createdMain,
+          targetHighWaterMarkBefore: mainHwmBefore ? mainHwmBefore.toFixed(6) : null,
+          targetHighWaterMarkAfter: dec(main.highWaterMarkNav).toFixed(6),
+          targetSharesAfter: dec(main.currentShares).toFixed(6),
+        });
+      }
+
+      return {
+        shareClassId: shareClass.id,
+        targetSeries: DEFAULT_SERIES,
+        asOfDate: isoDate(asOfDate),
+        navPerShare: nav.toFixed(6),
+        rolledUpCount,
+        skippedCount,
+        details,
+      };
     });
   }
 
@@ -688,6 +1101,7 @@ export class HedgeFundService {
   async crystallizePerformanceFees(
     fundId: number,
     data: { shareClassId: unknown; crystallizationDate?: unknown; navPerShare?: unknown },
+    options: HedgeServiceOptions = {},
   ) {
     await ensureFund(fundId);
     const crystallizationDate = parseDate(data.crystallizationDate, 'crystallizationDate', new Date());
@@ -793,9 +1207,26 @@ export class HedgeFundService {
         );
       }
 
+      let journalEntryId: number | null = null;
+      if (totalFee.gt(0)) {
+        const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'hedge_performance_fee',
+          fundId,
+          amount: totalFee.toFixed(2),
+          entryDate: crystallizationDate,
+          reference: `HF-PERF-${shareClass.id}-${isoDate(crystallizationDate)}`,
+          description: `Performance fee crystallization for ${shareClass.code || shareClass.name} on ${isoDate(crystallizationDate)}`,
+          sourceId: shareClass.id,
+          userId: options.userId,
+          metadata: { shareClassId: shareClass.id, navPerShare: nav.toFixed(6), totalFeeShares: totalFeeShares.toFixed(6) },
+        }, t);
+        journalEntryId = journalEntry?.id ?? null;
+      }
+
       return {
         shareClassId: shareClass.id,
         crystallizationDate: isoDate(crystallizationDate),
+        journalEntryId,
         navPerShare: nav.toFixed(6),
         totalCrystallizedFee: totalFee.toFixed(2),
         totalFeeShares: totalFeeShares.toFixed(6),

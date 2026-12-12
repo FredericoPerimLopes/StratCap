@@ -98,6 +98,9 @@ api.interceptors.response.use(
 );
 
 // API response interface
+/** Decimal amounts arrive as strings (DECIMAL columns) or numbers (computed values). */
+export type DecimalValue = string | number | null;
+
 interface APIResponse<T = any> {
   success: boolean;
   data: T;
@@ -1084,6 +1087,35 @@ export interface PropertyDrawPayload {
   capexCategory?: string;
 }
 
+export const RE_DISTRIBUTION_CATEGORIES = [
+  'operating_income',
+  'refinancing_proceeds',
+  'return_of_capital',
+  'disposition_gain',
+] as const;
+export type RealEstateDistributionCategory = typeof RE_DISTRIBUTION_CATEGORIES[number];
+
+export interface RealEstateDistributionPayload {
+  eventNumber: string;
+  eventDate: string;
+  description?: string;
+  distributionCategory: RealEstateDistributionCategory;
+  totalDistributionAmount: string;
+  propertyId?: number;
+  notes?: string;
+}
+
+/** Distribution event the API created; extra keys (allocations, GL entries) pass through. */
+export interface RealEstateDistributionResult {
+  id?: number;
+  eventNumber?: string;
+  eventDate?: string;
+  distributionCategory?: RealEstateDistributionCategory;
+  totalDistributionAmount?: DecimalValue;
+  status?: string;
+  [key: string]: unknown;
+}
+
 export const realEstateAPI = {
   getProperties: (fundId?: number) =>
     api.get<APIResponse<any[]>>('/real-estate/properties', { params: { fundId } }),
@@ -1111,10 +1143,62 @@ export const realEstateAPI = {
 
   calculatePromoteWaterfall: (data: any) =>
     api.post<APIResponse<any>>('/real-estate/promote-waterfall/calculate', data),
+
+  createDistribution: (fundId: number, data: RealEstateDistributionPayload) =>
+    api.post<APIResponse<RealEstateDistributionResult>>(`/real-estate/funds/${fundId}/distributions`, data),
 };
 
 // Hedge Fund API (share classes, NAV, subscriptions/redemptions, HWM & crystallization, analytics)
 export type HedgeOrderType = 'subscription' | 'redemption' | 'side_pocket_transfer';
+
+export interface RedemptionBatchRequest {
+  investorEntityId: number;
+  requestedAmount: string;
+  waiveLockUp?: boolean;
+  waiveNotice?: boolean;
+}
+
+export interface RedemptionBatchPayload {
+  shareClassId: number;
+  settlementDate: string;
+  requestDate?: string;
+  requests: RedemptionBatchRequest[];
+}
+
+export interface RedemptionBatchOrderResult {
+  id?: number;
+  investorEntityId: number;
+  requestedAmount?: DecimalValue;
+  approvedAmount?: DecimalValue;
+  gatedAmount?: DecimalValue;
+  shares?: DecimalValue;
+  status?: string;
+  reason?: string | null;
+  [key: string]: unknown;
+}
+
+export interface RedemptionBatchResult {
+  fundGateApplied?: boolean;
+  fundGatePct?: DecimalValue;
+  totalRequested?: DecimalValue;
+  totalApproved?: DecimalValue;
+  totalGated?: DecimalValue;
+  orders?: RedemptionBatchOrderResult[];
+  results?: RedemptionBatchOrderResult[];
+  [key: string]: unknown;
+}
+
+export interface SeriesRollUpPayload {
+  shareClassId: number;
+  asOfDate?: string;
+  navPerShare?: string;
+}
+
+export interface SeriesRollUpResult {
+  rolledUp?: Array<Record<string, unknown>> | number;
+  skipped?: Array<Record<string, unknown>> | number;
+  [key: string]: unknown;
+}
 
 export interface CrystallizePayload {
   shareClassId: number;
@@ -1149,6 +1233,119 @@ export const hedgeFundAPI = {
 
   getAnalytics: (fundId: number, shareClassId?: number) =>
     api.get<APIResponse<any>>(`/hedge-funds/funds/${fundId}/analytics`, { params: { shareClassId } }),
+
+  processRedemptionBatch: (fundId: number, data: RedemptionBatchPayload) =>
+    api.post<APIResponse<RedemptionBatchResult>>(`/hedge-funds/funds/${fundId}/orders/process-batch`, data),
+
+  rollUpSeries: (fundId: number, data: SeriesRollUpPayload) =>
+    api.post<APIResponse<SeriesRollUpResult>>(`/hedge-funds/funds/${fundId}/series/roll-up`, data),
+};
+
+// LP Portal API (investor-scoped overview, notices, documents, hedge positions, ILPA & K-1)
+export interface LpPortalScope {
+  investorEntityId?: number;
+}
+
+export interface LpPortalInvestor {
+  id: number;
+  name: string;
+  investorType?: string | null;
+  email?: string | null;
+  [key: string]: unknown;
+}
+
+export interface LpPortalFundRef {
+  id: number;
+  name: string;
+  currency?: string | null;
+  assetClass?: string | null;
+  [key: string]: unknown;
+}
+
+export interface LpPortalSummary {
+  totalCommitment: DecimalValue;
+  totalCalled: DecimalValue;
+  totalReturned: DecimalValue;
+  unfunded: DecimalValue;
+  hedgeNav: DecimalValue;
+  activeFundsCount: number;
+}
+
+export interface LpPortalCommitment {
+  id: number;
+  fundId: number;
+  investorEntityId?: number;
+  fund?: LpPortalFundRef | null;
+  commitmentAmount?: DecimalValue;
+  capitalCalled?: DecimalValue;
+  capitalReturned?: DecimalValue;
+  unfundedCommitment?: DecimalValue;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export type LpPortalRecord = Record<string, unknown>;
+
+export interface LpPortalOverview {
+  investor: LpPortalInvestor | null;
+  summary: LpPortalSummary;
+  commitments: LpPortalCommitment[];
+  recentTransactions: LpPortalRecord[];
+  availableInvestors?: LpPortalInvestor[];
+}
+
+export interface IlpaStatementParams extends LpPortalScope {
+  startDate?: string;
+  endDate?: string;
+  format?: 'json' | 'csv';
+}
+
+export interface K1PackageParams extends LpPortalScope {
+  taxYear?: number;
+}
+
+/** ILPA quarterly statement. Sections are key/value maps whose keys name their own meaning. */
+export interface IlpaStatement {
+  fund?: LpPortalFundRef | null;
+  investor?: LpPortalInvestor | null;
+  period?: { startDate?: string; endDate?: string } | null;
+  capitalAccount?: Record<string, DecimalValue> | null;
+  feesAndCarry?: Record<string, DecimalValue> | null;
+  performance?: Record<string, DecimalValue> | null;
+  [key: string]: unknown;
+}
+
+export interface K1Package {
+  fund?: LpPortalFundRef | null;
+  investor?: LpPortalInvestor | null;
+  taxYear?: number;
+  [key: string]: unknown;
+}
+
+export const lpPortalAPI = {
+  getOverview: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalOverview>>('/lp-portal/overview', { params: { investorEntityId } }),
+
+  getCapitalNotices: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/capital-notices', { params: { investorEntityId } }),
+
+  getDocuments: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/documents', { params: { investorEntityId } }),
+
+  getHedgePositions: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/hedge-positions', { params: { investorEntityId } }),
+
+  getIlpaStatement: (fundId: number, params?: IlpaStatementParams) =>
+    api.get<APIResponse<IlpaStatement> | Blob>(`/lp-portal/ilpa-statement/${fundId}`, {
+      params,
+      ...(params?.format === 'csv' ? { responseType: 'blob' as const } : {}),
+    }),
+
+  getK1Package: (fundId: number, params?: K1PackageParams) =>
+    api.get<APIResponse<K1Package>>(`/lp-portal/k1/${fundId}`, { params }),
+
+  downloadK1Pdf: (fundId: number, params?: K1PackageParams) =>
+    api.get<Blob>(`/lp-portal/k1/${fundId}`, { params: { ...params, format: 'pdf' }, responseType: 'blob', timeout: 60000 }),
 };
 
 // Configuration API

@@ -84,6 +84,9 @@ import InvestmentsPage from '../pages/investments/InvestmentsPage';
 import RealEstatePage from '../pages/real-estate/RealEstatePage';
 import HedgeFundPage from '../pages/hedge-funds/HedgeFundPage';
 
+// LP Portal
+import LpPortalPage from '../pages/lp-portal/LpPortalPage';
+
 // Documents
 import DocumentsPage from '../components/Documents/DocumentsPage';
 
@@ -204,6 +207,9 @@ const AppRoutes: React.FC = () => {
           {/* Multi-Strategy Operations */}
           <Route path="real-estate" element={<RealEstatePage />} />
           <Route path="hedge-funds" element={<HedgeFundPage />} />
+
+          {/* LP Portal (investor-scoped; GPs preview any LP) */}
+          <Route path="lp-portal" element={<LpPortalPage />} />
 
           {/* Commitments */}
           <Route path="commitments" element={<CommitmentsPage />} />

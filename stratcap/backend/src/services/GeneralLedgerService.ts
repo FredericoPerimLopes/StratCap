@@ -27,7 +27,12 @@ export type OperationalEventType =
   | 'distribution'
   | 'management_fee'
   | 'credit_drawdown'
-  | 'credit_paydown';
+  | 'credit_paydown'
+  | 'property_debt_draw'
+  | 're_distribution'
+  | 'hedge_subscription'
+  | 'hedge_redemption'
+  | 'hedge_performance_fee';
 
 export const OPERATIONAL_EVENT_TYPES: OperationalEventType[] = [
   'capital_call',
@@ -35,6 +40,11 @@ export const OPERATIONAL_EVENT_TYPES: OperationalEventType[] = [
   'management_fee',
   'credit_drawdown',
   'credit_paydown',
+  'property_debt_draw',
+  're_distribution',
+  'hedge_subscription',
+  'hedge_redemption',
+  'hedge_performance_fee',
 ];
 
 export interface OperationalEventRequest {
@@ -69,10 +79,13 @@ export const STANDARD_ACCOUNTS: Record<string, StandardAccountDefinition> = {
   CASH: { accountNumber: '1000', accountName: 'Cash', accountType: 'asset', category: 'current_assets', normalBalance: 'debit', description: 'Operating cash' },
   CAPITAL_CALL_RECEIVABLE: { accountNumber: '1100', accountName: 'Capital Call Receivable', accountType: 'asset', category: 'current_assets', normalBalance: 'debit', description: 'Capital called from LPs but not yet received' },
   CREDIT_FACILITY_PAYABLE: { accountNumber: '2100', accountName: 'Credit Facility Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Outstanding principal on subscription / credit facilities' },
+  PROPERTY_DEBT_PAYABLE: { accountNumber: '2150', accountName: 'Property Debt Payable', accountType: 'liability', category: 'non_current_liabilities', normalBalance: 'credit', description: 'Outstanding property-level / construction debt' },
   MANAGEMENT_FEE_PAYABLE: { accountNumber: '2200', accountName: 'Management Fee Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Management fees accrued but unpaid' },
+  PERFORMANCE_FEE_PAYABLE: { accountNumber: '2250', accountName: 'Performance Fee Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Crystallized performance / incentive fees payable to the manager' },
   PARTNERS_CAPITAL_CONTRIBUTIONS: { accountNumber: '3000', accountName: 'Partners Capital - Contributions', accountType: 'equity', category: 'equity', normalBalance: 'credit', description: 'Cumulative LP/GP capital contributions' },
   PARTNERS_CAPITAL_DISTRIBUTIONS: { accountNumber: '3100', accountName: 'Partners Capital - Distributions', accountType: 'equity', category: 'equity', normalBalance: 'debit', description: 'Cumulative distributions to partners (contra-equity)' },
   MANAGEMENT_FEE_EXPENSE: { accountNumber: '5100', accountName: 'Management Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Management fees charged to the fund' },
+  PERFORMANCE_FEE_EXPENSE: { accountNumber: '5150', accountName: 'Performance Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Performance / incentive fees charged to the fund' },
   INTEREST_EXPENSE: { accountNumber: '5200', accountName: 'Interest and Financing Expense', accountType: 'expense', category: 'non_operating_expenses', normalBalance: 'debit', description: 'Credit facility interest and fees' },
 };
 
@@ -830,6 +843,31 @@ export class GeneralLedgerService {
         lines.push(cr(accounts.CASH, amount, 'Cash paid on credit facility'));
         return lines;
       }
+      case 'property_debt_draw':
+        return [
+          dr(accounts.CASH, amount, 'Property debt draw proceeds'),
+          cr(accounts.PROPERTY_DEBT_PAYABLE, amount, 'Property debt principal outstanding'),
+        ];
+      case 're_distribution':
+        return [
+          dr(accounts.PARTNERS_CAPITAL_DISTRIBUTIONS, amount, 'Real estate distribution to partners'),
+          cr(accounts.CASH, amount, 'Cash paid for real estate distribution'),
+        ];
+      case 'hedge_subscription':
+        return [
+          dr(accounts.CASH, amount, 'Hedge fund subscription received'),
+          cr(accounts.PARTNERS_CAPITAL_CONTRIBUTIONS, amount, 'Share class capital subscribed'),
+        ];
+      case 'hedge_redemption':
+        return [
+          dr(accounts.PARTNERS_CAPITAL_DISTRIBUTIONS, amount, 'Hedge fund redemption paid'),
+          cr(accounts.CASH, amount, 'Cash paid for redemption'),
+        ];
+      case 'hedge_performance_fee':
+        return [
+          dr(accounts.PERFORMANCE_FEE_EXPENSE, amount, 'Performance fee crystallized'),
+          cr(accounts.PERFORMANCE_FEE_PAYABLE, amount, 'Performance fee payable'),
+        ];
       default:
         throw new AppError(`Unsupported operational event type "${request.eventType}"`, 400);
     }

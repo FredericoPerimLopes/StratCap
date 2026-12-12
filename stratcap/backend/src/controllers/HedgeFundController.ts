@@ -101,10 +101,43 @@ export class HedgeFundController {
   submitOrder = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
-      const data = await hedgeFundService.submitOrder(fundId, req.body || {});
+      const data = await hedgeFundService.submitOrder(fundId, req.body || {}, { userId: req.user?.id });
       res.status(201).json({ success: true, data });
     } catch (error) {
       sendError(res, error, 'Failed to submit order');
+    }
+  };
+
+  /** POST /funds/:fundId/orders/process-batch */
+  processRedemptionBatch = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const fundId = parsePositiveInt(req.params.fundId, 'fund id');
+      const body = req.body || {};
+      const data = await hedgeFundService.processRedemptionBatch(fundId, {
+        shareClassId: body.shareClassId,
+        settlementDate: body.settlementDate,
+        requestDate: body.requestDate,
+        requests: body.requests,
+      }, { userId: req.user?.id });
+      res.status(201).json({ success: true, data });
+    } catch (error) {
+      sendError(res, error, 'Failed to process redemption batch');
+    }
+  };
+
+  /** POST /funds/:fundId/series/roll-up */
+  rollUpSeries = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const fundId = parsePositiveInt(req.params.fundId, 'fund id');
+      const body = req.body || {};
+      const data = await hedgeFundService.rollUpSeries(fundId, {
+        shareClassId: body.shareClassId,
+        asOfDate: body.asOfDate,
+        navPerShare: body.navPerShare,
+      });
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      sendError(res, error, 'Failed to roll up series');
     }
   };
 
@@ -129,7 +162,7 @@ export class HedgeFundController {
         shareClassId: body.shareClassId,
         crystallizationDate: body.crystallizationDate,
         navPerShare: body.navPerShare,
-      });
+      }, { userId: req.user?.id });
       res.json({ success: true, data });
     } catch (error) {
       sendError(res, error, 'Failed to crystallize performance fees');

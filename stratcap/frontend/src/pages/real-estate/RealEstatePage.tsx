@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, AlertTitle, Box, Card, IconButton, Tab, Tabs, Tooltip, Typography } from '@mui/material';
-import { Refresh as RefreshIcon } from '@mui/icons-material';
-import { fundAPI, realEstateAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatMoney } from '../../utils/apiData';
+import { Alert, AlertTitle, Box, Button, Card, IconButton, Tab, Tabs, Tooltip, Typography } from '@mui/material';
+import { Payments as DistributionIcon, Refresh as RefreshIcon } from '@mui/icons-material';
+import { RealEstateDistributionResult, fundAPI, realEstateAPI } from '../../services/api';
+import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney } from '../../utils/apiData';
 import { fundAssetClass, multiple, pct, pick, prioritizeFunds } from '../../utils/strategy';
 import {
   FundSelector,
@@ -14,6 +14,7 @@ import {
 import PropertiesTab from './PropertiesTab';
 import PropertyDebtTab from './PropertyDebtTab';
 import PromoteFeesTab from './PromoteFeesTab';
+import RecordDistributionDialog, { DISTRIBUTION_CATEGORY_LABELS } from './RecordDistributionDialog';
 
 const isRealEstate = (fund: any) => fundAssetClass(fund) === 'real_estate';
 
@@ -27,6 +28,8 @@ const RealEstatePage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [tab, setTab] = useState(0);
+  const [distributionOpen, setDistributionOpen] = useState(false);
+  const [distribution, setDistribution] = useState<RealEstateDistributionResult | null>(null);
 
   useEffect(() => {
     fundAPI
@@ -96,6 +99,14 @@ const RealEstatePage: React.FC = () => {
             preferredLabel="Real estate funds"
             loading={fundsLoading}
           />
+          <Button
+            variant="contained"
+            startIcon={<DistributionIcon />}
+            onClick={() => setDistributionOpen(true)}
+            disabled={!fundId}
+          >
+            Record RE Distribution
+          </Button>
           <Tooltip title="Refresh">
             <span>
               <IconButton onClick={loadFundData} disabled={!fundId || loading} aria-label="Refresh real estate data">
@@ -124,6 +135,16 @@ const RealEstatePage: React.FC = () => {
       {summaryError && (
         <Alert severity="warning" sx={{ mb: 2 }}>
           {summaryError}
+        </Alert>
+      )}
+
+      {distribution && (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setDistribution(null)}>
+          <AlertTitle>Distribution {distribution.eventNumber ? `${distribution.eventNumber} ` : ''}recorded</AlertTitle>
+          {formatMoney(distribution.totalDistributionAmount, currency)}
+          {distribution.distributionCategory ? ` · ${DISTRIBUTION_CATEGORY_LABELS[distribution.distributionCategory] ?? distribution.distributionCategory}` : ''}
+          {distribution.eventDate ? ` · ${formatDateShort(distribution.eventDate)}` : ''}
+          {distribution.status ? ` · status ${distribution.status}` : ''}
         </Alert>
       )}
 
@@ -183,6 +204,21 @@ const RealEstatePage: React.FC = () => {
             {tab === 2 && <PromoteFeesTab fundId={fundId} currency={currency} properties={properties} />}
           </Box>
         </Card>
+      )}
+
+      {fundId && (
+        <RecordDistributionDialog
+          open={distributionOpen}
+          fundId={fundId}
+          currency={currency}
+          properties={properties}
+          onClose={() => setDistributionOpen(false)}
+          onRecorded={(result) => {
+            setDistribution(result);
+            setDistributionOpen(false);
+            loadFundData();
+          }}
+        />
       )}
     </Box>
   );

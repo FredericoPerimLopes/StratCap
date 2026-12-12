@@ -45,7 +45,8 @@ import {
   ListAlt as JournalEntriesIcon,
   Balance as TrialBalanceIcon,
   Apartment as RealEstateIcon,
-  CandlestickChart as HedgeFundIcon
+  CandlestickChart as HedgeFundIcon,
+  AccountBox as LpPortalIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -75,6 +76,7 @@ const navigation: NavigationItem[] = [
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
+  { name: 'LP Portal', href: '/lp-portal', icon: LpPortalIcon },
   { name: 'Commitments', href: '/commitments', icon: CommitmentsIcon },
   { name: 'Transactions', href: '/transactions', icon: TransactionsIcon },
   { name: 'Capital Activities', href: '/capital-activities', icon: CapitalActivitiesIcon },

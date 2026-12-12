@@ -20,6 +20,7 @@ router.post('/properties/:id/debt', authorize(...WRITE_ROLES), realEstateControl
 router.post('/debt/:debtId/draw', authorize(...WRITE_ROLES), realEstateController.drawDebt);
 
 router.get('/funds/:fundId/summary', authorize(...READ_ROLES), realEstateController.getFundSummary);
+router.post('/funds/:fundId/distributions', authorize(...WRITE_ROLES), realEstateController.createDistribution);
 
 // Calculators are read-only (nothing is persisted), but fee and promote figures are manager tools.
 router.post('/fees/calculate', authorize(...WRITE_ROLES), realEstateController.calculateFee);
