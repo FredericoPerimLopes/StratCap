@@ -12,7 +12,7 @@ import {
 import FundForm from '../../../components/Funds/FundForm';
 import { fundAPI, fundFamilyAPI } from '../../../services/api';
 
-jest.mock('../../../services/api', () => require('../../setup/mocks').createApiModuleMock());
+jest.mock('../../../services/api', () => jest.requireActual('../../setup/mocks').createApiModuleMock());
 
 const mockFund = createMockFund();
 const fundFamilies = [createMockFundFamily(), createMockFundFamily({ id: 2, name: 'Another Fund Family', code: 'AFF' })];

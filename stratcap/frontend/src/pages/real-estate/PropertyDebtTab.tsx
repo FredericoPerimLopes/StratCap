@@ -137,7 +137,7 @@ const PropertyDebtTab: React.FC<Props> = ({ currency, properties, onChanged }) =
     const balance = f.currentBalance.trim() || (f.loanType === 'construction' ? '0' : f.originalPrincipal.trim() || committed);
     if (toNumber(balance) > toNumber(committed)) return setDebtError('Current balance cannot exceed the committed amount');
 
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       lender: f.lender.trim(),
       loanType: f.loanType,
       rateType: f.rateType,

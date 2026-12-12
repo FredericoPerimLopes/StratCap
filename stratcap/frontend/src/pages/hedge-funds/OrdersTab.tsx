@@ -148,7 +148,7 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
     if (!form.investorEntityId) return setSubmitError('Choose an investor');
     if (!(toNumber(form.requestedAmount) > 0)) return setSubmitError('Requested amount must be greater than zero');
     if (form.settlementDate < form.requestDate) return setSubmitError('Settlement date cannot be before the request date');
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       shareClassId: Number(form.shareClassId),
       investorEntityId: Number(form.investorEntityId),
       orderType: form.orderType,

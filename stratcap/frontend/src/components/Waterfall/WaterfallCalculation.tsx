@@ -271,7 +271,7 @@ const WaterfallCalculation: React.FC = () => {
       <div className="flex justify-between items-center">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Distribution Waterfall</h1>
-          <p className="text-sm text-gray-500">Calculated by the API from the fund's terms and its commitments.</p>
+          <p className="text-sm text-gray-500">Calculated by the API from the fund&apos;s terms and its commitments.</p>
         </div>
         <Link
           to="/waterfall/history"

@@ -59,7 +59,7 @@ const UserRegistration: React.FC = () => {
       uppercase: /[A-Z]/.test(password),
       lowercase: /[a-z]/.test(password),
       number: /\d/.test(password),
-      special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)
+      special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password)
     };
 
     const score = Object.values(checks).filter(Boolean).length;
@@ -527,7 +527,7 @@ const UserRegistration: React.FC = () => {
                       <h4 className="text-sm font-medium text-blue-800">Security Notice</h4>
                       <div className="mt-1 text-sm text-blue-700">
                         <p>• Your account will require administrator approval before activation</p>
-                        <p>• You'll receive an email confirmation once your account is approved</p>
+                        <p>• You&apos;ll receive an email confirmation once your account is approved</p>
                         <p>• Multi-factor authentication will be enabled by default</p>
                       </div>
                     </div>

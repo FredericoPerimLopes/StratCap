@@ -1,5 +1,4 @@
 import request from 'supertest';
-import { Decimal } from 'decimal.js';
 import app from '../src/app';
 import { sequelize } from '../src/models';
 import Fund from '../src/models/Fund';
@@ -8,6 +7,12 @@ import InvestorEntity from '../src/models/InvestorEntity';
 import Commitment from '../src/models/Commitment';
 import CapitalActivity from '../src/models/CapitalActivity';
 import WaterfallCalculation from '../src/models/WaterfallCalculation';
+import {
+  createTestCommitment,
+  createTestFund,
+  createTestFundFamily,
+  createTestInvestor,
+} from './helpers/testData';
 
 describe('Integration Tests', () => {
   let authToken: string;
@@ -201,21 +206,20 @@ describe('Integration Tests', () => {
   describe('Fee Management Workflow', () => {
     beforeEach(async () => {
       // Setup test data for fee calculations
-      testFundFamily = await FundFamily.create({
+      testFundFamily = await createTestFundFamily({
         name: 'Fee Test Fund Family',
         description: 'Test fund family for fee calculations',
       });
 
-      testFund = await Fund.create({
+      testFund = await createTestFund(testFundFamily.id, {
         name: 'Fee Test Fund',
-        fundFamilyId: testFundFamily.id,
         type: 'master',
         targetSize: '100000000.00',
         managementFeeRate: '2.0',
         carriedInterestRate: '20.0',
         preferredReturnRate: '8.0',
         vintage: 2024,
-        status: 'active',
+        status: 'investing',
       });
     });
 
@@ -293,44 +297,40 @@ describe('Integration Tests', () => {
   describe('Investor Portfolio Management', () => {
     beforeEach(async () => {
       // Setup test investor and multiple funds
-      testInvestor = await InvestorEntity.create({
-        entityName: 'Multi Fund Investor',
+      testInvestor = await createTestInvestor({
+        name: 'Multi Fund Investor',
         entityType: 'pension_fund',
-        jurisdiction: 'New York',
-        taxStatus: 'tax_exempt',
-        contactEmail: 'multi@investor.com',
+        primaryEmail: 'multi@investor.com',
       });
 
-      testFundFamily = await FundFamily.create({
+      testFundFamily = await createTestFundFamily({
         name: 'Multi Fund Family',
         description: 'Test fund family with multiple funds',
       });
 
       // Create multiple funds
-      const fund1 = await Fund.create({
+      const fund1 = await createTestFund(testFundFamily.id, {
         name: 'Fund I',
-        fundFamilyId: testFundFamily.id,
         type: 'master',
         targetSize: '100000000.00',
         managementFeeRate: '2.0',
         carriedInterestRate: '20.0',
         vintage: 2020,
-        status: 'active',
+        status: 'investing',
       });
 
-      const fund2 = await Fund.create({
+      const fund2 = await createTestFund(testFundFamily.id, {
         name: 'Fund II',
-        fundFamilyId: testFundFamily.id,
         type: 'master',
         targetSize: '150000000.00',
         managementFeeRate: '2.0',
         carriedInterestRate: '20.0',
         vintage: 2022,
-        status: 'active',
+        status: 'investing',
       });
 
       // Create commitments to both funds
-      await Commitment.create({
+      await createTestCommitment({
         investorEntityId: testInvestor.id,
         fundId: fund1.id,
         commitmentAmount: '5000000.00',
@@ -340,7 +340,7 @@ describe('Integration Tests', () => {
         status: 'active',
       });
 
-      await Commitment.create({
+      await createTestCommitment({
         investorEntityId: testInvestor.id,
         fundId: fund2.id,
         commitmentAmount: '3000000.00',
@@ -383,33 +383,29 @@ describe('Integration Tests', () => {
   describe('Reporting and Analytics', () => {
     beforeEach(async () => {
       // Setup comprehensive test data
-      testFundFamily = await FundFamily.create({
+      testFundFamily = await createTestFundFamily({
         name: 'Analytics Test Family',
         description: 'Test fund family for analytics',
       });
 
-      testFund = await Fund.create({
+      testFund = await createTestFund(testFundFamily.id, {
         name: 'Analytics Test Fund',
-        fundFamilyId: testFundFamily.id,
         type: 'master',
         targetSize: '100000000.00',
         managementFeeRate: '2.0',
         carriedInterestRate: '20.0',
         preferredReturnRate: '8.0',
         vintage: 2023,
-        status: 'active',
-        inceptionDate: new Date('2023-01-01'),
+        status: 'investing',
       });
 
-      testInvestor = await InvestorEntity.create({
-        entityName: 'Analytics Investor',
+      testInvestor = await createTestInvestor({
+        name: 'Analytics Investor',
         entityType: 'pension_fund',
-        jurisdiction: 'California',
-        taxStatus: 'tax_exempt',
-        contactEmail: 'analytics@investor.com',
+        primaryEmail: 'analytics@investor.com',
       });
 
-      await Commitment.create({
+      await createTestCommitment({
         investorEntityId: testInvestor.id,
         fundId: testFund.id,
         commitmentAmount: '10000000.00',
@@ -505,18 +501,16 @@ describe('Integration Tests', () => {
 
     it('should handle database constraint violations', async () => {
       // Create a fund family first
-      const fundFamily = await FundFamily.create({
+      await createTestFundFamily({
         name: 'Constraint Test Family',
         description: 'Test fund family',
       });
 
       // Create duplicate investor names
-      await InvestorEntity.create({
-        entityName: 'Duplicate Name Test',
+      await createTestInvestor({
+        name: 'Duplicate Name Test',
         entityType: 'corporation',
-        jurisdiction: 'Delaware',
-        taxStatus: 'taxable',
-        contactEmail: 'first@example.com',
+        primaryEmail: 'first@example.com',
       });
 
       await request(app)
@@ -535,7 +529,7 @@ describe('Integration Tests', () => {
 
   describe('Performance and Scalability', () => {
     it('should handle multiple concurrent requests', async () => {
-      const promises = Array.from({ length: 10 }, (_, i) =>
+      const promises = Array.from({ length: 10 }, () =>
         request(app)
           .get('/api/funds')
           .set('Authorization', `Bearer ${authToken}`)
@@ -549,21 +543,20 @@ describe('Integration Tests', () => {
 
     it('should paginate large result sets', async () => {
       // Create multiple funds for pagination test
-      const fundFamily = await FundFamily.create({
+      const fundFamily = await createTestFundFamily({
         name: 'Pagination Test Family',
         description: 'Test fund family for pagination',
       });
 
       const fundPromises = Array.from({ length: 25 }, (_, i) =>
-        Fund.create({
+        createTestFund(fundFamily.id, {
           name: `Pagination Fund ${i + 1}`,
-          fundFamilyId: fundFamily.id,
           type: 'master',
           targetSize: '10000000.00',
           managementFeeRate: '2.0',
           carriedInterestRate: '20.0',
           vintage: 2024,
-          status: 'active',
+          status: 'investing',
         })
       );
 
@@ -592,32 +585,29 @@ describe('Integration Tests', () => {
 
   describe('Data Consistency', () => {
     it('should maintain data consistency across transactions', async () => {
-      const fundFamily = await FundFamily.create({
+      const fundFamily = await createTestFundFamily({
         name: 'Consistency Test Family',
         description: 'Test fund family for consistency',
       });
 
-      const fund = await Fund.create({
+      const fund = await createTestFund(fundFamily.id, {
         name: 'Consistency Test Fund',
-        fundFamilyId: fundFamily.id,
         type: 'master',
         targetSize: '100000000.00',
         managementFeeRate: '2.0',
         carriedInterestRate: '20.0',
         vintage: 2024,
-        status: 'active',
+        status: 'investing',
       });
 
-      const investor = await InvestorEntity.create({
-        entityName: 'Consistency Test Investor',
+      const investor = await createTestInvestor({
+        name: 'Consistency Test Investor',
         entityType: 'pension_fund',
-        jurisdiction: 'Delaware',
-        taxStatus: 'tax_exempt',
-        contactEmail: 'consistency@test.com',
+        primaryEmail: 'consistency@test.com',
       });
 
       // Create commitment and capital call in transaction
-      const capitalCallResponse = await request(app)
+      await request(app)
         .post('/api/capital-activities')
         .set('Authorization', `Bearer ${authToken}`)
         .send({

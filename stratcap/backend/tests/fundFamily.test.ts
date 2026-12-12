@@ -4,7 +4,6 @@ import { User, FundFamily } from '../src/models';
 
 describe('Fund Family Endpoints', () => {
   let authToken: string;
-  let user: User;
 
   beforeEach(async () => {
     // Clean up tables
@@ -12,7 +11,7 @@ describe('Fund Family Endpoints', () => {
     await User.destroy({ where: {} });
 
     // Create and authenticate a user
-    user = await User.create({
+    await User.create({
       email: 'admin@example.com',
       password: 'password123',
       firstName: 'Admin',
@@ -76,7 +75,7 @@ describe('Fund Family Endpoints', () => {
 
     it('should return 403 for unauthorized role', async () => {
       // Create a viewer user
-      const viewerUser = await User.create({
+      await User.create({
         email: 'viewer@example.com',
         password: 'password123',
         firstName: 'Viewer',
@@ -276,7 +275,7 @@ describe('Fund Family Endpoints', () => {
 
     it('should return 403 for non-admin users', async () => {
       // Create a manager user
-      const managerUser = await User.create({
+      await User.create({
         email: 'manager@example.com',
         password: 'password123',
         firstName: 'Manager',

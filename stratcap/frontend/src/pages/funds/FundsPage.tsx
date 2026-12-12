@@ -414,7 +414,7 @@ const FundsPage: React.FC = () => {
         </DialogTitle>
         <DialogContent>
           <DialogContentText id="delete-dialog-description">
-            Are you sure you want to delete <strong>"{(funds || []).find(f => f.id === showDeleteModal)?.name || 'this fund'}"</strong>?
+            Are you sure you want to delete <strong>&quot;{(funds || []).find(f => f.id === showDeleteModal)?.name || 'this fund'}&quot;</strong>?
           </DialogContentText>
           <DialogContentText sx={{ mt: 1, color: 'text.secondary' }}>
             This action cannot be undone and will permanently remove all fund data, including investors, commitments, and transactions.

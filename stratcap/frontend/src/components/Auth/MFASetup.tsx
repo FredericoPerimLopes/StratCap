@@ -189,7 +189,7 @@ const MFASetup: React.FC = () => {
 
               <Alert severity="info" sx={{ mb: 3 }}>
                 Multi-factor authentication adds an extra layer of security to your account.
-                You'll need an authenticator app like Google Authenticator or Authy.
+                You&apos;ll need an authenticator app like Google Authenticator or Authy.
               </Alert>
 
               <Stepper activeStep={activeStep} orientation="vertical">
@@ -262,7 +262,7 @@ const MFASetup: React.FC = () => {
                         <strong>Manual Setup Key:</strong> {mfaSetupData?.secret}
                       </Typography>
                       <Typography variant="body2" sx={{ mt: 1 }}>
-                        If you can't scan the QR code, enter this key manually in your authenticator app.
+                        If you can&apos;t scan the QR code, enter this key manually in your authenticator app.
                       </Typography>
                     </Alert>
 
@@ -272,7 +272,7 @@ const MFASetup: React.FC = () => {
                       disabled={!mfaSetupData}
                       startIcon={<SmartphoneIcon />}
                     >
-                      I've Added the Account
+                      I&apos;ve Added the Account
                     </Button>
                   </StepContent>
                 </Step>
@@ -410,7 +410,7 @@ const MFASetup: React.FC = () => {
               </Typography>
               <Typography variant="body2" color="textSecondary">
                 • Keep your backup codes in a secure location
-                • Don't share your authenticator codes with anyone
+                • Don&apos;t share your authenticator codes with anyone
                 • Contact support if you lose access to your device
               </Typography>
             </CardContent>

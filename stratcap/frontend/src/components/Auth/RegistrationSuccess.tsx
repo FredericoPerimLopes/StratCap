@@ -83,7 +83,7 @@ const RegistrationSuccess: React.FC = () => {
                   <div className="ml-3">
                     <h4 className="text-sm font-medium text-gray-900">Account Activation</h4>
                     <p className="text-sm text-gray-500">
-                      Once approved, you'll receive an activation email with instructions to complete your setup.
+                      Once approved, you&apos;ll receive an activation email with instructions to complete your setup.
                     </p>
                   </div>
                 </div>
@@ -99,7 +99,7 @@ const RegistrationSuccess: React.FC = () => {
                     <ul className="list-disc list-inside space-y-1">
                       <li>Your temporary account ID will be sent via email</li>
                       <li>Multi-factor authentication will be required upon first login</li>
-                      <li>Contact support if you don't receive confirmation within 24 hours</li>
+                      <li>Contact support if you don&apos;t receive confirmation within 24 hours</li>
                       <li>Account approval notifications are sent to your registered email</li>
                     </ul>
                   </div>

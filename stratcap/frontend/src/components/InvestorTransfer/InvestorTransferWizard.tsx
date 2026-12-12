@@ -283,7 +283,8 @@ const InvestorTransferWizard: React.FC = () => {
     });
     setErrors((prev) => {
       if (!prev[field]) return prev;
-      const { [field]: _removed, ...rest } = prev;
+      const rest = { ...prev };
+      delete rest[field];
       return rest;
     });
   };
@@ -341,7 +342,7 @@ const InvestorTransferWizard: React.FC = () => {
       <Box>
         <Typography variant="h4">{id ? 'Investor Transfer' : 'New Investor Transfer'}</Typography>
         <Typography variant="body2" color="text.secondary">
-          Move all or part of an LP's commitment to another investor.
+          Move all or part of an LP&apos;s commitment to another investor.
         </Typography>
       </Box>
     </Box>

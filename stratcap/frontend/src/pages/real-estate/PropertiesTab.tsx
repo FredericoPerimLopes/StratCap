@@ -85,7 +85,7 @@ const EMPTY: PropertyForm = {
   ownershipPercentage: '100',
 };
 
-const str = (v: any) => (v === null || v === undefined ? '' : String(v));
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 const toForm = (p: any): PropertyForm => ({
   name: str(p.name),
@@ -200,7 +200,7 @@ const PropertiesTab: React.FC<Props> = ({ fundId, currency, properties, loading,
     }
     setSaving(true);
     setFormError(null);
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       fundId,
       name: form.name.trim(),
       code: form.code.trim(),
@@ -248,7 +248,7 @@ const PropertiesTab: React.FC<Props> = ({ fundId, currency, properties, loading,
     }
   };
 
-  const field = (key: keyof PropertyForm, text: string, extra: Record<string, any> = {}) => (
+  const field = (key: keyof PropertyForm, text: string, extra: Record<string, unknown> = {}) => (
     <TextField label={text} value={form[key]} onChange={set(key)} size="small" fullWidth {...extra} />
   );
 

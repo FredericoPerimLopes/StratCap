@@ -32,7 +32,7 @@ import { pct } from '../../utils/strategy';
 const SERIES_COLORS = ['#3f51b5', '#2e7d32', '#ed6c02', '#9c27b0', '#0288d1', '#d32f2f'];
 const FREQUENCIES = ['monthly', 'quarterly', 'annually', 'on_redemption'];
 const label = (v?: string) => (v ? v.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) : '—');
-const str = (v: any) => (v === null || v === undefined ? '' : String(v));
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 
 const EMPTY_CLASS = {
   name: '',
@@ -139,7 +139,7 @@ const ShareClassesTab: React.FC<Props> = ({ fundId, currency, shareClasses, valu
     }
     if (!editing && !(toNumber(f.initialNavPerShare) > 0)) return setClassError('Initial NAV per share must be positive');
 
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       name: f.name.trim(),
       code: f.code.trim(),
       currency: (f.currency || currency).trim().toUpperCase(),
@@ -198,7 +198,7 @@ const ShareClassesTab: React.FC<Props> = ({ fundId, currency, shareClasses, valu
     if (!strike.shareClassId) return setStrikeError('Choose a share class');
     if (!(toNumber(strike.grossAssetValue) > 0)) return setStrikeError('Gross asset value must be greater than zero');
     if (strikePreview.nav <= 0) return setStrikeError('Net asset value after liabilities and fees must be positive');
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       shareClassId: Number(strike.shareClassId),
       valuationDate: strike.valuationDate,
       frequency: strike.frequency,
@@ -329,7 +329,7 @@ const ShareClassesTab: React.FC<Props> = ({ fundId, currency, shareClasses, valu
                 <CartesianGrid strokeDasharray="3 3" stroke="#eee" />
                 <XAxis dataKey="date" tick={{ fontSize: 12 }} />
                 <YAxis tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
-                <Tooltip formatter={(v: any) => toNumber(v).toFixed(4)} />
+                <Tooltip formatter={(v: unknown) => toNumber(v).toFixed(4)} />
                 <Legend />
                 {chart.classIds.map((id, i) => (
                   <Line

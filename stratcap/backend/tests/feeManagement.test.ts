@@ -1,696 +1,335 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { Decimal } from 'decimal.js';
 import FeeController from '../src/controllers/FeeController';
-import FeeService from '../src/services/FeeService';
 import ManagementFeeService from '../src/services/ManagementFeeService';
 import CarriedInterestFeeService from '../src/services/CarriedInterestFeeService';
-import FeeOffsetService from '../src/services/FeeOffsetService';
-import FeeCalculation from '../src/models/FeeCalculation';
-import FeeCharge from '../src/models/FeeCharge';
+import FeeOffsetService, { parseOffsetPercentage } from '../src/services/FeeOffsetService';
+import { AppError } from '../src/middleware/errorHandler';
 import Fund from '../src/models/Fund';
+import FeeCalculation from '../src/models/FeeCalculation';
 
-// Mock models and services
-jest.mock('../src/models/FeeCalculation');
-jest.mock('../src/models/FeeCharge');
-jest.mock('../src/models/Fund');
-jest.mock('../src/services/FeeService');
-jest.mock('../src/services/ManagementFeeService');
-jest.mock('../src/services/CarriedInterestFeeService');
-jest.mock('../src/services/FeeOffsetService');
+// Pure unit suite: model reads/writes are stubbed with jest.spyOn and collaborating services with
+// prototype spies, so no Postgres connection is opened.
 
-const MockedFeeCalculation = FeeCalculation as jest.MockedClass<typeof FeeCalculation>;
-const MockedFeeCharge = FeeCharge as jest.MockedClass<typeof FeeCharge>;
-const MockedFund = Fund as jest.MockedClass<typeof Fund>;
-const MockedFeeService = FeeService as jest.MockedClass<typeof FeeService>;
-const MockedManagementFeeService = ManagementFeeService as jest.MockedClass<typeof ManagementFeeService>;
+// Stub the model registry: tests/setup.ts only touches it under RUN_DB_TESTS=true, and this suite must
+// stay DB-free even then.
+jest.mock('../src/models', () => ({ sequelize: { sync: jest.fn(), close: jest.fn() }, User: {} }));
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+const makeRes = () => {
+  const res: any = {};
+  res.status = jest.fn(() => res);
+  res.json = jest.fn(() => res);
+  return res as Response & { status: jest.Mock; json: jest.Mock };
+};
+const makeReq = (overrides: Record<string, any> = {}) => ({ body: {}, params: {}, query: {}, ...overrides }) as any;
+const statusOf = (res: { status: jest.Mock }) => res.status.mock.calls[0]?.[0] ?? 200;
+const bodyOf = (res: { json: jest.Mock }) => res.json.mock.calls[0]?.[0];
+
+const feeResult = (overrides: Record<string, unknown> = {}) => ({
+  calculation: { id: 42 },
+  basisAmount: new Decimal('50000000'),
+  grossFeeAmount: new Decimal('250000'),
+  netFeeAmount: new Decimal('240000'),
+  appliedOffsets: new Decimal('10000'),
+  appliedWaivers: new Decimal('0'),
+  ...overrides,
+});
 
 describe('FeeController', () => {
   let controller: FeeController;
-  let mockRequest: Partial<Request>;
-  let mockResponse: Partial<Response>;
-  let mockJson: jest.Mock;
-  let mockStatus: jest.Mock;
+  let calculateManagementFee: jest.SpyInstance;
+  let calculateTimeWeighted: jest.SpyInstance;
 
   beforeEach(() => {
     controller = new FeeController();
-    mockJson = jest.fn();
-    mockStatus = jest.fn().mockReturnValue({ json: mockJson });
-    
-    mockRequest = {
-      body: {},
-      params: {},
-      query: {},
-      user: { id: 1 },
-    };
-
-    mockResponse = {
-      json: mockJson,
-      status: mockStatus,
-    };
-
-    // Setup default mocks
-    MockedFund.findByPk.mockResolvedValue({
-      id: 1,
-      name: 'Test Fund',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      status: 'active',
-    });
-  });
-
-  afterEach(() => {
-    jest.clearAllMocks();
+    calculateManagementFee = jest
+      .spyOn(ManagementFeeService.prototype, 'calculateManagementFee')
+      .mockResolvedValue(feeResult() as any);
+    calculateTimeWeighted = jest
+      .spyOn(ManagementFeeService.prototype, 'calculateTimeWeightedManagementFee')
+      .mockResolvedValue(feeResult() as any);
   });
 
   describe('calculateManagementFee', () => {
-    it('should calculate management fee successfully', async () => {
-      const mockFeeCalculation = {
-        id: 1,
+    const validBody = { periodStartDate: '2026-01-01', periodEndDate: '2026-03-31', basisType: 'commitments' };
+
+    it('calculates the fee and serializes Decimal amounts', async () => {
+      const res = makeRes();
+      await controller.calculateManagementFee(makeReq({ params: { fundId: '1' }, body: validBody }), res);
+
+      expect(calculateManagementFee).toHaveBeenCalledWith({
         fundId: 1,
-        feeType: 'management_fee',
-        calculationPeriodStart: new Date('2024-01-01'),
-        calculationPeriodEnd: new Date('2024-03-31'),
-        feeRate: '2.0',
-        baseAmount: '1000000.00',
-        calculatedAmount: '5000.00',
-        status: 'calculated',
-      };
-
-      MockedFeeCalculation.create.mockResolvedValue(mockFeeCalculation);
-      MockedManagementFeeService.prototype.calculateQuarterlyFee = jest.fn().mockResolvedValue({
-        feeAmount: new Decimal('5000'),
-        baseAmount: new Decimal('1000000'),
-        dailyRate: new Decimal('0.0547945'),
-        daysInPeriod: 91,
-        calculations: {
-          annualRate: new Decimal('2.0'),
-          quarterlyRate: new Decimal('0.5'),
-          dailyRate: new Decimal('0.0547945'),
-        },
+        periodStartDate: new Date('2026-01-01'),
+        periodEndDate: new Date('2026-03-31'),
+        basisType: 'commitments',
+        customBasisAmount: undefined,
+        isAccrual: false,
+        useStepDown: undefined,
       });
-      
-      mockRequest.body = {
-        fundId: 1,
-        calculationPeriodStart: '2024-01-01',
-        calculationPeriodEnd: '2024-03-31',
-        baseAmount: '1000000',
-      };
-
-      await controller.calculateManagementFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            calculation: mockFeeCalculation,
-            details: expect.objectContaining({
-              feeAmount: '5000',
-              baseAmount: '1000000',
-            }),
-          }),
-        })
-      );
-    });
-
-    it('should return 400 for missing required fields', async () => {
-      mockRequest.body = {
-        fundId: 1,
-        // Missing required fields
-      };
-
-      await controller.calculateManagementFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Missing required fields: calculationPeriodStart, calculationPeriodEnd, baseAmount',
-      });
-    });
-
-    it('should return 404 for non-existent fund', async () => {
-      MockedFund.findByPk.mockResolvedValue(null);
-      
-      mockRequest.body = {
-        fundId: 999,
-        calculationPeriodStart: '2024-01-01',
-        calculationPeriodEnd: '2024-03-31',
-        baseAmount: '1000000',
-      };
-
-      await controller.calculateManagementFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Fund with ID 999 not found',
-      });
-    });
-
-    it('should return 400 for invalid base amount', async () => {
-      mockRequest.body = {
-        fundId: 1,
-        calculationPeriodStart: '2024-01-01',
-        calculationPeriodEnd: '2024-03-31',
-        baseAmount: '0',
-      };
-
-      await controller.calculateManagementFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Base amount must be greater than 0',
-      });
-    });
-  });
-
-  describe('calculateCarriedInterestFee', () => {
-    it('should calculate carried interest fee successfully', async () => {
-      const mockFeeCalculation = {
-        id: 1,
-        fundId: 1,
-        feeType: 'carried_interest',
-        calculationDate: new Date('2024-01-01'),
-        feeRate: '20.0',
-        baseAmount: '500000.00',
-        calculatedAmount: '100000.00',
-        status: 'calculated',
-      };
-
-      MockedFeeCalculation.create.mockResolvedValue(mockFeeCalculation);
-      MockedCarriedInterestFeeService.prototype.calculateCarriedInterest = jest.fn().mockResolvedValue({
-        carriedInterestAmount: new Decimal('100000'),
-        totalReturned: new Decimal('1500000'),
-        totalContributions: new Decimal('1000000'),
-        hurdleExcess: new Decimal('500000'),
-        calculations: {
-          totalProfit: new Decimal('500000'),
-          hurdleRate: new Decimal('8.0'),
-          carriedInterestRate: new Decimal('20.0'),
-        },
-      });
-      
-      mockRequest.body = {
-        fundId: 1,
-        totalReturned: '1500000',
-        totalContributions: '1000000',
-        hurdleRate: '8.0',
-      };
-
-      await controller.calculateCarriedInterestFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            calculation: mockFeeCalculation,
-            details: expect.objectContaining({
-              carriedInterestAmount: '100000',
-              totalReturned: '1500000',
-            }),
-          }),
-        })
-      );
-    });
-
-    it('should handle case with no carried interest earned', async () => {
-      MockedCarriedInterestFeeService.prototype.calculateCarriedInterest = jest.fn().mockResolvedValue({
-        carriedInterestAmount: new Decimal('0'),
-        totalReturned: new Decimal('800000'),
-        totalContributions: new Decimal('1000000'),
-        hurdleExcess: new Decimal('0'),
-        calculations: {
-          totalProfit: new Decimal('0'),
-          hurdleRate: new Decimal('8.0'),
-          carriedInterestRate: new Decimal('20.0'),
-        },
-      });
-      
-      mockRequest.body = {
-        fundId: 1,
-        totalReturned: '800000',
-        totalContributions: '1000000',
-        hurdleRate: '8.0',
-      };
-
-      await controller.calculateCarriedInterestFee(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            details: expect.objectContaining({
-              carriedInterestAmount: '0',
-            }),
-          }),
-        })
-      );
-    });
-  });
-
-  describe('getFeeCalculations', () => {
-    it('should return paginated fee calculations', async () => {
-      const mockCalculations = [
-        {
-          id: 1,
-          fundId: 1,
-          feeType: 'management_fee',
-          calculatedAmount: '5000.00',
-          status: 'calculated',
-        },
-        {
-          id: 2,
-          fundId: 1,
-          feeType: 'carried_interest',
-          calculatedAmount: '25000.00',
-          status: 'calculated',
-        },
-      ];
-
-      MockedFeeCalculation.findAndCountAll.mockResolvedValue({
-        rows: mockCalculations,
-        count: 2,
-      });
-
-      mockRequest.params = { fundId: '1' };
-      mockRequest.query = { page: '1', limit: '10' };
-
-      await controller.getFeeCalculations(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith({
+      expect(bodyOf(res)).toMatchObject({
         success: true,
         data: {
-          calculations: mockCalculations,
-          pagination: {
-            page: 1,
-            limit: 10,
-            total: 2,
-            pages: 1,
-          },
+          calculationId: 42,
+          basisAmount: '50000000',
+          grossFeeAmount: '250000',
+          netFeeAmount: '240000',
+          appliedOffsets: '10000',
+          appliedWaivers: '0',
         },
       });
     });
 
-    it('should filter calculations by fee type', async () => {
-      const mockCalculations = [
-        {
-          id: 1,
-          fundId: 1,
-          feeType: 'management_fee',
-          calculatedAmount: '5000.00',
-          status: 'calculated',
-        },
-      ];
-
-      MockedFeeCalculation.findAndCountAll.mockResolvedValue({
-        rows: mockCalculations,
-        count: 1,
-      });
-
-      mockRequest.params = { fundId: '1' };
-      mockRequest.query = { feeType: 'management_fee' };
-
-      await controller.getFeeCalculations(mockRequest as Request, mockResponse as Response);
-
-      expect(MockedFeeCalculation.findAndCountAll).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            fundId: 1,
-            feeType: 'management_fee',
-          }),
-        })
+    it('uses the time-weighted calculation when requested', async () => {
+      await controller.calculateManagementFee(
+        makeReq({ params: { fundId: '1' }, body: { ...validBody, useTimeWeighted: true } }),
+        makeRes()
       );
+      expect(calculateTimeWeighted).toHaveBeenCalled();
+      expect(calculateManagementFee).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [{ periodEndDate: '2026-03-31' }, 'Period start date and end date are required'],
+      [{ ...validBody, basisType: 'gross_assets' }, 'basisType must be one of: nav, commitments, invested_capital'],
+      [{ ...validBody, useStepDown: 'yes' }, 'useStepDown must be a boolean'],
+      [{ ...validBody, periodStartDate: 'not-a-date' }, 'Period start date and end date must be valid dates'],
+    ])('rejects invalid input %p with 400', async (body, message) => {
+      const res = makeRes();
+      await controller.calculateManagementFee(makeReq({ params: { fundId: '1' }, body }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(bodyOf(res)).toEqual({ success: false, message });
+      expect(calculateManagementFee).not.toHaveBeenCalled();
+    });
+
+    it('maps an AppError from the service to its status code', async () => {
+      calculateManagementFee.mockRejectedValue(new AppError('Fund with ID 999 not found', 404));
+      const res = makeRes();
+      await controller.calculateManagementFee(makeReq({ params: { fundId: '999' }, body: validBody }), res);
+      expect(statusOf(res)).toBe(404);
+      expect(bodyOf(res).message).toBe('Fund with ID 999 not found');
+    });
+
+    it('returns 500 for unexpected errors', async () => {
+      calculateManagementFee.mockRejectedValue(new Error('connection reset'));
+      const res = makeRes();
+      await controller.calculateManagementFee(makeReq({ params: { fundId: '1' }, body: validBody }), res);
+      expect(statusOf(res)).toBe(500);
     });
   });
 
-  describe('approveFeeCalculation', () => {
-    it('should approve fee calculation successfully', async () => {
-      const mockCalculation = {
-        id: 1,
-        status: 'calculated',
-        update: jest.fn().mockResolvedValue({
-          id: 1,
-          status: 'approved',
-        }),
-      };
+  describe('calculateCarriedInterest', () => {
+    const carryResult = {
+      calculation: { id: 7 },
+      totalReturns: new Decimal('30000000'),
+      preferredReturn: new Decimal('8000000'),
+      excessReturns: new Decimal('22000000'),
+      carriedInterestAmount: new Decimal('4400000'),
+      carriedInterestRate: new Decimal('0.2'),
+    };
 
-      MockedFeeCalculation.findByPk.mockResolvedValue(mockCalculation);
-      
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { approvalNotes: 'Approved by CFO' };
-
-      await controller.approveFeeCalculation(mockRequest as Request, mockResponse as Response);
-
-      expect(mockCalculation.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'approved',
-          approvedBy: 1,
-          approvalNotes: 'Approved by CFO',
-        })
-      );
+    it('requires asOfDate', async () => {
+      const res = makeRes();
+      await controller.calculateCarriedInterest(makeReq({ params: { fundId: '1' } }), res);
+      expect(statusOf(res)).toBe(400);
     });
 
-    it('should return 400 for calculation not in calculated status', async () => {
-      const mockCalculation = {
-        id: 1,
-        status: 'draft',
-      };
+    it('calculates carried interest as of a date', async () => {
+      const spy = jest
+        .spyOn(CarriedInterestFeeService.prototype, 'calculateCarriedInterest')
+        .mockResolvedValue(carryResult as any);
+      const res = makeRes();
 
-      MockedFeeCalculation.findByPk.mockResolvedValue(mockCalculation);
-      
-      mockRequest.params = { id: '1' };
+      await controller.calculateCarriedInterest(makeReq({ params: { fundId: '1' }, body: { asOfDate: '2026-12-31' } }), res);
 
-      await controller.approveFeeCalculation(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Only calculated fee calculations can be approved',
+      expect(spy).toHaveBeenCalledWith({
+        fundId: 1,
+        asOfDate: new Date('2026-12-31'),
+        distributionAmount: undefined,
+        useAccrualMethod: false,
       });
+      expect(bodyOf(res).data).toMatchObject({ calculationId: 7, carriedInterestAmount: '4400000', carriedInterestRate: '0.2' });
+    });
+
+    it('calculates carried interest on a distribution', async () => {
+      const spy = jest
+        .spyOn(CarriedInterestFeeService.prototype, 'calculateCarriedInterestOnDistribution')
+        .mockResolvedValue(carryResult as any);
+      await controller.calculateCarriedInterest(
+        makeReq({ params: { fundId: '1' }, body: { asOfDate: '2026-12-31', onDistribution: true, distributionAmount: '5000000' } }),
+        makeRes()
+      );
+      expect(spy).toHaveBeenCalledWith(1, '5000000', new Date('2026-12-31'));
     });
   });
 
-  describe('createFeeOffset', () => {
-    it('should create fee offset successfully', async () => {
-      const mockOffset = {
-        id: 1,
-        feeCalculationId: 1,
-        offsetType: 'expense_offset',
-        offsetAmount: '1000.00',
-        description: 'Legal fees offset',
-        status: 'active',
-      };
-
-      MockedFeeOffsetService.prototype.createFeeOffset = jest.fn().mockResolvedValue(mockOffset);
-      
-      mockRequest.body = {
-        feeCalculationId: 1,
-        offsetType: 'expense_offset',
-        offsetAmount: '1000',
-        description: 'Legal fees offset',
-      };
-
-      await controller.createFeeOffset(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: mockOffset,
-        })
-      );
+  describe('posting, reversal and offsets', () => {
+    it('posts a fee calculation', async () => {
+      const spy = jest.spyOn(ManagementFeeService.prototype, 'postFeeCalculation').mockResolvedValue({ id: 42, status: 'posted' } as any);
+      const res = makeRes();
+      await controller.postFeeCalculation(makeReq({ params: { calculationId: '42' } }), res);
+      expect(spy).toHaveBeenCalledWith(42);
+      expect(bodyOf(res)).toEqual({ success: true, data: { id: 42, status: 'posted' } });
     });
 
-    it('should return 400 for invalid offset type', async () => {
-      mockRequest.body = {
-        feeCalculationId: 1,
-        offsetType: 'invalid_type',
-        offsetAmount: '1000',
-      };
+    it('requires a reason to reverse a fee calculation', async () => {
+      const spy = jest.spyOn(ManagementFeeService.prototype, 'reverseFeeCalculation');
+      const res = makeRes();
+      await controller.reverseFeeCalculation(makeReq({ params: { calculationId: '42' } }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(spy).not.toHaveBeenCalled();
+    });
 
-      await controller.createFeeOffset(mockRequest as Request, mockResponse as Response);
+    it('creates a fee offset against the calculation', async () => {
+      const spy = jest.spyOn(FeeOffsetService.prototype, 'createOffset').mockResolvedValue({ id: 3 } as any);
+      const res = makeRes();
+      await controller.createFeeOffset(
+        makeReq({ params: { calculationId: '42' }, body: { offsetType: 'transaction_fee', offsetAmount: '50000' } }),
+        res
+      );
+      expect(spy).toHaveBeenCalledWith({ offsetType: 'transaction_fee', offsetAmount: '50000', feeCalculationId: 42 });
+      expect(statusOf(res)).toBe(201);
+    });
 
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Invalid offset type. Must be one of: expense_offset, rebate, adjustment',
-      });
+    it('returns the offset validation status code', async () => {
+      jest.spyOn(FeeOffsetService.prototype, 'createOffset').mockRejectedValue(new AppError('Invalid offset type', 400));
+      const res = makeRes();
+      await controller.createFeeOffset(makeReq({ params: { calculationId: '42' }, body: { offsetType: 'bogus' } }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(bodyOf(res).message).toBe('Invalid offset type');
     });
   });
 });
 
 describe('ManagementFeeService', () => {
-  let service: ManagementFeeService;
+  const fund = (overrides: Record<string, unknown> = {}) =>
+    ({ id: 1, managementFeeRate: '2.0', investmentPeriodEnd: new Date('2025-12-31'), settings: {}, ...overrides }) as any;
+  const period = (start: string, end: string) => ({ fundId: 1, periodStartDate: new Date(start), periodEndDate: new Date(end) });
 
-  beforeEach(() => {
-    service = new ManagementFeeService();
-  });
+  describe('resolveStepDown', () => {
+    const service = new ManagementFeeService();
 
-  describe('calculateQuarterlyFee', () => {
-    it('should calculate quarterly management fee correctly', async () => {
-      const result = await service.calculateQuarterlyFee(
-        new Decimal('1000000'), // baseAmount
-        new Decimal('2.0'),     // annualRate
-        new Date('2024-01-01'), // startDate
-        new Date('2024-03-31')  // endDate
-      );
-
-      expect(result.feeAmount.toString()).toBe('5000'); // 2% annual on $1M for quarter
-      expect(result.baseAmount.toString()).toBe('1000000');
-      expect(result.daysInPeriod).toBe(91); // Q1 2024 has 91 days
-      expect(result.calculations.quarterlyRate.toString()).toBe('0.5');
+    it('keeps the requested basis and base rate during the investment period', () => {
+      const result = service.resolveStepDown(fund(), { ...period('2025-01-01', '2025-03-31'), basisType: 'commitments' });
+      expect(result.applied).toBe(false);
+      expect(result.basisType).toBe('commitments');
+      expect(result.feeRate.toString()).toBe('0.02');
     });
 
-    it('should handle leap year calculations', async () => {
-      const result = await service.calculateQuarterlyFee(
-        new Decimal('1000000'),
-        new Decimal('2.0'),
-        new Date('2024-01-01'), // 2024 is a leap year
-        new Date('2024-12-31')
-      );
-
-      // Should account for 366 days in leap year
-      expect(result.daysInPeriod).toBe(366);
-      expect(result.feeAmount.toString()).toBe('20000'); // Full year fee
+    it('defaults the basis to NAV when none is requested during the investment period', () => {
+      expect(service.resolveStepDown(fund(), period('2025-01-01', '2025-03-31')).basisType).toBe('nav');
     });
 
-    it('should calculate partial period correctly', async () => {
-      const result = await service.calculateQuarterlyFee(
-        new Decimal('1000000'),
-        new Decimal('2.0'),
-        new Date('2024-01-15'), // Mid-month start
-        new Date('2024-02-14')  // 30-day period
-      );
-
-      expect(result.daysInPeriod).toBe(31); // Jan 15 to Feb 14 inclusive
-      const expectedFee = new Decimal('1000000').mul('2.0').div(100).mul(31).div(366); // Leap year
-      expect(result.feeAmount.toString()).toBe(expectedFee.toFixed(2));
+    it('steps down to invested capital at the post-investment rate after the investment period', () => {
+      const result = service.resolveStepDown(fund({ settings: { postInvestmentFeeRate: '1.5' } }), period('2026-01-01', '2026-03-31'));
+      expect(result.applied).toBe(true);
+      expect(result.basisType).toBe('invested_capital');
+      expect(result.feeRate.toString()).toBe('0.015');
+      expect(result.reason).toContain('2025-12-31');
     });
 
-    it('should handle zero fee rate', async () => {
-      const result = await service.calculateQuarterlyFee(
-        new Decimal('1000000'),
-        new Decimal('0'),
-        new Date('2024-01-01'),
-        new Date('2024-03-31')
-      );
+    it('keeps an explicit non-step-down basis unless the step-down is forced', () => {
+      const params = { ...period('2026-01-01', '2026-03-31'), basisType: 'commitments' as const };
+      expect(service.resolveStepDown(fund(), params).applied).toBe(false);
+      expect(service.resolveStepDown(fund(), { ...params, useStepDown: true }).basisType).toBe('invested_capital');
+    });
 
-      expect(result.feeAmount.toString()).toBe('0');
-      expect(result.calculations.quarterlyRate.toString()).toBe('0');
+    it('can disable the step-down', () => {
+      const result = service.resolveStepDown(fund(), { ...period('2026-01-01', '2026-03-31'), useStepDown: false });
+      expect(result.applied).toBe(false);
     });
   });
 
-  describe('calculateAnnualFee', () => {
-    it('should calculate annual management fee correctly', async () => {
-      const result = await service.calculateAnnualFee(
-        new Decimal('1000000'),
-        new Decimal('2.0'),
-        2024
-      );
+  describe('calculateManagementFee', () => {
+    let created: jest.SpyInstance;
 
-      expect(result.feeAmount.toString()).toBe('20000'); // 2% of $1M
-      expect(result.baseAmount.toString()).toBe('1000000');
-      expect(result.daysInPeriod).toBe(366); // 2024 is leap year
+    beforeEach(() => {
+      created = jest.spyOn(FeeCalculation, 'create').mockImplementation((async (values: Record<string, unknown>) => ({
+        id: 42,
+        ...values,
+        reload: jest.fn(),
+      })) as any);
+      jest.spyOn(FeeOffsetService.prototype, 'applyOffsetsToCalculation').mockResolvedValue({
+        totalOffsets: new Decimal('10000'),
+        totalWaivers: new Decimal('5000'),
+        remainingFeeAmount: new Decimal('231849.32'),
+      } as any);
     });
 
-    it('should handle non-leap year', async () => {
-      const result = await service.calculateAnnualFee(
-        new Decimal('1000000'),
-        new Decimal('2.0'),
-        2023
-      );
+    it('prorates the annual rate by actual days in the period', async () => {
+      jest.spyOn(Fund, 'findByPk').mockResolvedValue(fund());
+      const service = new ManagementFeeService();
 
-      expect(result.daysInPeriod).toBe(365); // 2023 is not leap year
-    });
-  });
-});
+      const result = await service.calculateManagementFee({
+        ...period('2025-01-01', '2025-03-31'),
+        basisType: 'commitments',
+        customBasisAmount: '50000000',
+      });
 
-describe('CarriedInterestFeeService', () => {
-  let service: CarriedInterestFeeService;
-
-  beforeEach(() => {
-    service = new CarriedInterestFeeService();
-  });
-
-  describe('calculateCarriedInterest', () => {
-    it('should calculate carried interest correctly when hurdle is met', async () => {
-      const result = await service.calculateCarriedInterest(
-        new Decimal('1500000'), // totalReturned
-        new Decimal('1000000'), // totalContributions
-        new Decimal('8.0'),     // hurdleRate
-        new Decimal('20.0')     // carriedInterestRate
-      );
-
-      // Profit = 1,500,000 - 1,000,000 = 500,000
-      // Hurdle = 1,000,000 * 8% = 80,000
-      // Excess = 500,000 - 80,000 = 420,000
-      // Carried Interest = 420,000 * 20% = 84,000
-      expect(result.carriedInterestAmount.toString()).toBe('84000');
-      expect(result.hurdleExcess.toString()).toBe('420000');
-    });
-
-    it('should return zero carried interest when hurdle not met', async () => {
-      const result = await service.calculateCarriedInterest(
-        new Decimal('1050000'), // totalReturned
-        new Decimal('1000000'), // totalContributions
-        new Decimal('8.0'),     // hurdleRate
-        new Decimal('20.0')     // carriedInterestRate
-      );
-
-      // Profit = 50,000
-      // Hurdle = 80,000
-      // Since profit < hurdle, no carried interest
-      expect(result.carriedInterestAmount.toString()).toBe('0');
-      expect(result.hurdleExcess.toString()).toBe('0');
-    });
-
-    it('should handle zero hurdle rate', async () => {
-      const result = await service.calculateCarriedInterest(
-        new Decimal('1200000'), // totalReturned
-        new Decimal('1000000'), // totalContributions
-        new Decimal('0'),       // hurdleRate
-        new Decimal('20.0')     // carriedInterestRate
-      );
-
-      // No hurdle, so carried interest on full profit
-      // Profit = 200,000
-      // Carried Interest = 200,000 * 20% = 40,000
-      expect(result.carriedInterestAmount.toString()).toBe('40000');
-    });
-
-    it('should handle loss scenario', async () => {
-      const result = await service.calculateCarriedInterest(
-        new Decimal('800000'),  // totalReturned
-        new Decimal('1000000'), // totalContributions
-        new Decimal('8.0'),     // hurdleRate
-        new Decimal('20.0')     // carriedInterestRate
-      );
-
-      // Loss scenario - no carried interest
-      expect(result.carriedInterestAmount.toString()).toBe('0');
-    });
-  });
-});
-
-describe('FeeOffsetService', () => {
-  let service: FeeOffsetService;
-
-  beforeEach(() => {
-    service = new FeeOffsetService();
-  });
-
-  describe('createFeeOffset', () => {
-    it('should create expense offset correctly', async () => {
-      const result = await service.createFeeOffset(
-        1, // feeCalculationId
-        'expense_offset',
-        new Decimal('5000'),
-        'Legal fees for fund formation'
-      );
-
-      expect(result.offsetType).toBe('expense_offset');
-      expect(result.offsetAmount.toString()).toBe('5000');
-      expect(result.description).toBe('Legal fees for fund formation');
-    });
-
-    it('should validate offset amount is positive', async () => {
-      await expect(service.createFeeOffset(
-        1,
-        'expense_offset',
-        new Decimal('-1000'),
-        'Invalid negative offset'
-      )).rejects.toThrow('Offset amount must be positive');
-    });
-
-    it('should apply offset to fee calculation', async () => {
-      const mockFeeCalculation = {
-        id: 1,
-        calculatedAmount: '10000.00',
-        update: jest.fn(),
-      };
-
-      MockedFeeCalculation.findByPk.mockResolvedValue(mockFeeCalculation);
-
-      await service.applyOffsetToCalculation(1, new Decimal('2000'));
-
-      expect(mockFeeCalculation.update).toHaveBeenCalledWith(
+      // 2% normalized from "2.0"; Jan 1 -> Mar 31 2025 = 89 days. Same operation order as the service:
+      // basis * (rate * days / 365).
+      const expected = new Decimal('50000000').times(new Decimal('0.02').times(89).div(365));
+      expect(result.grossFeeAmount.toString()).toBe(expected.toString());
+      expect(result.netFeeAmount.toString()).toBe('231849.32');
+      expect(result.appliedOffsets.toString()).toBe('10000');
+      expect(result.appliedWaivers.toString()).toBe('5000');
+      expect(created).toHaveBeenCalledWith(
         expect.objectContaining({
-          calculatedAmount: '8000.00', // 10000 - 2000
+          fundId: 1,
+          feeType: 'management',
+          basis: 'commitments',
+          basisAmount: '50000000',
+          feeRate: '0.02',
+          metadata: expect.objectContaining({ periodDays: 89, stepDownApplied: false }),
         })
       );
     });
+
+    it('charges nothing at a zero fee rate', async () => {
+      jest.spyOn(Fund, 'findByPk').mockResolvedValue(fund({ managementFeeRate: '0' }));
+      const result = await new ManagementFeeService().calculateManagementFee({
+        ...period('2025-01-01', '2025-12-31'),
+        customBasisAmount: '50000000',
+      });
+      expect(result.grossFeeAmount.isZero()).toBe(true);
+    });
+
+    it('keeps precision on very large bases and very small rates', async () => {
+      jest.spyOn(Fund, 'findByPk').mockResolvedValue(fund({ managementFeeRate: '0.0001' }));
+      const result = await new ManagementFeeService().calculateManagementFee({
+        ...period('2025-01-01', '2026-01-01'),
+        customBasisAmount: '999999999999.99',
+      });
+      expect(result.grossFeeAmount.toString()).toBe(new Decimal('999999999999.99').times('0.0001').toString());
+    });
+
+    it('throws AppError(404) for an unknown fund', async () => {
+      jest.spyOn(Fund, 'findByPk').mockResolvedValue(null);
+      await expect(new ManagementFeeService().calculateManagementFee(period('2025-01-01', '2025-03-31'))).rejects.toMatchObject({
+        statusCode: 404,
+        message: 'Fund with ID 1 not found',
+      });
+      expect(created).not.toHaveBeenCalled();
+    });
   });
 });
 
-describe('Integration Tests', () => {
-  it('should handle complete fee calculation workflow', async () => {
-    const controller = new FeeController();
-    
-    // Mock complete workflow
-    const mockFund = {
-      id: 1,
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-    };
-    
-    MockedFund.findByPk.mockResolvedValue(mockFund);
-    
-    const mockRequest = {
-      body: {
-        fundId: 1,
-        calculationPeriodStart: '2024-01-01',
-        calculationPeriodEnd: '2024-03-31',
-        baseAmount: '1000000',
-      },
-      user: { id: 1 },
-    } as Request;
-
-    const mockResponse = {
-      status: jest.fn().mockReturnValue({
-        json: jest.fn(),
-      }),
-    } as unknown as Response;
-
-    // This should complete without errors
-    await controller.calculateManagementFee(mockRequest, mockResponse);
-    
-    expect(mockResponse.status).toHaveBeenCalledWith(201);
-  });
-});
-
-describe('Error Handling and Edge Cases', () => {
-  let service: ManagementFeeService;
-
-  beforeEach(() => {
-    service = new ManagementFeeService();
+describe('parseOffsetPercentage', () => {
+  it('defaults to 100%', () => {
+    expect(parseOffsetPercentage(undefined).toNumber()).toBe(100);
+    expect(parseOffsetPercentage('').toNumber()).toBe(100);
   });
 
-  it('should handle invalid date ranges', async () => {
-    await expect(service.calculateQuarterlyFee(
-      new Decimal('1000000'),
-      new Decimal('2.0'),
-      new Date('2024-03-31'), // End before start
-      new Date('2024-01-01')
-    )).rejects.toThrow('End date must be after start date');
+  it('accepts values between 0 and 100', () => {
+    expect(parseOffsetPercentage('80').toNumber()).toBe(80);
+    expect(parseOffsetPercentage(0).toNumber()).toBe(0);
   });
 
-  it('should handle very large amounts with precision', async () => {
-    const result = await service.calculateQuarterlyFee(
-      new Decimal('999999999999.99'), // Very large amount
-      new Decimal('2.5'),
-      new Date('2024-01-01'),
-      new Date('2024-03-31')
-    );
-
-    expect(result.feeAmount.toString()).toMatch(/^\d+\.\d{2}$/); // Should maintain 2 decimal precision
-  });
-
-  it('should handle very small fee rates', async () => {
-    const result = await service.calculateQuarterlyFee(
-      new Decimal('1000000'),
-      new Decimal('0.001'), // 0.001% annual rate
-      new Date('2024-01-01'),
-      new Date('2024-03-31')
-    );
-
-    expect(result.feeAmount.gt(0)).toBe(true); // Should still calculate non-zero fee
+  it.each([-1, 101, 'abc', Infinity])('rejects %p with AppError(400)', (value) => {
+    expect(() => parseOffsetPercentage(value)).toThrow(AppError);
+    expect(() => parseOffsetPercentage(value)).toThrow('offsetPercentage must be a number between 0 and 100');
   });
 });

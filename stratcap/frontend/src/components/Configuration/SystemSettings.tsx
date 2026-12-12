@@ -577,7 +577,7 @@ const SystemSettings: React.FC = () => {
       {showHelp && (
         <Alert severity="info" sx={{ mb: 2 }}>
           Boolean settings save as soon as you toggle them. Other settings open an editor that checks the value against the
-          setting's type and limits before saving. The Audit Logs tab lists who changed what, and when.
+          setting&apos;s type and limits before saving. The Audit Logs tab lists who changed what, and when.
         </Alert>
       )}
       <Card>

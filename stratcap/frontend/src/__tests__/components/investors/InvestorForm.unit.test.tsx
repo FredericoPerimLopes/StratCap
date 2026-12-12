@@ -5,7 +5,7 @@ import { apiError, apiResponse, createMockInvestor, deferred, renderWithRouter }
 import InvestorForm from '../../../components/Investors/InvestorForm';
 import { investorAPI } from '../../../services/api';
 
-jest.mock('../../../services/api', () => require('../../setup/mocks').createApiModuleMock());
+jest.mock('../../../services/api', () => jest.requireActual('../../setup/mocks').createApiModuleMock());
 
 const mockInvestor = createMockInvestor();
 

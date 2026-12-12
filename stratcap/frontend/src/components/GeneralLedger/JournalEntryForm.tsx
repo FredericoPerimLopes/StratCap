@@ -316,7 +316,7 @@ const JournalEntryForm: React.FC = () => {
         )}
         {readOnly && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            Saved journal entries can't be edited.{' '}
+            Saved journal entries can&apos;t be edited.{' '}
             {entryStatus === 'draft' ? 'Review the entry and post it to the ledger.' : 'Reverse it and create a new entry to correct it.'}
           </Alert>
         )}

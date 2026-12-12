@@ -83,7 +83,7 @@ const PromoteFeesTab: React.FC<Props> = ({ fundId, currency, properties }) => {
       const bad = tiers.find((t) => Math.abs(toNumber(t.lpSplit) + toNumber(t.gpSplit) - 100) > 0.0001);
       if (bad) return setPromoteError(`${bad.name || 'A tier'}: LP and GP splits must add up to 100%`);
     }
-    const payload: Record<string, any> = {
+    const payload: Record<string, unknown> = {
       fundId,
       totalProceeds: promote.totalProceeds.trim(),
       investedEquity: promote.investedEquity.trim(),
@@ -120,7 +120,7 @@ const PromoteFeesTab: React.FC<Props> = ({ fundId, currency, properties }) => {
     if (!fee.propertyId && !(toNumber(fee.basisAmount) > 0)) {
       return setFeeError('Choose a property or enter a basis amount');
     }
-    const payload: Record<string, any> = { fundId, feeType: fee.feeType };
+    const payload: Record<string, unknown> = { fundId, feeType: fee.feeType };
     if (fee.propertyId) payload.propertyId = Number(fee.propertyId);
     if (fee.basisAmount.trim()) payload.basisAmount = fee.basisAmount.trim();
     if (fee.rate.trim()) payload.rate = percentToRate(fee.rate);

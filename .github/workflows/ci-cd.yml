@@ -44,13 +44,13 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Node.js 18
+    - name: Set up Node.js 20
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '20'
 
     - name: Cache Node dependencies
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
         path: ~/.npm
         key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}
@@ -58,34 +58,42 @@ jobs:
           ${{ runner.os }}-node-
 
     - name: Install dependencies
-      run: |
-        cd stratcap
-        npm ci
+      working-directory: stratcap
+      run: npm ci
 
-    - name: Build project
-      run: |
-        cd stratcap
-        npm run build
+    - name: Type check backend
+      working-directory: stratcap/backend
+      run: npx tsc --noEmit
 
-    - name: Run backend tests
+    - name: Type check frontend
+      working-directory: stratcap/frontend
+      run: npx tsc -p tsconfig.build.json --noEmit
+
+    - name: Build project (tsc + vite build)
+      working-directory: stratcap
+      run: npm run build
+
+    - name: Run database migrations
+      working-directory: stratcap
       env:
-        DATABASE_URL: postgresql://postgres:postgres@localhost:5432/stratcap_test
-        REDIS_URL: redis://localhost:6379
+        NODE_ENV: production
+        DB_HOST: localhost
+        DB_PORT: 5432
+        DB_USER: postgres
+        DB_PASSWORD: postgres
+        DB_NAME: stratcap_test
+        DB_SSL: 'false'
+      run: npm run migrate -w backend
+
+    - name: Run backend unit tests
+      working-directory: stratcap
+      env:
         JWT_SECRET: test-secret-key
-        NODE_ENV: test
-      run: |
-        cd stratcap
-        npm run test -w backend || true
+      run: npm run test:unit -w backend
 
-    - name: Run frontend tests
-      run: |
-        cd stratcap
-        npm run test -w frontend -- --watchAll=false || true
-
-    - name: Type checking
-      run: |
-        cd stratcap
-        npm run typecheck || true
+    - name: Run frontend unit tests
+      working-directory: stratcap
+      run: npm run test:unit -w frontend -- --watchAll=false
 
   security-scan:
     name: Security Scan
@@ -158,7 +166,7 @@ jobs:
     - name: Create Dockerfile for backend
       run: |
         cat > stratcap/backend/Dockerfile << 'EOF'
-        FROM node:18-alpine
+        FROM node:20-alpine
         WORKDIR /app
         COPY package*.json ./
         RUN npm ci --only=production
@@ -190,10 +198,10 @@ jobs:
     - name: Checkout code
       uses: actions/checkout@v4
 
-    - name: Set up Node.js 18
+    - name: Set up Node.js 20
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '20'
 
     - name: Cache Node dependencies
       uses: actions/cache@v3
@@ -235,7 +243,7 @@ jobs:
     - name: Create Dockerfile for frontend
       run: |
         cat > stratcap/frontend/Dockerfile << 'EOF'
-        FROM node:18-alpine as builder
+        FROM node:20-alpine as builder
         WORKDIR /app
         COPY package*.json ./
         RUN npm ci
