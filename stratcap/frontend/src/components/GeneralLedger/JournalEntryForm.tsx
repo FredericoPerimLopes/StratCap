@@ -41,6 +41,7 @@ import { useSnackbar } from 'notistack';
 import api from '../../services/api';
 import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
 import { formatCurrency } from '../../utils/formatters';
+import GeneralLedgerTabs from './GeneralLedgerTabs';
 
 interface JournalEntryLineItem {
   id: string;
@@ -302,6 +303,8 @@ const JournalEntryForm: React.FC = () => {
           {isEdit ? 'Journal Entry' : 'New Journal Entry'}
           {entryStatus && <Chip label={entryStatus.toUpperCase()} size="small" sx={{ ml: 2, verticalAlign: 'middle' }} />}
         </Typography>
+
+        <GeneralLedgerTabs />
 
         {accountsError && (
           <Alert severity="error" sx={{ mb: 2 }}>{accountsError}</Alert>

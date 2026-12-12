@@ -11,6 +11,8 @@ export function toDecimalRate(val: Decimal.Value | null | undefined): Decimal {
   return d.gt(1) ? d.div(100) : d;
 }
 
+export type PreferredReturnCompounding = 'simple' | 'compound';
+
 interface PreferredReturnCalculation {
   accruedAmount: Decimal;
   amountToDistribute: Decimal;
@@ -38,14 +40,16 @@ class PreferredReturnService {
     annualRate: Decimal,
     daysSinceContribution: number,
     previousPreferredPaid: Decimal,
-    availableAmount: Decimal
+    availableAmount: Decimal,
+    compounding: PreferredReturnCompounding = 'simple'
   ): Promise<PreferredReturnCalculation> {
     try {
       // Calculate total accrued preferred return
       const accruedAmount = this.calculateAccruedPreferredReturn(
         capitalBase,
         annualRate,
-        daysSinceContribution
+        daysSinceContribution,
+        compounding
       );
 
       // Subtract previously paid preferred return (never negative)
@@ -64,6 +68,7 @@ class PreferredReturnService {
           daysSinceContribution,
           previousPreferredPaid: previousPreferredPaid.toString(),
           availableAmount: availableAmount.toString(),
+          compounding,
         },
         calculations: {
           dailyRate: toDecimalRate(annualRate).div(this.DAYS_PER_YEAR).toString(),
@@ -74,7 +79,9 @@ class PreferredReturnService {
         },
         formulas: {
           dailyRate: 'toDecimalRate(annualRate) / 365',
-          accruedAmount: 'capitalBase * dailyRate * daysSinceContribution',
+          accruedAmount: compounding === 'compound'
+            ? 'capitalBase * ((1 + annualRate) ^ (daysSinceContribution / 365) - 1)'
+            : 'capitalBase * dailyRate * daysSinceContribution',
           unpaidAccrual: 'accruedAmount - previousPreferredPaid',
           amountToDistribute: 'min(unpaidAccrual, availableAmount)',
         },
@@ -94,13 +101,21 @@ class PreferredReturnService {
   /**
    * Calculate accrued preferred return for a period
    */
-  private calculateAccruedPreferredReturn(
+  calculateAccruedPreferredReturn(
     capitalBase: Decimal,
     annualRate: Decimal,
-    days: number
+    days: number,
+    compounding: PreferredReturnCompounding = 'simple'
   ): Decimal {
-    const dailyRate = toDecimalRate(annualRate).div(this.DAYS_PER_YEAR);
-    return capitalBase.mul(dailyRate).mul(days);
+    const rate = toDecimalRate(annualRate);
+    const safeDays = Number.isFinite(days) && days > 0 ? days : 0;
+    if (compounding === 'compound') {
+      // Annual compounding on actual days: base * ((1 + r)^(days/365) - 1)
+      const years = new Decimal(safeDays).div(this.DAYS_PER_YEAR);
+      return capitalBase.mul(rate.plus(1).pow(years).minus(1));
+    }
+    const dailyRate = rate.div(this.DAYS_PER_YEAR);
+    return capitalBase.mul(dailyRate).mul(safeDays);
   }
 
   /**

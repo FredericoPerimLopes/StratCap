@@ -4,6 +4,79 @@ import sequelize from '../db/database';
 import { GLAccount } from '../models/GLAccount';
 import { JournalEntry, JournalEntryLineItem } from '../models/JournalEntry';
 import { GLAccountMapping } from '../models/GLAccountMapping';
+import User from '../models/User';
+import { AppError } from '../middleware/errorHandler';
+import logger from '../utils/logger';
+
+export const GL_ACCOUNT_TYPES = ['asset', 'liability', 'equity', 'revenue', 'expense'] as const;
+export const GL_ACCOUNT_CATEGORIES = [
+  'current_assets',
+  'non_current_assets',
+  'current_liabilities',
+  'non_current_liabilities',
+  'equity',
+  'operating_revenue',
+  'non_operating_revenue',
+  'operating_expenses',
+  'non_operating_expenses',
+] as const;
+export const GL_NORMAL_BALANCES = ['debit', 'credit'] as const;
+
+export type OperationalEventType =
+  | 'capital_call'
+  | 'distribution'
+  | 'management_fee'
+  | 'credit_drawdown'
+  | 'credit_paydown';
+
+export const OPERATIONAL_EVENT_TYPES: OperationalEventType[] = [
+  'capital_call',
+  'distribution',
+  'management_fee',
+  'credit_drawdown',
+  'credit_paydown',
+];
+
+export interface OperationalEventRequest {
+  eventType: OperationalEventType;
+  fundId: number;
+  amount: string | number | Decimal;
+  entryDate?: Date | string;
+  reference?: string;
+  description?: string;
+  userId?: number;
+  /**
+   * Optional split of the amount. For credit_paydown: { principal, interest, fees }.
+   * For capital_call: { phase: 'called' | 'received' } selects accrual vs cash settlement.
+   */
+  breakdown?: Record<string, any>;
+  sourceId?: string | number;
+  investorId?: number;
+  metadata?: Record<string, any>;
+}
+
+interface StandardAccountDefinition {
+  accountNumber: string;
+  accountName: string;
+  accountType: (typeof GL_ACCOUNT_TYPES)[number];
+  category: (typeof GL_ACCOUNT_CATEGORIES)[number];
+  normalBalance: 'debit' | 'credit';
+  description: string;
+}
+
+/** Standard fund chart of accounts used by automated subledger postings. */
+export const STANDARD_ACCOUNTS: Record<string, StandardAccountDefinition> = {
+  CASH: { accountNumber: '1000', accountName: 'Cash', accountType: 'asset', category: 'current_assets', normalBalance: 'debit', description: 'Operating cash' },
+  CAPITAL_CALL_RECEIVABLE: { accountNumber: '1100', accountName: 'Capital Call Receivable', accountType: 'asset', category: 'current_assets', normalBalance: 'debit', description: 'Capital called from LPs but not yet received' },
+  CREDIT_FACILITY_PAYABLE: { accountNumber: '2100', accountName: 'Credit Facility Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Outstanding principal on subscription / credit facilities' },
+  MANAGEMENT_FEE_PAYABLE: { accountNumber: '2200', accountName: 'Management Fee Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Management fees accrued but unpaid' },
+  PARTNERS_CAPITAL_CONTRIBUTIONS: { accountNumber: '3000', accountName: 'Partners Capital - Contributions', accountType: 'equity', category: 'equity', normalBalance: 'credit', description: 'Cumulative LP/GP capital contributions' },
+  PARTNERS_CAPITAL_DISTRIBUTIONS: { accountNumber: '3100', accountName: 'Partners Capital - Distributions', accountType: 'equity', category: 'equity', normalBalance: 'debit', description: 'Cumulative distributions to partners (contra-equity)' },
+  MANAGEMENT_FEE_EXPENSE: { accountNumber: '5100', accountName: 'Management Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Management fees charged to the fund' },
+  INTEREST_EXPENSE: { accountNumber: '5200', accountName: 'Interest and Financing Expense', accountType: 'expense', category: 'non_operating_expenses', normalBalance: 'debit', description: 'Credit facility interest and fees' },
+};
+
+type StandardAccountKey = keyof typeof STANDARD_ACCOUNTS;
 
 export interface JournalEntryRequest {
   entryDate: Date;
@@ -46,12 +119,23 @@ export interface GLAccountRequest {
   accountName: string;
   accountType: 'asset' | 'liability' | 'equity' | 'revenue' | 'expense';
   category: string;
+  normalBalance?: 'debit' | 'credit';
+  fundId?: number | null;
   subCategory?: string;
   parentAccountId?: number;
   requiresSubAccount?: boolean;
   allowsDirectPosting?: boolean;
   description?: string;
   metadata?: Record<string, any>;
+}
+
+export interface GLAccountFilters {
+  fundId?: number;
+  includeInactive?: boolean;
+  accountType?: string;
+  category?: string;
+  /** When true with fundId, only accounts scoped to that fund (excludes the shared CoA). */
+  fundOnly?: boolean;
 }
 
 export interface TrialBalanceOptions {
@@ -104,6 +188,10 @@ export class GeneralLedgerService {
    * Create a new GL account
    */
   async createGLAccount(request: GLAccountRequest, _createdBy: number, transaction?: Transaction): Promise<GLAccount> {
+    // Validate enum fields before touching the DB so a bad value is a clean 400
+    // rather than a Postgres enum error that aborts the surrounding transaction.
+    GeneralLedgerService.validateGLAccountRequest(request);
+
     // Validate account number uniqueness
     const existingAccount = await GLAccount.findOne({
       where: { accountNumber: request.accountNumber },
@@ -111,22 +199,22 @@ export class GeneralLedgerService {
     });
 
     if (existingAccount) {
-      throw new Error(`Account number ${request.accountNumber} already exists`);
+      throw new AppError(`Account number ${request.accountNumber} already exists`, 409);
     }
 
     // Validate parent account if specified
     if (request.parentAccountId) {
       const parentAccount = await GLAccount.findByPk(request.parentAccountId, { transaction });
       if (!parentAccount) {
-        throw new Error('Parent account not found');
+        throw new AppError('Parent account not found', 400);
       }
       if (!parentAccount.isActive) {
-        throw new Error('Parent account is not active');
+        throw new AppError('Parent account is not active', 400);
       }
     }
 
-    // Determine normal balance based on account type
-    const normalBalance = this.getNormalBalance(request.accountType);
+    // Use an explicit (validated) normal balance, otherwise derive it from the account type.
+    const normalBalance = request.normalBalance || this.getNormalBalance(request.accountType);
 
     const glAccount = await GLAccount.create({
       accountNumber: request.accountNumber,
@@ -135,6 +223,7 @@ export class GeneralLedgerService {
       category: request.category as any,
       subCategory: request.subCategory,
       parentAccountId: request.parentAccountId,
+      fundId: request.fundId ?? null,
       isActive: true,
       requiresSubAccount: request.requiresSubAccount || false,
       allowsDirectPosting: request.allowsDirectPosting !== false,
@@ -164,8 +253,9 @@ export class GeneralLedgerService {
         throw new Error(`Journal entry is not balanced. Debits: ${totalDebit.toString()}, Credits: ${totalCredit.toString()}`);
       }
 
-      // Generate entry number
-      const entryNumber = JournalEntry.generateEntryNumber(request.entryDate);
+      // Generate entry number. The model helper only uses the last 6 digits of Date.now(),
+      // so add a random suffix: automated flows can post several entries in the same millisecond.
+      const entryNumber = `${JournalEntry.generateEntryNumber(new Date(request.entryDate))}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
       // Create journal entry
       const journalEntry = await JournalEntry.create({
@@ -408,26 +498,29 @@ export class GeneralLedgerService {
    * Get trial balance
    */
   async getTrialBalance(options: TrialBalanceOptions): Promise<TrialBalanceAccount[]> {
-    const whereClause: any = {
-      isActive: true,
-    };
-
-    if (!options.includeInactive) {
-      whereClause.isActive = true;
+    if (options.accountType && !(GL_ACCOUNT_TYPES as readonly string[]).includes(options.accountType)) {
+      throw new AppError(`Invalid accountType "${options.accountType}". Allowed: ${GL_ACCOUNT_TYPES.join(', ')}`, 400);
     }
-
-    if (options.accountType) {
-      whereClause.accountType = options.accountType;
+    if (options.category && !(GL_ACCOUNT_CATEGORIES as readonly string[]).includes(options.category)) {
+      throw new AppError(`Invalid category "${options.category}". Allowed: ${GL_ACCOUNT_CATEGORIES.join(', ')}`, 400);
     }
+    const fundId = options.fundId !== undefined && options.fundId !== null && Number.isInteger(Number(options.fundId))
+      ? Number(options.fundId)
+      : undefined;
 
-    if (options.category) {
-      whereClause.category = options.category;
-    }
+    // Fund scoping: an activity line belongs to the fund when the line or its entry is tagged with it.
+    // The account list is the shared CoA plus any accounts scoped to the fund.
+    const lineFilter = fundId !== undefined ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : '';
+    const accountFilters: string[] = [];
+    if (!options.includeInactive) accountFilters.push('gl.is_active = true');
+    if (options.accountType) accountFilters.push('gl.account_type = :accountType');
+    if (options.category) accountFilters.push('gl.category = :category');
+    if (fundId !== undefined) accountFilters.push('(gl.fund_id IS NULL OR gl.fund_id = :fundId)');
+    const accountWhere = accountFilters.length ? `WHERE ${accountFilters.join(' AND ')}` : '';
 
-    // Build complex query to calculate balances
     const query = `
       WITH account_balances AS (
-        SELECT 
+        SELECT
           gl.id as account_id,
           gl.account_number as account_number,
           gl.account_name as account_name,
@@ -435,23 +528,22 @@ export class GeneralLedgerService {
           gl.category,
           gl.normal_balance as normal_balance,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate ${lineFilter}
             THEN CAST(jel.debit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_debits,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate ${lineFilter}
             THEN CAST(jel.credit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_credits
         FROM "GLAccounts" gl
         LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel.gl_account_id
         LEFT JOIN "JournalEntries" je ON jel.journal_entry_id = je.id
-        WHERE gl.is_active = true
-        ${options.fundId ? 'AND (jel.fund_id = :fundId OR jel.fund_id IS NULL)' : ''}
+        ${accountWhere}
         GROUP BY gl.id, gl.account_number, gl.account_name, gl.account_type, gl.category, gl.normal_balance
       )
-      SELECT 
+      SELECT
         account_id,
         account_number,
         account_name,
@@ -459,16 +551,7 @@ export class GeneralLedgerService {
         category,
         normal_balance,
         total_debits,
-        total_credits,
-        (total_debits - total_credits) as net_balance,
-        CASE 
-          WHEN normal_balance = 'debit' THEN total_debits
-          ELSE total_credits
-        END as balance_amount,
-        CASE 
-          WHEN (total_debits - total_credits) >= 0 THEN 'debit'
-          ELSE 'credit'
-        END as balance_type
+        total_credits
       FROM account_balances
       WHERE total_debits > 0 OR total_credits > 0
       ORDER BY account_number
@@ -478,7 +561,9 @@ export class GeneralLedgerService {
       type: QueryTypes.SELECT,
       replacements: {
         asOfDate: options.asOfDate,
-        fundId: options.fundId,
+        fundId: fundId ?? null,
+        accountType: options.accountType ?? null,
+        category: options.category ?? null,
       },
     }) as any[];
 
@@ -499,6 +584,269 @@ export class GeneralLedgerService {
         netBalance: net.toFixed(2),
       };
     });
+  }
+
+  /**
+   * List chart-of-accounts entries: the shared (global) CoA plus, when fundId is given,
+   * that fund's own accounts.
+   */
+  async getAccounts(filters: GLAccountFilters = {}): Promise<GLAccount[]> {
+    if (filters.accountType && !(GL_ACCOUNT_TYPES as readonly string[]).includes(filters.accountType)) {
+      throw new AppError(`Invalid accountType "${filters.accountType}". Allowed: ${GL_ACCOUNT_TYPES.join(', ')}`, 400);
+    }
+    if (filters.category && !(GL_ACCOUNT_CATEGORIES as readonly string[]).includes(filters.category)) {
+      throw new AppError(`Invalid category "${filters.category}". Allowed: ${GL_ACCOUNT_CATEGORIES.join(', ')}`, 400);
+    }
+    const where: any = {};
+    if (!filters.includeInactive) where.isActive = true;
+    if (filters.accountType) where.accountType = filters.accountType;
+    if (filters.category) where.category = filters.category;
+    if (filters.fundId !== undefined && filters.fundId !== null) {
+      if (!Number.isInteger(Number(filters.fundId))) {
+        throw new AppError('Invalid fundId', 400);
+      }
+      where[Op.or] = filters.fundOnly
+        ? [{ fundId: Number(filters.fundId) }]
+        : [{ fundId: null }, { fundId: Number(filters.fundId) }];
+    }
+
+    return GLAccount.findAll({
+      where,
+      include: [
+        { model: GLAccount, as: 'parent' },
+        { model: GLAccount, as: 'children' },
+      ],
+      order: [['accountNumber', 'ASC']],
+    });
+  }
+
+  /**
+   * Validate the enum-valued fields of a GL account request. Throws AppError(400).
+   */
+  static validateGLAccountRequest(request: Partial<GLAccountRequest>): void {
+    const missing = (['accountNumber', 'accountName', 'accountType', 'category'] as const)
+      .filter(field => request[field] === undefined || request[field] === null || String(request[field]).trim() === '');
+    if (missing.length > 0) {
+      throw new AppError(`Missing required field(s): ${missing.join(', ')}`, 400);
+    }
+    if (!(GL_ACCOUNT_TYPES as readonly string[]).includes(String(request.accountType))) {
+      throw new AppError(`Invalid accountType "${request.accountType}". Allowed: ${GL_ACCOUNT_TYPES.join(', ')}`, 400);
+    }
+    if (!(GL_ACCOUNT_CATEGORIES as readonly string[]).includes(String(request.category))) {
+      throw new AppError(`Invalid category "${request.category}". Allowed: ${GL_ACCOUNT_CATEGORIES.join(', ')}`, 400);
+    }
+    if (request.normalBalance !== undefined && request.normalBalance !== null
+      && !(GL_NORMAL_BALANCES as readonly string[]).includes(String(request.normalBalance))) {
+      throw new AppError(`Invalid normalBalance "${request.normalBalance}". Allowed: ${GL_NORMAL_BALANCES.join(', ')}`, 400);
+    }
+    if (request.fundId !== undefined && request.fundId !== null && !Number.isInteger(Number(request.fundId))) {
+      throw new AppError('Invalid fundId', 400);
+    }
+    if (String(request.accountNumber).length > 20) {
+      throw new AppError('accountNumber must be at most 20 characters', 400);
+    }
+  }
+
+  /**
+   * Make sure the standard accounts used by automated postings exist.
+   *
+   * GLAccount.accountNumber is unique across the whole table, so the standard accounts are
+   * kept in the shared CoA (fundId = null) and reused by every fund. Fund separation for the
+   * trial balance comes from the fundId tagged on each JournalEntry and line item.
+   * The fundId argument is accepted for API symmetry and future per-fund numbering.
+   */
+  async ensureDefaultAccounts(_fundId?: number, transaction?: Transaction): Promise<Record<StandardAccountKey, GLAccount>> {
+    const result = {} as Record<StandardAccountKey, GLAccount>;
+    for (const [key, def] of Object.entries(STANDARD_ACCOUNTS) as [StandardAccountKey, StandardAccountDefinition][]) {
+      let account = await GLAccount.findOne({ where: { accountNumber: def.accountNumber }, transaction });
+      if (!account) {
+        [account] = await GLAccount.findOrCreate({
+          where: { accountNumber: def.accountNumber },
+          defaults: {
+            accountNumber: def.accountNumber,
+            accountName: def.accountName,
+            accountType: def.accountType,
+            category: def.category,
+            normalBalance: def.normalBalance,
+            fundId: null,
+            isActive: true,
+            requiresSubAccount: false,
+            allowsDirectPosting: true,
+            description: def.description,
+            metadata: { systemAccount: true, standardKey: key },
+          },
+          transaction,
+        });
+      }
+      result[key] = account;
+    }
+    return result;
+  }
+
+  /**
+   * Post a balanced, automated journal entry for a subledger event
+   * (capital call, distribution, management fee, credit drawdown / paydown).
+   */
+  async postOperationalEvent(request: OperationalEventRequest, transaction?: Transaction): Promise<JournalEntry> {
+    if (!OPERATIONAL_EVENT_TYPES.includes(request.eventType)) {
+      throw new AppError(`Unsupported operational event type "${request.eventType}"`, 400);
+    }
+    if (!request.fundId || !Number.isInteger(Number(request.fundId))) {
+      throw new AppError('fundId is required to post an operational event', 400);
+    }
+    let amount: Decimal;
+    try {
+      amount = new Decimal(request.amount as any);
+    } catch {
+      throw new AppError(`Invalid amount "${request.amount}"`, 400);
+    }
+    if (!amount.isFinite() || amount.lte(0)) {
+      throw new AppError('Operational event amount must be greater than zero', 400);
+    }
+    amount = amount.toDecimalPlaces(4);
+    const fundId = Number(request.fundId);
+    const entryDate = request.entryDate ? new Date(request.entryDate) : new Date();
+    if (isNaN(entryDate.getTime())) {
+      throw new AppError('Invalid entryDate', 400);
+    }
+
+    const t = transaction || await sequelize.transaction();
+    try {
+      const userId = await this.resolvePostingUserId(request.userId, t);
+      const accounts = await this.ensureDefaultAccounts(fundId, t);
+      const lines = this.buildOperationalLines(request, amount, accounts);
+
+      const description = request.description || `Automated ${request.eventType.replace(/_/g, ' ')} posting`;
+      const entry = await this.createJournalEntry({
+        entryDate,
+        description,
+        reference: request.reference ? String(request.reference).slice(0, 100) : undefined,
+        sourceType: 'automated',
+        sourceId: request.sourceId !== undefined ? String(request.sourceId) : undefined,
+        fundId,
+        lineItems: lines.map(line => ({
+          ...line,
+          fundId,
+          investorId: request.investorId,
+          reference: request.reference ? String(request.reference).slice(0, 100) : undefined,
+        })),
+        metadata: {
+          ...(request.metadata || {}),
+          operationalEvent: request.eventType,
+          breakdown: request.breakdown,
+          autoGenerated: true,
+        },
+      }, userId, t);
+
+      const posted = await this.postJournalEntry(entry.id, userId, t);
+
+      if (!transaction) {
+        await t.commit();
+      }
+      return posted;
+    } catch (error) {
+      if (!transaction) {
+        await t.rollback();
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Best-effort GL posting for subledger flows. Runs inside a savepoint of the caller's
+   * transaction (so a GL failure never aborts the business transaction), logs and
+   * returns null on failure.
+   */
+  async safePostOperationalEvent(request: OperationalEventRequest, transaction?: Transaction): Promise<JournalEntry | null> {
+    try {
+      if (transaction) {
+        // Passing `transaction` makes Sequelize open a SAVEPOINT inside the outer transaction.
+        return await sequelize.transaction({ transaction }, (savepoint) =>
+          this.postOperationalEvent(request, savepoint)
+        );
+      }
+      return await this.postOperationalEvent(request);
+    } catch (error) {
+      logger.error('Automated GL posting failed', {
+        eventType: request.eventType,
+        fundId: request.fundId,
+        reference: request.reference,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return null;
+    }
+  }
+
+  private buildOperationalLines(
+    request: OperationalEventRequest,
+    amount: Decimal,
+    accounts: Record<StandardAccountKey, GLAccount>
+  ): JournalEntryLineItemRequest[] {
+    const dr = (account: GLAccount, value: Decimal, description: string): JournalEntryLineItemRequest =>
+      ({ glAccountId: account.id, debitAmount: value.toFixed(4), creditAmount: '0', description });
+    const cr = (account: GLAccount, value: Decimal, description: string): JournalEntryLineItemRequest =>
+      ({ glAccountId: account.id, debitAmount: '0', creditAmount: value.toFixed(4), description });
+
+    switch (request.eventType) {
+      case 'capital_call': {
+        const phase = request.breakdown?.phase === 'received' ? 'received' : 'called';
+        if (phase === 'received') {
+          return [
+            dr(accounts.CASH, amount, 'Capital contribution received'),
+            cr(accounts.CAPITAL_CALL_RECEIVABLE, amount, 'Capital call receivable settled'),
+          ];
+        }
+        return [
+          dr(accounts.CAPITAL_CALL_RECEIVABLE, amount, 'Capital called from partners'),
+          cr(accounts.PARTNERS_CAPITAL_CONTRIBUTIONS, amount, 'Partners capital contributions'),
+        ];
+      }
+      case 'distribution':
+        return [
+          dr(accounts.PARTNERS_CAPITAL_DISTRIBUTIONS, amount, 'Distribution to partners'),
+          cr(accounts.CASH, amount, 'Cash paid for distribution'),
+        ];
+      case 'management_fee':
+        return [
+          dr(accounts.MANAGEMENT_FEE_EXPENSE, amount, 'Management fee expense'),
+          cr(accounts.MANAGEMENT_FEE_PAYABLE, amount, 'Management fee payable'),
+        ];
+      case 'credit_drawdown':
+        return [
+          dr(accounts.CASH, amount, 'Credit facility drawdown proceeds'),
+          cr(accounts.CREDIT_FACILITY_PAYABLE, amount, 'Credit facility principal outstanding'),
+        ];
+      case 'credit_paydown': {
+        const toDec = (v: any) => {
+          try { const d = new Decimal(v ?? 0); return d.isFinite() && d.gt(0) ? d : new Decimal(0); } catch { return new Decimal(0); }
+        };
+        const interest = toDec(request.breakdown?.interest).plus(toDec(request.breakdown?.fees)).toDecimalPlaces(4);
+        // Principal is whatever is not interest/fees, so the entry always balances to `amount`.
+        const principal = Decimal.max(amount.minus(interest), 0);
+        const financing = amount.minus(principal);
+        const lines: JournalEntryLineItemRequest[] = [];
+        if (principal.gt(0)) lines.push(dr(accounts.CREDIT_FACILITY_PAYABLE, principal, 'Credit facility principal repaid'));
+        if (financing.gt(0)) lines.push(dr(accounts.INTEREST_EXPENSE, financing, 'Credit facility interest and fees'));
+        lines.push(cr(accounts.CASH, amount, 'Cash paid on credit facility'));
+        return lines;
+      }
+      default:
+        throw new AppError(`Unsupported operational event type "${request.eventType}"`, 400);
+    }
+  }
+
+  private async resolvePostingUserId(userId: number | undefined, transaction: Transaction): Promise<number> {
+    if (userId && Number.isInteger(Number(userId))) {
+      const user = await User.findByPk(Number(userId), { attributes: ['id'], transaction });
+      if (user) return user.id;
+    }
+    const systemUser = await User.findByPk(GeneralLedgerService.SYSTEM_USER_ID, { attributes: ['id'], transaction });
+    if (systemUser) return systemUser.id;
+    const anyUser = await User.findOne({ attributes: ['id'], order: [['id', 'ASC']], transaction });
+    if (!anyUser) {
+      throw new Error('No user available to attribute the automated journal entry to');
+    }
+    return anyUser.id;
   }
 
   /**
@@ -584,12 +932,14 @@ export class GeneralLedgerService {
         gl.account_number as account_number,
         gl.account_name as account_name,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate
+          ${fundId ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : ''}
           THEN CAST(jel.debit_amount AS DECIMAL(20,4))
           ELSE 0 END
         ), 0) as total_debits,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate
+          ${fundId ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : ''}
           THEN CAST(jel.credit_amount AS DECIMAL(20,4))
           ELSE 0 END
         ), 0) as total_credits
@@ -597,7 +947,6 @@ export class GeneralLedgerService {
       LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel.gl_account_id
       LEFT JOIN "JournalEntries" je ON jel.journal_entry_id = je.id
       WHERE gl.id = :accountId
-      ${fundId ? 'AND (jel.fund_id = :fundId OR jel.fund_id IS NULL)' : ''}
       GROUP BY gl.id, gl.account_number, gl.account_name
     `;
 
@@ -606,7 +955,7 @@ export class GeneralLedgerService {
       replacements: {
         accountId,
         asOfDate,
-        fundId,
+        fundId: fundId ?? null,
       },
     }) as any[];
 
@@ -666,7 +1015,7 @@ export class GeneralLedgerService {
       case 'revenue':
         return 'credit';
       default:
-        throw new Error(`Unknown account type: ${accountType}`);
+        throw new AppError(`Unknown account type: ${accountType}`, 400);
     }
   }
 

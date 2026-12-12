@@ -1,29 +1,26 @@
 import React from 'react';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { rest } from 'msw';
-import { server } from '../../setup/mocks';
-import { renderWithProviders, createMockInvestor } from '../../utils/test-utils';
+import { apiError, apiResponse, createMockInvestor, deferred, renderWithRouter } from '../../setup/mocks';
 import InvestorForm from '../../../components/Investors/InvestorForm';
+import { investorAPI } from '../../../services/api';
+
+jest.mock('../../../services/api', () => require('../../setup/mocks').createApiModuleMock());
 
 const mockInvestor = createMockInvestor();
 
-beforeEach(() => {
-  server.use(
-    rest.post('/api/investors', (req, res, ctx) => {
-      return res(ctx.json(mockInvestor));
-    }),
-    rest.put('/api/investors/:id', (req, res, ctx) => {
-      return res(ctx.json({ ...mockInvestor, id: req.params.id }));
-    }),
-    rest.get('/api/investor-classes', (req, res, ctx) => {
-      return res(ctx.json([
-        { id: '1', name: 'Class A' },
-        { id: '2', name: 'Class B' }
-      ]));
-    })
-  );
-});
+const api = {
+  create: investorAPI.create as jest.Mock,
+  update: investorAPI.update as jest.Mock,
+  getById: investorAPI.getById as jest.Mock,
+};
+
+const field = (name: RegExp) => screen.getByRole('textbox', { name });
+
+const fillRequired = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.type(field(/^name/i), 'Acme Endowment');
+  await user.type(field(/^legal name/i), 'Acme University Endowment Trust');
+};
 
 describe('InvestorForm Component', () => {
   const defaultProps = {
@@ -33,422 +30,229 @@ describe('InvestorForm Component', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    api.create.mockImplementation((payload: any) => Promise.resolve(apiResponse({ id: 42, ...payload })));
+    api.update.mockImplementation((id: number, payload: any) => Promise.resolve(apiResponse({ ...mockInvestor, ...payload, id })));
   });
 
   describe('Rendering', () => {
     it('renders create investor form correctly', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
       expect(screen.getByRole('heading', { name: /create new investor/i })).toBeInTheDocument();
-      expect(screen.getByLabelText(/investor name/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/investor type/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/email/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/phone/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/tax id/i)).toBeInTheDocument();
+      expect(field(/^name/i)).toBeInTheDocument();
+      expect(field(/^legal name/i)).toBeInTheDocument();
+      expect(screen.getByRole('combobox')).toHaveTextContent(/institution/i);
+      expect(field(/primary email/i)).toBeInTheDocument();
+      expect(field(/primary phone/i)).toBeInTheDocument();
+      expect(field(/tax id/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /create investor/i })).toBeInTheDocument();
     });
 
     it('renders edit investor form when investor is provided', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} investor={mockInvestor} />);
-      
+      renderWithRouter(<InvestorForm {...defaultProps} investor={mockInvestor as any} />);
+
       expect(screen.getByRole('heading', { name: /edit investor/i })).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockInvestor.name)).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockInvestor.email)).toBeInTheDocument();
+      expect(field(/^name/i)).toHaveValue(mockInvestor.name);
+      expect(field(/primary email/i)).toHaveValue(mockInvestor.primaryEmail);
+      expect(screen.getByRole('checkbox', { name: /accredited investor/i })).toBeChecked();
+      expect(screen.getByText(/kyc and aml statuses are reviewed/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /update investor/i })).toBeInTheDocument();
     });
 
     it('renders address fields correctly', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      const addressSection = screen.getByRole('group', { name: /address/i });
-      expect(within(addressSection).getByLabelText(/street address/i)).toBeInTheDocument();
-      expect(within(addressSection).getByLabelText(/city/i)).toBeInTheDocument();
-      expect(within(addressSection).getByLabelText(/state/i)).toBeInTheDocument();
-      expect(within(addressSection).getByLabelText(/zip code/i)).toBeInTheDocument();
-      expect(within(addressSection).getByLabelText(/country/i)).toBeInTheDocument();
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      expect(field(/^address/i)).toBeInTheDocument();
+      expect(field(/^city/i)).toBeInTheDocument();
+      expect(field(/^state/i)).toBeInTheDocument();
+      expect(field(/postal code/i)).toBeInTheDocument();
+      expect(field(/^country$/i)).toBeInTheDocument();
+      expect(field(/domicile/i)).toHaveValue('US');
+    });
+
+    it('loads the investor from the API when mounted on an edit route', async () => {
+      api.getById.mockResolvedValue(apiResponse(mockInvestor));
+      renderWithRouter(<InvestorForm />, { route: '/investors/11/edit', path: '/investors/:id/edit' });
+
+      expect(await screen.findByDisplayValue(mockInvestor.legalName)).toBeInTheDocument();
+      expect(api.getById).toHaveBeenCalledWith(11);
     });
   });
 
   describe('Form Validation', () => {
     it('validates required fields', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/investor name is required/i)).toBeInTheDocument();
-        expect(screen.getByText(/investor type is required/i)).toBeInTheDocument();
-        expect(screen.getByText(/email is required/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByText(/^name is required/i)).toBeInTheDocument();
+      expect(screen.getByText(/legal name is required/i)).toBeInTheDocument();
+      expect(api.create).not.toHaveBeenCalled();
     });
 
     it('validates email format', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.type(screen.getByLabelText(/email/i), 'invalid-email');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/invalid email format/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.type(field(/primary email/i), 'not-an-email');
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByText(/invalid email format/i)).toBeInTheDocument();
+      expect(api.create).not.toHaveBeenCalled();
     });
 
-    it('validates phone number format', async () => {
+    it('requires a 2-letter domicile code', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.type(screen.getByLabelText(/phone/i), '123');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/invalid phone number format/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.clear(field(/domicile/i));
+      await user.type(field(/domicile/i), 'U');
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByText(/domicile must be a 2-letter country code/i)).toBeInTheDocument();
     });
 
-    it('validates tax ID format', async () => {
+    it('only validates tax residence when one is entered', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.type(screen.getByLabelText(/tax id/i), '123');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/invalid tax id format/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.type(field(/tax residence/i), '1');
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByText(/tax residence must be a 2-letter country code/i)).toBeInTheDocument();
+
+      await user.clear(field(/tax residence/i));
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      await waitFor(() => expect(api.create).toHaveBeenCalled());
     });
 
-    it('validates zip code format', async () => {
+    it('clears a field error once the field is edited', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.type(screen.getByLabelText(/zip code/i), '123');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/invalid zip code format/i)).toBeInTheDocument();
-      });
-    });
-  });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
 
-  describe('Financial Information', () => {
-    it('renders investment capacity fields for institutional investors', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Institution');
-      
-      await waitFor(() => {
-        expect(screen.getByLabelText(/assets under management/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/investment capacity/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/minimum investment/i)).toBeInTheDocument();
-      });
-    });
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+      expect(await screen.findByText(/^name is required/i)).toBeInTheDocument();
 
-    it('renders net worth fields for individual investors', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Individual');
-      
-      await waitFor(() => {
-        expect(screen.getByLabelText(/net worth/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/annual income/i)).toBeInTheDocument();
-      });
-    });
+      await user.type(field(/^name/i), 'A');
 
-    it('validates financial amounts are positive', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Individual');
-      await user.type(screen.getByLabelText(/net worth/i), '-1000000');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/net worth must be positive/i)).toBeInTheDocument();
-      });
-    });
-  });
-
-  describe('KYC and Accreditation Status', () => {
-    it('renders KYC status fields', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      expect(screen.getByLabelText(/kyc status/i)).toBeInTheDocument();
-      expect(screen.getByLabelText(/accreditation status/i)).toBeInTheDocument();
-    });
-
-    it('requires KYC documentation upload when status is pending', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/kyc status/i), 'Pending');
-      
-      await waitFor(() => {
-        expect(screen.getByText(/kyc documentation required/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/upload kyc documents/i)).toBeInTheDocument();
-      });
-    });
-
-    it('shows accreditation verification fields when accredited', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/accreditation status/i), 'Accredited');
-      
-      await waitFor(() => {
-        expect(screen.getByLabelText(/accreditation verification date/i)).toBeInTheDocument();
-        expect(screen.getByLabelText(/verification method/i)).toBeInTheDocument();
-      });
+      expect(screen.queryByText(/^name is required/i)).not.toBeInTheDocument();
     });
   });
 
   describe('Form Submission', () => {
     it('submits form with complete investor data', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      // Fill out basic information
-      await user.type(screen.getByLabelText(/investor name/i), 'Test Investor LLC');
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Institution');
-      await user.type(screen.getByLabelText(/email/i), 'test@investor.com');
-      await user.type(screen.getByLabelText(/phone/i), '+1-555-123-4567');
-      await user.type(screen.getByLabelText(/tax id/i), '12-3456789');
-      
-      // Fill out address
-      await user.type(screen.getByLabelText(/street address/i), '123 Investment St');
-      await user.type(screen.getByLabelText(/city/i), 'New York');
-      await user.type(screen.getByLabelText(/state/i), 'NY');
-      await user.type(screen.getByLabelText(/zip code/i), '10001');
-      await user.selectOptions(screen.getByLabelText(/country/i), 'US');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(defaultProps.onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            name: 'Test Investor LLC',
-            type: 'Institution',
-            email: 'test@investor.com',
-            phone: '+1-555-123-4567',
-            taxId: '12-3456789',
-            address: expect.objectContaining({
-              street: '123 Investment St',
-              city: 'New York',
-              state: 'NY',
-              zipCode: '10001',
-              country: 'US'
-            })
-          })
-        );
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.click(screen.getByRole('combobox'));
+      await user.click(within(await screen.findByRole('listbox')).getByRole('option', { name: /trust/i }));
+      await user.type(field(/tax id/i), '12-3456789');
+      await user.clear(field(/domicile/i));
+      await user.type(field(/domicile/i), 'ky');
+      await user.type(field(/primary email/i), 'ir@acme.example');
+      await user.click(screen.getByRole('checkbox', { name: /accredited investor/i }));
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ id: 42 })));
+      const payload = api.create.mock.calls[0][0];
+      expect(payload).toEqual(
+        expect.objectContaining({
+          name: 'Acme Endowment',
+          legalName: 'Acme University Endowment Trust',
+          type: 'trust',
+          taxId: '12-3456789',
+          domicile: 'KY',
+          primaryEmail: 'ir@acme.example',
+          accreditedInvestor: true,
+          qualifiedPurchaser: false,
+        })
+      );
+      // Blank optional fields are dropped (the API rejects empty strings) and KYC/AML are never sent.
+      expect(payload).not.toHaveProperty('city');
+      expect(payload).not.toHaveProperty('taxResidence');
+      expect(payload).not.toHaveProperty('kycStatus');
+      expect(payload).not.toHaveProperty('amlStatus');
+    });
+
+    it('updates an existing investor', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<InvestorForm {...defaultProps} investor={mockInvestor as any} />);
+
+      await user.clear(field(/^name/i));
+      await user.type(field(/^name/i), 'Northwind Pension (Renamed)');
+      await user.click(screen.getByRole('button', { name: /update investor/i }));
+
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalled());
+      expect(api.update).toHaveBeenCalledWith(mockInvestor.id, expect.objectContaining({ name: 'Northwind Pension (Renamed)' }));
+      expect(api.create).not.toHaveBeenCalled();
+    });
+
+    it('shows loading state during submission', async () => {
+      const user = userEvent.setup();
+      const pending = deferred<any>();
+      api.create.mockReturnValue(pending.promise);
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByRole('button', { name: /saving/i })).toBeDisabled();
+
+      pending.resolve(apiResponse({ ...mockInvestor, id: 43 }));
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalled());
     });
 
     it('handles API validation errors', async () => {
       const user = userEvent.setup();
-      
-      server.use(
-        rest.post('/api/investors', (req, res, ctx) => {
-          return res(
-            ctx.status(400),
-            ctx.json({ 
-              error: 'Validation failed',
-              details: {
-                taxId: 'Tax ID already exists'
-              }
-            })
-          );
-        })
+      api.create.mockRejectedValue(
+        apiError(400, { success: false, errors: [{ msg: 'Tax ID already registered' }] })
       );
-      
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      // Fill out minimal required fields
-      await user.type(screen.getByLabelText(/investor name/i), 'Test Investor');
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Individual');
-      await user.type(screen.getByLabelText(/email/i), 'test@example.com');
-      await user.type(screen.getByLabelText(/tax id/i), '12-3456789');
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/tax id already exists/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
+
+      expect(await screen.findByText(/tax id already registered/i)).toBeInTheDocument();
+      expect(defaultProps.onSubmit).not.toHaveBeenCalled();
     });
   });
 
-  describe('Document Upload', () => {
-    it('handles document upload for KYC', async () => {
+  describe('Form Interactions', () => {
+    it('calls onCancel when cancel button is clicked', async () => {
       const user = userEvent.setup();
-      const file = new File(['test content'], 'kyc-document.pdf', { type: 'application/pdf' });
-      
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/kyc status/i), 'Pending');
-      
-      await waitFor(() => {
-        const fileInput = screen.getByLabelText(/upload kyc documents/i);
-        expect(fileInput).toBeInTheDocument();
-      });
-      
-      const fileInput = screen.getByLabelText(/upload kyc documents/i);
-      await user.upload(fileInput, file);
-      
-      expect(fileInput).toHaveProperty('files', expect.arrayContaining([file]));
-    });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
 
-    it('validates file types for document upload', async () => {
-      const user = userEvent.setup();
-      const invalidFile = new File(['test'], 'document.txt', { type: 'text/plain' });
-      
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/kyc status/i), 'Pending');
-      
-      await waitFor(() => {
-        const fileInput = screen.getByLabelText(/upload kyc documents/i);
-        expect(fileInput).toBeInTheDocument();
-      });
-      
-      const fileInput = screen.getByLabelText(/upload kyc documents/i);
-      await user.upload(fileInput, invalidFile);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/invalid file type/i)).toBeInTheDocument();
-      });
-    });
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
 
-    it('validates file size limits', async () => {
-      const user = userEvent.setup();
-      // Create a large file (> 10MB)
-      const largeFile = new File(['x'.repeat(11 * 1024 * 1024)], 'large.pdf', { 
-        type: 'application/pdf' 
-      });
-      
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/kyc status/i), 'Pending');
-      
-      const fileInput = screen.getByLabelText(/upload kyc documents/i);
-      await user.upload(fileInput, largeFile);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/file size exceeds limit/i)).toBeInTheDocument();
-      });
+      expect(defaultProps.onCancel).toHaveBeenCalled();
     });
   });
 
   describe('Accessibility', () => {
-    it('maintains proper form structure', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      expect(screen.getByRole('form')).toBeInTheDocument();
-      
-      // Check fieldsets for grouped content
-      expect(screen.getByRole('group', { name: /basic information/i })).toBeInTheDocument();
-      expect(screen.getByRole('group', { name: /address/i })).toBeInTheDocument();
-      expect(screen.getByRole('group', { name: /compliance/i })).toBeInTheDocument();
+    it('marks required inputs as required', () => {
+      renderWithRouter(<InvestorForm {...defaultProps} />);
+
+      expect(field(/^name/i)).toBeRequired();
+      expect(field(/^legal name/i)).toBeRequired();
+      expect(field(/domicile/i)).toBeRequired();
+      expect(field(/tax residence/i)).not.toBeRequired();
     });
 
-    it('provides proper error announcements', async () => {
+    it('announces field errors through the input description', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      const submitButton = screen.getByRole('button', { name: /create investor/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        const errorSummary = screen.getByRole('alert');
-        expect(errorSummary).toBeInTheDocument();
-        expect(errorSummary).toHaveTextContent(/form contains errors/i);
-      });
-    });
+      renderWithRouter(<InvestorForm {...defaultProps} />);
 
-    it('supports keyboard navigation', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      const nameInput = screen.getByLabelText(/investor name/i);
-      await user.click(nameInput);
-      expect(nameInput).toHaveFocus();
-      
-      await user.tab();
-      expect(screen.getByLabelText(/investor type/i)).toHaveFocus();
-      
-      await user.tab();
-      expect(screen.getByLabelText(/email/i)).toHaveFocus();
-    });
-  });
+      await user.click(screen.getByRole('button', { name: /create investor/i }));
 
-  describe('Data Privacy', () => {
-    it('masks sensitive information in form', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} investor={mockInvestor} />);
-      
-      const taxIdInput = screen.getByLabelText(/tax id/i);
-      // Tax ID should be masked except for last 4 digits
-      expect(taxIdInput).toHaveAttribute('type', 'password');
-    });
-
-    it('provides option to reveal masked data', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} investor={mockInvestor} />);
-      
-      const showButton = screen.getByRole('button', { name: /show tax id/i });
-      await user.click(showButton);
-      
-      const taxIdInput = screen.getByLabelText(/tax id/i);
-      expect(taxIdInput).toHaveAttribute('type', 'text');
-    });
-
-    it('includes data privacy consent checkbox', () => {
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      const consentCheckbox = screen.getByRole('checkbox', { 
-        name: /i consent to the processing of my personal data/i 
-      });
-      expect(consentCheckbox).toBeInTheDocument();
-      expect(consentCheckbox).toBeRequired();
-    });
-  });
-
-  describe('Financial Calculations', () => {
-    it('calculates investment capacity based on net worth', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Individual');
-      await user.type(screen.getByLabelText(/net worth/i), '10000000');
-      
-      await waitFor(() => {
-        // Should suggest max investment capacity (typically 10% of net worth)
-        expect(screen.getByText(/suggested max investment: \$1,000,000/i)).toBeInTheDocument();
-      });
-    });
-
-    it('validates investment amounts against capacity', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<InvestorForm {...defaultProps} />);
-      
-      await user.selectOptions(screen.getByLabelText(/investor type/i), 'Individual');
-      await user.type(screen.getByLabelText(/net worth/i), '1000000');
-      await user.type(screen.getByLabelText(/intended investment/i), '2000000');
-      
-      await waitFor(() => {
-        expect(screen.getByText(/investment exceeds recommended capacity/i)).toBeInTheDocument();
-      });
+      const nameInput = field(/^name/i);
+      await waitFor(() => expect(nameInput).toHaveAccessibleDescription(/name is required/i));
+      expect(nameInput).toHaveAttribute('aria-invalid', 'true');
     });
   });
 });

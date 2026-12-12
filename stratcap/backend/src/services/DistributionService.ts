@@ -7,6 +7,8 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
 import { toDecimalRate } from './PreferredReturnService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { safeRecordCashTransaction } from './CashTransactionRecorder';
 import { AppError } from '../middleware/errorHandler';
 import logger from '../utils/logger';
 
@@ -28,6 +30,10 @@ export interface DistributionRequest {
   includeClasses?: number[];
   excludeInvestors?: number[];
   createdBy: number;
+  /** Recallable distributions restore LP unfunded commitment when paid. */
+  isRecallable?: boolean;
+  /** Recallable portion; defaults to the return-of-capital amount when isRecallable is set. */
+  recallableAmount?: string;
 }
 
 export interface WaterfallCalculation {
@@ -58,9 +64,34 @@ export interface DistributionResult {
 
 class DistributionService {
   private notificationService: NotificationService;
+  private generalLedgerService: GeneralLedgerService;
 
   constructor() {
     this.notificationService = new NotificationService();
+    this.generalLedgerService = new GeneralLedgerService();
+  }
+
+  /**
+   * Resolve the recallable amount for a distribution request (Decimal, >= 0, capped at the total).
+   */
+  private resolveRecallableAmount(request: DistributionRequest): Decimal {
+    if (!request.isRecallable) return new Decimal(0);
+    let recallable: Decimal;
+    try {
+      recallable = request.recallableAmount !== undefined && request.recallableAmount !== null && request.recallableAmount !== ''
+        ? new Decimal(request.recallableAmount)
+        : new Decimal(request.distributionBreakdown.returnOfCapital || 0);
+    } catch {
+      throw new AppError('recallableAmount must be a number', 400);
+    }
+    if (!recallable.isFinite() || recallable.lt(0)) {
+      throw new AppError('recallableAmount must be zero or positive', 400);
+    }
+    const total = new Decimal(request.totalDistributionAmount || 0);
+    if (recallable.gt(total)) {
+      throw new AppError('recallableAmount cannot exceed the total distribution amount', 400);
+    }
+    return recallable;
   }
 
   /**
@@ -94,6 +125,8 @@ class DistributionService {
       throw new AppError('Return of capital exceeds total called capital for this fund', 400);
     }
 
+    const recallableAmount = this.resolveRecallableAmount(request);
+
     // Create the capital activity
     const capitalActivity = await CapitalActivity.create({
       fundId: request.fundId,
@@ -110,6 +143,8 @@ class DistributionService {
       },
       metadata: {
         createdBy: request.createdBy,
+        isRecallable: Boolean(request.isRecallable) && recallableAmount.gt(0),
+        recallableAmount: recallableAmount.toString(),
       },
     });
 
@@ -137,7 +172,8 @@ class DistributionService {
     const allocations = await this.createDistributionAllocations(
       capitalActivity,
       waterfallResult,
-      request.distributionBreakdown
+      request.distributionBreakdown,
+      recallableAmount
     );
 
     const totalDistributed = allocations.reduce(
@@ -288,9 +324,19 @@ class DistributionService {
   private async createDistributionAllocations(
     capitalActivity: CapitalActivity,
     waterfallCalculations: WaterfallCalculation[],
-    distributionBreakdown: DistributionRequest['distributionBreakdown']
+    distributionBreakdown: DistributionRequest['distributionBreakdown'],
+    recallableAmount: Decimal = new Decimal(0)
   ): Promise<DistributionAllocation[]> {
     const allocations: DistributionAllocation[] = [];
+
+    // Recallable capital is spread by each LP's share of return of capital
+    // (or of the total LP distribution when there is no return of capital).
+    const totalLpReturnOfCapital = waterfallCalculations.reduce(
+      (sum, c) => sum.add(new Decimal(c.returnOfCapital)), new Decimal(0)
+    );
+    const totalLpDistribution = waterfallCalculations.reduce(
+      (sum, c) => sum.add(new Decimal(c.totalDistribution)), new Decimal(0)
+    );
 
     const totalDistributionAmount = new Decimal(capitalActivity.totalAmount);
     const totalFees = new Decimal(distributionBreakdown.managementFees)
@@ -317,6 +363,16 @@ class DistributionService {
       const expenses = totalExpenses.mul(distributionShare);
       const netDistribution = totalDistribution.sub(managementFees).sub(expenses);
 
+      let recallableShare = new Decimal(0);
+      if (recallableAmount.gt(0)) {
+        recallableShare = totalLpReturnOfCapital.gt(0)
+          ? recallableAmount.mul(returnOfCapital).div(totalLpReturnOfCapital)
+          : totalLpDistribution.gt(0)
+            ? recallableAmount.mul(totalDistribution).div(totalLpDistribution)
+            : new Decimal(0);
+        recallableShare = Decimal.min(recallableShare, totalDistribution).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      }
+
       const allocation = await DistributionAllocation.create({
         capitalActivityId: capitalActivity.id,
         commitmentId: calculation.commitmentId,
@@ -339,6 +395,7 @@ class DistributionService {
           ...calculation.calculation,
           preferredReturn: calculation.preferredReturn,
           capitalGains: calculation.capitalGains,
+          recallableAmount: recallableShare.toString(),
         },
       });
 
@@ -416,23 +473,91 @@ class DistributionService {
       },
     });
 
+    const isRecallable = Boolean(capitalActivity.metadata?.isRecallable);
+    let totalPaid = new Decimal(0);
+    let totalRecalled = new Decimal(0);
+
     for (const allocation of allocations) {
       await allocation.update({
         status: 'paid',
         paymentDate,
       });
+      totalPaid = totalPaid.add(new Decimal(allocation.totalDistribution || 0));
+
+      // Investor ledger row for the distribution paid on this allocation.
+      await safeRecordCashTransaction({
+        fundId: capitalActivity.fundId,
+        commitmentId: allocation.commitmentId,
+        capitalActivityId: capitalActivity.id,
+        transactionType: 'distribution',
+        amount: allocation.totalDistribution || 0,
+        transactionDate: paymentDate,
+        effectiveDate: paymentDate,
+        description: `Distribution ${capitalActivity.eventNumber} paid`,
+        transactionCode: `DIST-${capitalActivity.id}-A${allocation.id}`,
+        batchId: capitalActivity.eventNumber,
+        referenceNumber: capitalActivity.eventNumber,
+        metadata: {
+          allocationId: allocation.id,
+          investorEntityId: allocation.investorEntityId,
+          returnOfCapital: allocation.returnOfCapital,
+          gain: allocation.gain,
+          netDistribution: allocation.netDistribution,
+        },
+      });
 
       // Update commitment balances
       const commitment = await Commitment.findByPk(allocation.commitmentId);
       if (commitment) {
-        const currentCapitalReturned = new Decimal(commitment.capitalReturned);
-        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital));
-        
-        await commitment.update({
+        const currentCapitalReturned = new Decimal(commitment.capitalReturned || 0);
+        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital || 0));
+        const updates: Record<string, any> = {
           capitalReturned: newCapitalReturned.toString(),
           lastUpdated: new Date(),
-        });
+        };
+
+        // Recallable distributions restore unfunded commitment, never above the commitment amount.
+        const recallableShare = new Decimal(allocation.waterfallCalculations?.recallableAmount || 0);
+        if (isRecallable && recallableShare.gt(0)) {
+          const commitmentAmount = new Decimal(commitment.commitmentAmount || 0);
+          const currentUnfunded = new Decimal(commitment.unfundedCommitment || 0);
+          const restoredUnfunded = Decimal.min(commitmentAmount, currentUnfunded.add(recallableShare));
+          const restored = Decimal.max(restoredUnfunded.sub(currentUnfunded), 0);
+          updates.unfundedCommitment = restoredUnfunded.toString();
+          updates.metadata = {
+            ...(commitment.metadata || {}),
+            recallableCapitalRestored: new Decimal(commitment.metadata?.recallableCapitalRestored || 0)
+              .add(restored).toString(),
+          };
+          totalRecalled = totalRecalled.add(restored);
+        }
+
+        await commitment.update(updates);
       }
+    }
+
+    if (isRecallable) {
+      await capitalActivity.update({
+        metadata: {
+          ...(capitalActivity.metadata || {}),
+          recallableCapitalRestored: totalRecalled.toString(),
+        },
+      });
+    }
+
+    // Post the cash distribution: Dr Partners Capital - Distributions / Cr Cash. Best effort.
+    if (totalPaid.gt(0)) {
+      await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'distribution',
+        fundId: capitalActivity.fundId,
+        amount: totalPaid.toString(),
+        entryDate: paymentDate,
+        reference: capitalActivity.eventNumber,
+        description: `Distribution ${capitalActivity.eventNumber} paid`,
+        userId: capitalActivity.approvedBy,
+        sourceId: capitalActivity.id,
+        breakdown: { recallableCapitalRestored: totalRecalled.toString() },
+      });
     }
 
     // Update capital activity status

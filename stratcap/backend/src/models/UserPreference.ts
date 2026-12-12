@@ -3,7 +3,7 @@ import sequelize from '../db/database';
 
 export interface UserPreferenceAttributes {
   id: string;
-  userId: string;
+  userId: number;
   category: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
   preferenceKey: string;
   preferenceValue: string;
@@ -19,7 +19,7 @@ interface UserPreferenceCreationAttributes extends Optional<UserPreferenceAttrib
 
 export class UserPreference extends Model<UserPreferenceAttributes, UserPreferenceCreationAttributes> implements UserPreferenceAttributes {
   public id!: string;
-  public userId!: string;
+  public userId!: number;
   public category!: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
   public preferenceKey!: string;
   public preferenceValue!: string;
@@ -89,7 +89,7 @@ UserPreference.init(
       primaryKey: true,
     },
     userId: {
-      type: DataTypes.UUID,
+      type: DataTypes.INTEGER,
       allowNull: false,
       references: {
         model: 'Users',

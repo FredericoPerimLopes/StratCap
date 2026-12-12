@@ -11,9 +11,9 @@ export interface WorkflowConfigurationAttributes {
   actions: WorkflowAction[];
   isActive: boolean;
   priority: number;
-  fundId?: string;
-  createdBy: string;
-  lastModifiedBy?: string;
+  fundId?: number;
+  createdBy: number;
+  lastModifiedBy?: number;
   metadata?: Record<string, any>;
   createdAt?: Date;
   updatedAt?: Date;
@@ -40,9 +40,9 @@ export class WorkflowConfiguration extends Model<WorkflowConfigurationAttributes
   public actions!: WorkflowAction[];
   public isActive!: boolean;
   public priority!: number;
-  public fundId?: string;
-  public createdBy!: string;
-  public lastModifiedBy?: string;
+  public fundId?: number;
+  public createdBy!: number;
+  public lastModifiedBy?: number;
   public metadata?: Record<string, any>;
 
   public readonly createdAt!: Date;
@@ -147,7 +147,7 @@ export class WorkflowConfiguration extends Model<WorkflowConfigurationAttributes
   /**
    * Clone workflow with new name
    */
-  public cloneWorkflow(newName: string, createdBy: string): Partial<WorkflowConfigurationAttributes> {
+  public cloneWorkflow(newName: string, createdBy: number): Partial<WorkflowConfigurationAttributes> {
     return {
       workflowName: newName,
       workflowType: this.workflowType,
@@ -295,7 +295,7 @@ WorkflowConfiguration.init(
       },
     },
     fundId: {
-      type: DataTypes.UUID,
+      type: DataTypes.INTEGER,
       allowNull: true,
       references: {
         model: 'Funds',
@@ -303,7 +303,7 @@ WorkflowConfiguration.init(
       },
     },
     createdBy: {
-      type: DataTypes.UUID,
+      type: DataTypes.INTEGER,
       allowNull: false,
       references: {
         model: 'Users',
@@ -311,7 +311,7 @@ WorkflowConfiguration.init(
       },
     },
     lastModifiedBy: {
-      type: DataTypes.UUID,
+      type: DataTypes.INTEGER,
       allowNull: true,
       references: {
         model: 'Users',

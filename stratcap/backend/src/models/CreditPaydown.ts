@@ -18,7 +18,7 @@ export interface CreditPaydownAttributes {
   paydownType: 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
   paymentMethod: 'wire' | 'ach' | 'check' | 'internal_transfer';
   paymentReference?: string; // Bank reference or confirmation number
-  status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  status: 'pending' | 'approved' | 'processing' | 'completed' | 'failed' | 'cancelled';
   failureReason?: string;
   reversalReference?: string; // If payment needs to be reversed
   purpose?: string; // Reason for paydown
@@ -52,7 +52,7 @@ export class CreditPaydown extends Model<CreditPaydownAttributes, CreditPaydownC
   public paydownType!: 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
   public paymentMethod!: 'wire' | 'ach' | 'check' | 'internal_transfer';
   public paymentReference?: string;
-  public status!: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
+  public status!: 'pending' | 'approved' | 'processing' | 'completed' | 'failed' | 'cancelled';
   public failureReason?: string;
   public reversalReference?: string;
   public purpose?: string;
@@ -106,11 +106,16 @@ export class CreditPaydown extends Model<CreditPaydownAttributes, CreditPaydownC
 
   // Business logic methods
   public canProcess(): boolean {
+    if (this.status === 'approved') return true;
     return this.status === 'pending' && this.hasRequiredApprovals();
   }
 
+  public canApprove(): boolean {
+    return this.status === 'pending';
+  }
+
   public canCancel(): boolean {
-    return ['pending'].includes(this.status);
+    return ['pending', 'approved'].includes(this.status);
   }
 
   public canReverse(): boolean {
@@ -148,7 +153,7 @@ export class CreditPaydown extends Model<CreditPaydownAttributes, CreditPaydownC
   }
 
   public isOverdue(): boolean {
-    if (this.status !== 'pending') {
+    if (this.status !== 'pending' && this.status !== 'approved') {
       return false;
     }
 
@@ -322,7 +327,7 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
         allowNull: true,
       },
       status: {
-        type: DataTypes.ENUM('pending', 'processing', 'completed', 'failed', 'cancelled'),
+        type: DataTypes.ENUM('pending', 'approved', 'processing', 'completed', 'failed', 'cancelled'),
         allowNull: false,
         defaultValue: 'pending',
       },

@@ -8,6 +8,7 @@ import { config } from './config/config';
 import { errorHandler, notFound } from './middleware/errorHandler';
 import logger from './utils/logger';
 import { protect, authorize } from './middleware/auth';
+import { auditTrail } from './middleware/auditMiddleware';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -29,6 +30,8 @@ import globalEntityRoutes from './routes/globalEntityRoutes';
 import investorClassRoutes from './routes/investorClass';
 import closingRoutes from './routes/closing';
 import investorTransferRoutes from './routes/investorTransfer';
+import investmentRoutes from './routes/investment';
+import configurationRoutes from './routes/configuration';
 
 const app: Application = express();
 
@@ -86,6 +89,9 @@ app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
   });
 });
 
+// Audit trail: records every successful authenticated POST/PUT/PATCH/DELETE under /api.
+app.use('/api', auditTrail);
+
 // API routes
 // Routers that do not authenticate internally get `protect` here. capitalActivityRoutes
 // is mounted at /api (which also covers /api/auth), so it protects each of its routes itself.
@@ -108,6 +114,8 @@ app.use('/api/data-analysis', dataAnalysisRoutes);
 app.use('/api/general-ledger', generalLedgerRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/global-entities', globalEntityRoutes);
+app.use('/api/investments', protect, investmentRoutes);
+app.use('/api/configuration', configurationRoutes);
 
 // Error handling
 app.use(notFound);

@@ -1,5 +1,33 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../db/database';
+import { FieldEncryption } from '../config/secrets';
+
+const ENCRYPTED_PREFIX = 'enc:';
+
+/**
+ * taxId is encrypted at rest with FieldEncryption (AES-256-GCM, key from FIELD_ENCRYPTION_KEY)
+ * and stored as `enc:<iv>:<tag>:<ciphertext>`. The getter decrypts transparently. Rows written
+ * before encryption hold plaintext and are returned as-is; they are encrypted on their next save
+ * of taxId. A value that cannot be decrypted (for example after a key change) is returned in its
+ * stored `enc:` form, so a client that echoes it back does not overwrite or re-encrypt it.
+ */
+const decryptTaxId = (stored: string | null | undefined): string | undefined => {
+  if (stored === null || stored === undefined) return undefined;
+  if (!stored.startsWith(ENCRYPTED_PREFIX)) return stored;
+  try {
+    return FieldEncryption.decrypt(stored);
+  } catch (error) {
+    console.error('InvestorEntity.taxId could not be decrypted; returning stored ciphertext');
+    return stored;
+  }
+};
+
+const encryptTaxId = (value: string | null | undefined): string | null => {
+  if (value === null || value === undefined) return null;
+  const text = String(value);
+  if (text.trim() === '') return null;
+  return text.startsWith(ENCRYPTED_PREFIX) ? text : FieldEncryption.encrypt(text);
+};
 
 interface InvestorEntityAttributes {
   id: number;
@@ -95,8 +123,16 @@ InvestorEntity.init(
       allowNull: true,
     },
     taxId: {
-      type: DataTypes.STRING,
+      // TEXT: the encrypted payload (prefix + IV + auth tag + hex ciphertext) outgrows VARCHAR(255)
+      // for long identifiers.
+      type: DataTypes.TEXT,
       allowNull: true,
+      get(this: InvestorEntity): string | undefined {
+        return decryptTaxId(this.getDataValue('taxId') as string | null | undefined);
+      },
+      set(this: InvestorEntity, value: string | null | undefined): void {
+        this.setDataValue('taxId', encryptTaxId(value) as string | undefined);
+      },
     },
     registrationNumber: {
       type: DataTypes.STRING,

@@ -391,6 +391,9 @@ export const feeAPI = {
 };
 
 // Waterfall API
+export type WaterfallStructure = 'european' | 'american';
+export type PreferredReturnCompounding = 'compound' | 'simple';
+
 export const waterfallAPI = {
   // Main waterfall calculations
   calculateWaterfall: (data: {
@@ -399,7 +402,20 @@ export const waterfallAPI = {
     distributionDate: string;
     calculationType?: 'distribution' | 'hypothetical' | 'irr_analysis';
     capitalActivityId?: number;
+    waterfallType?: WaterfallStructure;
+    preferredReturnCompounding?: PreferredReturnCompounding;
   }) => api.post<APIResponse<any>>('/waterfall/calculate', data),
+
+  // GP clawback exposure (carry paid vs carry earned on whole-fund results)
+  calculateClawback: (data: {
+    fundId: number;
+    asOfDate?: string;
+    waterfallType?: WaterfallStructure;
+    totalDistributions?: string;
+    totalContributions?: string;
+    totalCarriedInterestPaid?: string;
+    carriedInterestRate?: string;
+  }) => api.post<APIResponse<any>>('/waterfall/clawback/calculate', data),
 
   // Get waterfall calculations
   getWaterfallCalculation: (id: number) => 
@@ -465,6 +481,22 @@ export const reportAPI = {
 };
 
 // Investor Transfer API
+export interface InvestorTransferPayload {
+  fundId: number;
+  commitmentId: number;
+  transferorId: number;
+  transfereeId: number;
+  transferType: 'full' | 'partial';
+  transferAmount?: string;
+  transferPercentage?: string;
+  transferDate: string;
+  effectiveDate: string;
+  transferReason: string;
+  pricePerUnit?: string;
+  totalConsideration?: string;
+  notes?: string;
+}
+
 export const investorTransferAPI = {
   // Get all transfers with filtering
   getAll: (params?: {
@@ -480,20 +512,16 @@ export const investorTransferAPI = {
   // Get transfer by ID
   getById: (id: number) => api.get<APIResponse<any>>(`/investor-transfers/${id}`),
 
-  // Create new transfer
-  create: (data: {
-    fromInvestorId: number;
-    toInvestorId: number;
-    fundId: number;
-    transferType: string;
-    interestAmount: number;
-    effectiveDate: string;
-    reason: string;
-    documents?: any[];
-    restrictions?: any;
-    approvalRequired?: boolean;
-    legalDocuments?: any[];
-  }) => api.post<APIResponse<any>>('/investor-transfers', data),
+  getByFund: (fundId: number, params?: {
+    status?: string;
+    transferType?: 'full' | 'partial';
+    page?: number;
+    limit?: number;
+  }) => api.get<APIResponse<any>>(`/investor-transfers/fund/${fundId}`, { params }),
+
+  // Create new transfer (POST /investor-transfers)
+  create: (data: InvestorTransferPayload | Record<string, any>) =>
+    api.post<APIResponse<any>>('/investor-transfers', data),
 
   // Update transfer
   update: (id: number, data: any) => 
@@ -509,6 +537,7 @@ export const investorTransferAPI = {
   reject: (id: number, data: { reason: string }) => 
     api.post<APIResponse>(`/investor-transfers/${id}/reject`, data),
   execute: (id: number) => api.post<APIResponse>(`/investor-transfers/${id}/execute`),
+  complete: (id: number) => api.post<APIResponse<any>>(`/investor-transfers/${id}/complete`),
 
   // Validation and checks
   validateTransfer: (data: {
@@ -623,75 +652,48 @@ export const creditFacilityAPI = {
 };
 
 // Document Management API
+export const DOCUMENT_CATEGORIES = ['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'] as const;
+export const DOCUMENT_ENTITY_TYPES = ['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'] as const;
+export const DOCUMENT_STATUSES = ['pending', 'processing', 'approved', 'rejected', 'archived'] as const;
+export const DOCUMENT_ACCESS_LEVELS = ['public', 'internal', 'confidential', 'restricted'] as const;
+
+export interface DocumentListParams {
+  category?: string;
+  entityType?: string;
+  entityId?: number;
+  status?: string;
+  textSearch?: string;
+  page?: number;
+  limit?: number;
+}
+
 export const documentAPI = {
-  // Document CRUD
-  getAll: (params?: {
-    page?: number;
-    limit?: number;
-    search?: string;
-    category?: string;
-    entityType?: string;
-    entityId?: number;
-  }) => api.get<APIResponse<any[]>>('/documents', { params }),
+  // GET /documents — same filters as /documents/search
+  list: (params?: DocumentListParams) => api.get<APIResponse<any>>('/documents', { params }),
 
-  getById: (id: number) => api.get<APIResponse<any>>(`/documents/${id}`),
+  search: (params?: DocumentListParams) => api.get<APIResponse<any>>('/documents/search', { params }),
 
-  upload: (data: FormData) =>
-    api.post<APIResponse<any>>('/documents/upload', data, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+  getById: (id: string) => api.get<APIResponse<any>>(`/documents/${id}`),
+
+  // Multipart: `document` file + category, entityType, entityId, accessLevel, requiresApproval
+  upload: (formData: FormData) =>
+    api.post<APIResponse<any>>('/documents/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
     }),
 
-  update: (id: number, data: {
-    name?: string;
-    description?: string;
-    category?: string;
-    tags?: string[];
-  }) => api.patch<APIResponse<any>>(`/documents/${id}`, data),
+  download: (id: string) => api.get<Blob>(`/documents/${id}/download`, { responseType: 'blob' }),
 
-  delete: (id: number) => api.delete<APIResponse>(`/documents/${id}`),
+  approve: (id: string, data: { decision: 'approve' | 'reject'; comments?: string }) =>
+    api.post<APIResponse<any>>(`/documents/${id}/approve`, data),
 
-  download: (id: number) => api.get(`/documents/${id}/download`, { responseType: 'blob' }),
+  delete: (id: string, reason?: string) =>
+    api.delete<APIResponse>(`/documents/${id}`, reason ? { data: { reason } } : undefined),
 
-  // Document Organization
-  createFolder: (data: { name: string; parentId?: number; description?: string }) =>
-    api.post<APIResponse<any>>('/documents/folders', data),
+  getPendingApprovals: (params?: { category?: string; entityType?: string }) =>
+    api.get<APIResponse<any[]>>('/documents/approvals/pending', { params }),
 
-  getFolders: (parentId?: number) =>
-    api.get<APIResponse<any[]>>('/documents/folders', { params: { parentId } }),
-
-  moveDocument: (documentId: number, folderId: number) =>
-    api.patch<APIResponse>(`/documents/${documentId}/move`, { folderId }),
-
-  // Document Sharing and Permissions
-  shareDocument: (documentId: number, data: {
-    recipientEmails: string[];
-    permissions: string[];
-    expirationDate?: string;
-  }) => api.post<APIResponse<any>>(`/documents/${documentId}/share`, data),
-
-  getSharedDocuments: () => api.get<APIResponse<any[]>>('/documents/shared'),
-
-  // Document Versioning
-  getVersions: (documentId: number) =>
-    api.get<APIResponse<any[]>>(`/documents/${documentId}/versions`),
-
-  createVersion: (documentId: number, file: FormData) =>
-    api.post<APIResponse<any>>(`/documents/${documentId}/versions`, file, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    }),
-
-  // Search and Metadata
-  search: (query: string, filters?: {
-    category?: string;
-    dateFrom?: string;
-    dateTo?: string;
-    entityType?: string;
-  }) => api.get<APIResponse<any[]>>('/documents/search', { 
-    params: { query, ...filters } 
-  }),
-
-  extractMetadata: (documentId: number) =>
-    api.post<APIResponse<any>>(`/documents/${documentId}/extract-metadata`),
+  getVersions: (id: string) => api.get<APIResponse<any[]>>(`/documents/${id}/versions`),
 };
 
 // Global Entity API
@@ -897,6 +899,11 @@ export const generalLedgerAPI = {
     accountId?: number;
     status?: string;
     reference?: string;
+    fundId?: number;
+    sourceType?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
   }) => api.get<APIResponse<any[]>>('/general-ledger/journal-entries', { params }),
 
   getJournalEntryById: (id: number) =>
@@ -932,6 +939,7 @@ export const generalLedgerAPI = {
   // Trial Balance
   getTrialBalance: (params: {
     asOfDate: string;
+    fundId?: number;
     accountLevel?: number;
     includeZeroBalances?: boolean;
     accountTypes?: string[];
@@ -1003,9 +1011,78 @@ export const generalLedgerAPI = {
     api.post<APIResponse>(`/general-ledger/periods/${periodId}/reopen`, data),
 };
 
+// Portfolio Investments & Valuations API
+export type InvestmentType = 'equity' | 'debt' | 'hybrid' | 'other';
+
+export interface InvestmentPayload {
+  fundId: number;
+  name: string;
+  code: string;
+  investmentType: InvestmentType;
+  sector?: string;
+  geography?: string;
+  investmentDate: string;
+  initialCost: string;
+  description?: string;
+}
+
+export interface ValuationPayload {
+  valuationDate: string;
+  fairValue: string;
+  realizedProceeds?: string;
+  valuationMethod?: string;
+  notes?: string;
+}
+
+export const investmentAPI = {
+  getAll: (params?: { fundId?: number; status?: string; page?: number; limit?: number }) =>
+    api.get<APIResponse<any>>('/investments', { params }),
+
+  getByFund: (fundId: number) => api.get<APIResponse<any>>('/investments', { params: { fundId } }),
+
+  getById: (id: number) => api.get<APIResponse<any>>(`/investments/${id}`),
+
+  create: (data: InvestmentPayload) => api.post<APIResponse<any>>('/investments', data),
+
+  update: (id: number, data: Partial<InvestmentPayload> & Record<string, any>) =>
+    api.put<APIResponse<any>>(`/investments/${id}`, data),
+
+  delete: (id: number) => api.delete<APIResponse>(`/investments/${id}`),
+
+  recordValuation: (id: number, data: ValuationPayload) =>
+    api.post<APIResponse<any>>(`/investments/${id}/valuations`, data),
+
+  getValuations: (id: number) => api.get<APIResponse<any>>(`/investments/${id}/valuations`),
+};
+
 // Configuration API
 export const configurationAPI = {
-  // System Settings
+  // System configuration persisted in Postgres
+  getSystem: () => api.get<APIResponse<any>>('/configuration/system'),
+
+  updateSystem: (payload: Record<string, any>) => api.put<APIResponse<any>>('/configuration/system', payload),
+
+  updateSystemKey: (key: string, payload: Record<string, any>) =>
+    api.put<APIResponse<any>>(`/configuration/system/${encodeURIComponent(key)}`, payload),
+
+  // Per-user preferences
+  getPreferences: () => api.get<APIResponse<any>>('/configuration/preferences'),
+
+  updatePreferences: (payload: Record<string, any>) =>
+    api.put<APIResponse<any>>('/configuration/preferences', payload),
+
+  getAuditLogs: (params?: {
+    entityType?: string;
+    action?: string;
+    userId?: number;
+    riskLevel?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }) => api.get<APIResponse<any>>('/configuration/audit-logs', { params }),
+
+  // Legacy system settings helpers (admin console)
   getSystemSettings: () => api.get<APIResponse<any>>('/configuration/system'),
 
   updateSystemSettings: (data: {

@@ -7,7 +7,8 @@ import { TextEncoder, TextDecoder } from 'util';
 configure({ 
   testIdAttribute: 'data-testid',
   asyncUtilTimeout: 5000,
-  computedStyleSupportsPseudoElements: true,
+  // jsdom does not implement getComputedStyle(elt, pseudoElt).
+  computedStyleSupportsPseudoElements: false,
 });
 
 // Setup MSW server for API mocking

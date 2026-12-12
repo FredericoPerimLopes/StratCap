@@ -418,6 +418,12 @@ export const schemas = {
     distributionDate: Joi.date().iso().required(),
     calculationType: Joi.string().valid('distribution', 'hypothetical', 'irr_analysis').default('distribution'),
     capitalActivityId: Joi.number().integer().positive().optional(),
+    waterfallType: Joi.string().valid('european', 'american').optional(),
+    compounding: Joi.string().valid('simple', 'compound').optional(),
+    preferredReturnCompounding: Joi.string().valid('simple', 'compound').optional(),
+    investmentId: Joi.number().integer().positive().optional(),
+    dealCostBasis: Joi.string().pattern(/^\d+(\.\d{1,10})?$/).optional(),
+    dealDate: Joi.date().iso().optional(),
     customTiers: Joi.array().items(Joi.object({
       level: Joi.number().integer().positive().required(),
       name: Joi.string().required(),

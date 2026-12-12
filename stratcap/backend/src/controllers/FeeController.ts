@@ -9,6 +9,13 @@ import FeeCharge from '../models/FeeCharge';
 import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import FeeBasis from '../models/FeeBasis';
+import { AppError } from '../middleware/errorHandler';
+
+const BASIS_TYPES = ['nav', 'commitments', 'invested_capital'] as const;
+type BasisType = typeof BASIS_TYPES[number];
+
+/** HTTP status for a caught error: an AppError keeps its own (400/404), anything else is a 500. */
+const statusFor = (error: unknown): number => (error instanceof AppError ? error.statusCode : 500);
 
 class FeeController {
   private managementFeeService: ManagementFeeService;
@@ -30,10 +37,11 @@ class FeeController {
       const {
         periodStartDate,
         periodEndDate,
-        basisType = 'nav',
+        basisType,
         customBasisAmount,
         isAccrual = false,
         useTimeWeighted = false,
+        useStepDown,
       } = req.body;
 
       if (!periodStartDate || !periodEndDate) {
@@ -44,13 +52,36 @@ class FeeController {
         return;
       }
 
+      // basisType is optional: omitted lets ManagementFeeService resolve the post-investment-period
+      // step-down (invested capital at the post-investment rate) instead of defaulting to NAV.
+      if (basisType !== undefined && basisType !== null && !(BASIS_TYPES as readonly string[]).includes(basisType)) {
+        res.status(400).json({
+          success: false,
+          message: `basisType must be one of: ${BASIS_TYPES.join(', ')}`,
+        });
+        return;
+      }
+      if (useStepDown !== undefined && useStepDown !== null && typeof useStepDown !== 'boolean') {
+        res.status(400).json({
+          success: false,
+          message: 'useStepDown must be a boolean',
+        });
+        return;
+      }
+
+      if (isNaN(new Date(periodStartDate).getTime()) || isNaN(new Date(periodEndDate).getTime())) {
+        res.status(400).json({ success: false, message: 'Period start date and end date must be valid dates' });
+        return;
+      }
+
       const params = {
         fundId: parseInt(fundId),
         periodStartDate: new Date(periodStartDate),
         periodEndDate: new Date(periodEndDate),
-        basisType,
+        basisType: (basisType ?? undefined) as BasisType | undefined,
         customBasisAmount,
         isAccrual,
+        useStepDown: useStepDown ?? undefined,
       };
 
       const result = useTimeWeighted
@@ -70,7 +101,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -124,7 +155,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -158,7 +189,7 @@ class FeeController {
         data: trueUpCalculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -202,7 +233,7 @@ class FeeController {
         data: calculations,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -225,7 +256,7 @@ class FeeController {
         data: calculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -258,7 +289,7 @@ class FeeController {
         data: calculation,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -283,7 +314,7 @@ class FeeController {
         data: offset,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -308,7 +339,7 @@ class FeeController {
         data: offset,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -331,7 +362,7 @@ class FeeController {
         data: offsets,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -368,7 +399,7 @@ class FeeController {
         data: serializedSummary,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -403,7 +434,7 @@ class FeeController {
         data: snapshots,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -442,7 +473,7 @@ class FeeController {
         data: basisHistory,
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });
@@ -551,7 +582,7 @@ class FeeController {
         },
       });
     } catch (error) {
-      res.status(500).json({
+      res.status(statusFor(error)).json({
         success: false,
         message: error instanceof Error ? error.message : 'Unknown error occurred',
       });

@@ -8,6 +8,11 @@ import { BorrowingBaseService, BorrowingBaseRequest } from '../services/Borrowin
 import { CreditFacilityFeeService } from '../services/CreditFacilityFeeService';
 import sequelize from '../db/database';
 import { CreditFacility } from '../models/CreditFacility';
+import { AppError } from '../middleware/errorHandler';
+
+/** HTTP status for a caught error: an AppError keeps its own, anything else gets the fallback. */
+const statusFor = (error: unknown, fallback: number): number =>
+  error instanceof AppError ? error.statusCode : fallback;
 
 /**
  * Parse a fund id (CreditFacility.fundId is an INTEGER). Returns null when absent/invalid.
@@ -443,7 +448,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(statusFor(error, 400)).json({
         success: false,
         message,
       });
@@ -478,9 +483,36 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(statusFor(error, 400)).json({
         success: false,
         message,
+      });
+    }
+  };
+
+  /**
+   * Approve a pending paydown (POST /paydowns/:id/approve)
+   */
+  approvePaydown = async (req: AuthRequest, res: Response): Promise<void> => {
+    const transaction: Transaction = await sequelize.transaction();
+
+    try {
+      const approvedBy = req.user?.id ?? '';
+      const notes = typeof req.body?.notes === 'string' ? req.body.notes : undefined;
+      const paydown = await this.paydownService.approvePaydown(req.params.id, approvedBy, notes, transaction);
+
+      await transaction.commit();
+
+      res.json({
+        success: true,
+        data: paydown,
+        message: 'Paydown approved successfully',
+      });
+    } catch (error) {
+      await transaction.rollback();
+      res.status(statusFor(error, 400)).json({
+        success: false,
+        message: error instanceof Error ? error.message : 'An error occurred',
       });
     }
   };

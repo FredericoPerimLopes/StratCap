@@ -75,6 +75,13 @@ import PivotTableBuilder from '../components/DataAnalysis/PivotTableBuilder';
 // General Ledger
 import JournalEntryForm from '../components/GeneralLedger/JournalEntryForm';
 import TrialBalance from '../components/GeneralLedger/TrialBalance';
+import JournalEntriesHistory from '../components/GeneralLedger/JournalEntriesHistory';
+
+// Portfolio Investments
+import InvestmentsPage from '../pages/investments/InvestmentsPage';
+
+// Documents
+import DocumentsPage from '../components/Documents/DocumentsPage';
 
 // Configuration Management
 import SystemSettings from '../components/Configuration/SystemSettings';
@@ -187,6 +194,9 @@ const AppRoutes: React.FC = () => {
             <Route path="transfer/:id/edit" element={<InvestorTransferWizard />} />
           </Route>
 
+          {/* Portfolio Investments & Valuations */}
+          <Route path="investments" element={<InvestmentsPage />} />
+
           {/* Commitments */}
           <Route path="commitments" element={<CommitmentsPage />} />
 
@@ -229,7 +239,8 @@ const AppRoutes: React.FC = () => {
 
           {/* General Ledger */}
           <Route path="general-ledger">
-            <Route path="journal-entries" element={<JournalEntryForm />} />
+            <Route index element={<Navigate to="journal-entries" replace />} />
+            <Route path="journal-entries" element={<JournalEntriesHistory />} />
             <Route path="journal-entries/new" element={<JournalEntryForm />} />
             <Route path="journal-entries/:id/edit" element={<JournalEntryForm />} />
             <Route path="trial-balance" element={<TrialBalance />} />
@@ -245,10 +256,10 @@ const AppRoutes: React.FC = () => {
 
           {/* Documents */}
           <Route path="documents">
-            <Route index element={<div>Document List</div>} />
-            <Route path="upload" element={<div>Document Upload</div>} />
-            <Route path="approvals" element={<div>Document Approvals</div>} />
-            <Route path=":id" element={<div>Document Details</div>} />
+            <Route index element={<DocumentsPage />} />
+            <Route path="upload" element={<DocumentsPage />} />
+            <Route path="approvals" element={<DocumentsPage />} />
+            <Route path=":id" element={<DocumentsPage />} />
           </Route>
 
           {/* Configuration */}

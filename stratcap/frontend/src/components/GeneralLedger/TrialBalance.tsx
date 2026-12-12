@@ -34,6 +34,7 @@ import { useSnackbar } from 'notistack';
 import api from '../../services/api';
 import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
 import { formatCurrency, formatDate } from '../../utils/formatters';
+import GeneralLedgerTabs from './GeneralLedgerTabs';
 
 interface TrialBalanceAccount {
   accountId: string;
@@ -72,8 +73,12 @@ const TrialBalance: React.FC = () => {
 
   useEffect(() => {
     fetchFunds();
-    fetchTrialBalance();
   }, []);
+
+  // Re-run whenever a server-side filter changes (fundId is sent as a query param).
+  useEffect(() => {
+    fetchTrialBalance();
+  }, [selectedFund, accountType, includeInactive, asOfDate.toISOString().split('T')[0]]);
 
   const fetchFunds = async () => {
     try {
@@ -203,7 +208,16 @@ const TrialBalance: React.FC = () => {
       <Box>
         <Typography variant="h4" gutterBottom>
           Trial Balance
+          {selectedFund && (
+            <Chip
+              size="small"
+              label={funds.find((f) => String(f.id) === String(selectedFund))?.name || `Fund #${selectedFund}`}
+              sx={{ ml: 2, verticalAlign: 'middle' }}
+            />
+          )}
         </Typography>
+
+        <GeneralLedgerTabs />
 
         {/* Filters */}
         <Card sx={{ mb: 3 }}>
@@ -213,7 +227,7 @@ const TrialBalance: React.FC = () => {
                 <DatePicker
                   label="As of Date"
                   value={asOfDate}
-                  onChange={(value) => value && setAsOfDate(value)}
+                  onChange={(value) => value && !Number.isNaN(value.getTime()) && setAsOfDate(value)}
                   slotProps={{
                     textField: {
                       fullWidth: true,

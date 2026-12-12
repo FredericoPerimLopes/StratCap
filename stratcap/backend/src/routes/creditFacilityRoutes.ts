@@ -92,6 +92,11 @@ router.get('/:facilityId/paydowns',
   creditFacilityController.getPaydowns
 );
 
+router.post('/paydowns/:id/approve',
+  authorize('admin', 'manager'),
+  creditFacilityController.approvePaydown
+);
+
 router.post('/paydowns/:id/process', 
   authorize(...WRITE_ROLES), 
   creditFacilityController.processPaydown

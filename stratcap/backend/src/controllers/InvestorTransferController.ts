@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
 import InvestorTransferService from '../services/InvestorTransferService';
+import { AppError } from '../middleware/errorHandler';
+
+const statusFor = (error: unknown, fallback: number): number =>
+  error instanceof AppError ? error.statusCode : fallback;
 
 class InvestorTransferController {
   private investorTransferService: InvestorTransferService;
@@ -7,6 +11,57 @@ class InvestorTransferController {
   constructor() {
     this.investorTransferService = new InvestorTransferService();
   }
+
+  /**
+   * List transfers (GET /api/investor-transfers), optionally filtered by ?fundId= and ?status=
+   */
+  listTransfers = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { fundId, status, transferType, dateFrom, dateTo } = req.query;
+      const transfers = await this.investorTransferService.listTransfers({
+        fundId: fundId ? parseInt(fundId as string) : undefined,
+        status: status ? (status as string) : undefined,
+        transferType: transferType ? (transferType as string) : undefined,
+        dateFrom: dateFrom ? new Date(dateFrom as string) : undefined,
+        dateTo: dateTo ? new Date(dateTo as string) : undefined,
+      });
+
+      res.json({ success: true, data: transfers });
+    } catch (error) {
+      console.error('Error listing transfers:', error);
+      res.status(statusFor(error, 500)).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to list transfers',
+      });
+    }
+  };
+
+  /**
+   * Create a transfer in one request (POST /api/investor-transfers)
+   */
+  createTransfer = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const userId = (req as any).user?.id;
+      if (!userId) {
+        res.status(401).json({ error: 'User not authenticated' });
+        return;
+      }
+
+      const transfer = await this.investorTransferService.createTransfer(req.body, userId);
+
+      res.status(201).json({
+        success: true,
+        data: transfer,
+        message: 'Investor transfer created successfully',
+      });
+    } catch (error) {
+      console.error('Error creating transfer:', error);
+      res.status(statusFor(error, 400)).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to create transfer',
+      });
+    }
+  };
 
   /**
    * Initialize a new investor transfer workflow
@@ -36,7 +91,7 @@ class InvestorTransferController {
       });
     } catch (error) {
       console.error('Error initializing transfer:', error);
-      res.status(400).json({
+      res.status(statusFor(error, 400)).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to initialize transfer',
       });

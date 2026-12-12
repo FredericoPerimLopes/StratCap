@@ -9,6 +9,8 @@ export interface GLAccountAttributes {
   category: 'current_assets' | 'non_current_assets' | 'current_liabilities' | 'non_current_liabilities' | 'equity' | 'operating_revenue' | 'non_operating_revenue' | 'operating_expenses' | 'non_operating_expenses';
   subCategory?: string;
   parentAccountId?: number;
+  /** Null/undefined = shared (global) chart of accounts; set = account scoped to one fund. */
+  fundId?: number | null;
   isActive: boolean;
   requiresSubAccount: boolean;
   allowsDirectPosting: boolean;
@@ -29,6 +31,7 @@ export class GLAccount extends Model<GLAccountAttributes, GLAccountCreationAttri
   public category!: 'current_assets' | 'non_current_assets' | 'current_liabilities' | 'non_current_liabilities' | 'equity' | 'operating_revenue' | 'non_operating_revenue' | 'operating_expenses' | 'non_operating_expenses';
   public subCategory?: string;
   public parentAccountId?: number;
+  public fundId?: number | null;
   public isActive!: boolean;
   public requiresSubAccount!: boolean;
   public allowsDirectPosting!: boolean;
@@ -123,6 +126,14 @@ GLAccount.init(
         key: 'id',
       },
     },
+    fundId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'Funds',
+        key: 'id',
+      },
+    },
     isActive: {
       type: DataTypes.BOOLEAN,
       allowNull: false,
@@ -171,6 +182,9 @@ GLAccount.init(
       },
       {
         fields: ['is_active'],
+      },
+      {
+        fields: ['fund_id'],
       },
     ],
   }

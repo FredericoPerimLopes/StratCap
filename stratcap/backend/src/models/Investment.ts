@@ -1,7 +1,7 @@
 import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../db/database';
 
-interface InvestmentAttributes {
+export interface InvestmentAttributes {
   id: number;
   fundId: number;
   name: string;
@@ -62,6 +62,12 @@ class Investment extends Model<InvestmentAttributes, InvestmentCreationAttribute
       foreignKey: 'fundId',
       as: 'fund',
     });
+    if (models.InvestmentValuation) {
+      Investment.hasMany(models.InvestmentValuation, {
+        foreignKey: 'investmentId',
+        as: 'valuations',
+      });
+    }
   }
 }
 

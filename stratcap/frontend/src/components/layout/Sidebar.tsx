@@ -40,7 +40,10 @@ import {
   AdminPanelSettings as SystemSettingsIcon,
   Person as UserPreferencesIcon,
   Handshake as CommitmentsIcon,
-  ReceiptLong as TransactionsIcon
+  ReceiptLong as TransactionsIcon,
+  ShowChart as InvestmentsIcon,
+  ListAlt as JournalEntriesIcon,
+  Balance as TrialBalanceIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -64,6 +67,7 @@ const navigation: NavigationItem[] = [
     children: [
       { name: 'Funds', href: '/funds', icon: FundsIcon },
       { name: 'Fund Families', href: '/fund-families', icon: FundFamiliesIcon },
+      { name: 'Investments', href: '/investments', icon: InvestmentsIcon },
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
@@ -75,7 +79,14 @@ const navigation: NavigationItem[] = [
   { name: 'Credit Facilities', href: '/credit-facilities', icon: CreditFacilitiesIcon },
   { name: 'Global Entities', href: '/global-entities', icon: GlobalEntitiesIcon },
   { name: 'Data Analysis', href: '/data-analysis', icon: DataAnalysisIcon },
-  { name: 'General Ledger', href: '/general-ledger/journal-entries', icon: GeneralLedgerIcon },
+  {
+    name: 'General Ledger',
+    icon: GeneralLedgerIcon,
+    children: [
+      { name: 'Journal Entries', href: '/general-ledger/journal-entries', icon: JournalEntriesIcon },
+      { name: 'Trial Balance', href: '/general-ledger/trial-balance', icon: TrialBalanceIcon },
+    ]
+  },
   { name: 'Documents', href: '/documents', icon: DocumentsIcon },
   { name: 'Reports', href: '/reports', icon: ReportsIcon },
   { 

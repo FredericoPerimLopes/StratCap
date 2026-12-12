@@ -46,8 +46,58 @@ const bulkApprovalValidation = [
     .withMessage('Comments must be less than 1000 characters'),
 ];
 
+const TRANSFER_STATUSES = ['draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'];
+
+const createTransferValidation = [
+  body('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
+  body('commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
+  body('transferorId').isInt({ min: 1 }).withMessage('Valid transferor ID is required'),
+  body('transfereeId').optional({ values: 'falsy' }).isInt({ min: 1 }).withMessage('Transferee ID must be a valid ID'),
+  body('transferType').isIn(['full', 'partial']).withMessage('Transfer type must be full or partial'),
+  body('transferAmount').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Transfer amount must be a non-negative number'),
+  body('transferPercentage').optional({ values: 'falsy' }).isFloat({ min: 0, max: 100 }).withMessage('Transfer percentage must be between 0 and 100'),
+  body('transferDate').isISO8601().withMessage('Valid transfer date is required'),
+  body('effectiveDate').isISO8601().withMessage('Valid effective date is required'),
+  body('transferReason')
+    .isLength({ min: 1, max: 500 })
+    .withMessage('Transfer reason is required and must be less than 500 characters'),
+  body('pricePerUnit').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Price per unit must be a non-negative number'),
+  body('totalConsideration').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Total consideration must be a non-negative number'),
+  body('notes').optional({ values: 'falsy' }).isString().isLength({ max: 5000 }),
+];
+
 // Routes
 // Static paths come before '/:transferId' so they are not captured as an ID.
+
+/**
+ * @route   GET /api/investor-transfers
+ * @desc    List transfers, optionally filtered by fundId and status
+ * @access  Private
+ */
+router.get(
+  '/',
+  [
+    query('fundId').optional().isInt({ min: 1 }),
+    query('status').optional().isIn(TRANSFER_STATUSES),
+    query('transferType').optional().isIn(['full', 'partial']),
+    query('dateFrom').optional().isISO8601(),
+    query('dateTo').optional().isISO8601(),
+  ],
+  handleExpressValidator,
+  investorTransferController.listTransfers
+);
+
+/**
+ * @route   POST /api/investor-transfers
+ * @desc    Create a transfer from the transfer wizard's payload
+ * @access  Private
+ */
+router.post(
+  '/',
+  createTransferValidation,
+  handleExpressValidator,
+  investorTransferController.createTransfer
+);
 
 /**
  * @route   POST /api/investor-transfers/commitment/:commitmentId/transferor/:transferorId/initialize

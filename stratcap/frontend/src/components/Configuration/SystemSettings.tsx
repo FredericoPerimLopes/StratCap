@@ -1,494 +1,594 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Box,
+  Button,
   Card,
   CardContent,
-  Typography,
-  TextField,
-  Button,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
   Grid,
+  IconButton,
+  InputAdornment,
   MenuItem,
   Switch,
-  FormControlLabel,
-  Alert,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails,
-  Chip,
-  Dialog,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  IconButton,
+  Tab,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TablePagination,
+  TableRow,
+  Tabs,
+  TextField,
   Tooltip,
+  Typography,
 } from '@mui/material';
-import {
-  ExpandMore as ExpandMoreIcon,
-  Save as SaveIcon,
-  Refresh as RefreshIcon,
-  Edit as EditIcon,
-  Security as SecurityIcon,
-  Visibility as VisibilityIcon,
-  VisibilityOff as VisibilityOffIcon,
-  Info as InfoIcon,
-} from '@mui/icons-material';
-import { useFormik } from 'formik';
-import * as Yup from 'yup';
+import { Edit as EditIcon, Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-material';
 import { useSnackbar } from 'notistack';
-import api from '../../services/api';
+import { configurationAPI } from '../../services/api';
+import { apiErrorMessage, asList, formatDateShort } from '../../utils/apiData';
 
-interface SystemConfig {
-  id: string;
-  module: string;
-  configKey: string;
-  configValue: string;
-  dataType: 'string' | 'number' | 'boolean' | 'json' | 'array';
-  category: 'system' | 'feature' | 'integration' | 'security' | 'ui' | 'workflow';
+type DataType = 'string' | 'number' | 'boolean' | 'json' | 'array';
+
+export interface SystemSetting {
+  id?: number;
+  key: string;
+  value: any;
+  category: string;
+  dataType: DataType;
   description?: string;
-  isEncrypted: boolean;
-  isRequired: boolean;
-  isReadOnly: boolean;
-  validationRules?: Record<string, any>;
-  defaultValue?: string;
-  environmentOverride?: boolean;
+  isRequired?: boolean;
+  isPublic?: boolean;
+  version?: number;
+  updatedAt?: string;
+  validationRules?: { min?: number; max?: number; pattern?: string; enum?: any[] };
 }
 
-interface ConfigFormData {
-  configValue: string;
-}
+const CATEGORY_COLOR: Record<string, 'primary' | 'error' | 'info' | 'success' | 'warning' | 'secondary' | 'default'> = {
+  general: 'primary',
+  security: 'error',
+  notification: 'info',
+  integration: 'secondary',
+  reporting: 'success',
+  compliance: 'warning',
+  performance: 'default',
+};
 
-const SystemSettings: React.FC = () => {
+const RISK_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
+  low: 'default',
+  medium: 'info',
+  high: 'warning',
+  critical: 'error',
+};
+
+/** Accept either a list of setting rows or a `{ key: value }` map, whichever the API returns. */
+export const normaliseSettings = (payload: any): SystemSetting[] => {
+  const list = asList<any>(payload?.data?.settings ?? payload?.settings ?? payload?.data?.configurations ?? payload);
+  if (list.length > 0) {
+    return list
+      .map((row) => ({
+        ...row,
+        key: row.key ?? row.configKey,
+        value: row.value ?? row.configValue,
+        category: row.category || 'general',
+        dataType: (row.dataType || 'string') as DataType,
+      }))
+      .filter((row) => row.key);
+  }
+  const map = payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : null;
+  if (!map) return [];
+  return Object.entries(map).map(([key, value]) => ({
+    key,
+    value,
+    category: 'general',
+    dataType: (typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : typeof value === 'object' ? 'json' : 'string') as DataType,
+  }));
+};
+
+const displayValue = (s: SystemSetting): string => {
+  if (s.value === null || s.value === undefined) return '—';
+  if (s.dataType === 'json' || s.dataType === 'array' || typeof s.value === 'object') return JSON.stringify(s.value);
+  return String(s.value);
+};
+
+const toEditText = (s: SystemSetting): string => {
+  if (s.dataType === 'json' || s.dataType === 'array' || typeof s.value === 'object') return JSON.stringify(s.value ?? null, null, 2);
+  return s.value === null || s.value === undefined ? '' : String(s.value);
+};
+
+/** Convert the edited text back to the setting's data type; throws with a readable message. */
+const parseEditText = (s: SystemSetting, text: string): any => {
+  switch (s.dataType) {
+    case 'number': {
+      const n = Number(text);
+      if (text.trim() === '' || !Number.isFinite(n)) throw new Error('Enter a number.');
+      if (s.validationRules?.min !== undefined && n < s.validationRules.min) throw new Error(`Must be at least ${s.validationRules.min}.`);
+      if (s.validationRules?.max !== undefined && n > s.validationRules.max) throw new Error(`Must be at most ${s.validationRules.max}.`);
+      return n;
+    }
+    case 'boolean':
+      return text === 'true';
+    case 'json':
+    case 'array': {
+      try {
+        const parsed = JSON.parse(text);
+        if (s.dataType === 'array' && !Array.isArray(parsed)) throw new Error('Enter a JSON array.');
+        return parsed;
+      } catch (e: any) {
+        throw new Error(e?.message?.startsWith('Enter') ? e.message : 'Enter valid JSON.');
+      }
+    }
+    default:
+      if (s.isRequired && !text.trim()) throw new Error('A value is required.');
+      return text;
+  }
+};
+
+const SettingsTab: React.FC = () => {
   const { enqueueSnackbar } = useSnackbar();
-  
-  const [configurations, setConfigurations] = useState<SystemConfig[]>([]);
+  const [settings, setSettings] = useState<SystemSetting[]>([]);
   const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterCategory, setFilterCategory] = useState<string>('all');
-  const [filterModule, setFilterModule] = useState<string>('all');
-  const [editingConfig, setEditingConfig] = useState<SystemConfig | null>(null);
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [showEncrypted, setShowEncrypted] = useState<Record<string, boolean>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('all');
 
-  useEffect(() => {
-    fetchConfigurations();
-  }, []);
+  const [editing, setEditing] = useState<SystemSetting | null>(null);
+  const [editText, setEditText] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const fetchConfigurations = async () => {
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
-      const response = await api.get('/configuration/system', {
-        params: {
-          search: searchTerm || undefined,
-          category: filterCategory !== 'all' ? filterCategory : undefined,
-          module: filterModule !== 'all' ? filterModule : undefined,
-          limit: 100,
-        },
-      });
-      setConfigurations(response.data.data.configurations || []);
-    } catch (error: any) {
-      console.error('Error fetching configurations:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to load configurations',
-        { variant: 'error' }
-      );
+      const res = await configurationAPI.getSystem();
+      setSettings(normaliseSettings(res.data));
+    } catch (err) {
+      setSettings([]);
+      setError(apiErrorMessage(err, 'Failed to load system settings'));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const editConfigFormik = useFormik<ConfigFormData>({
-    initialValues: {
-      configValue: '',
-    },
-    validationSchema: Yup.object({
-      configValue: Yup.string().required('Value is required'),
-    }),
-    onSubmit: async (values: any) => {
-      if (!editingConfig) return;
+  useEffect(() => {
+    load();
+  }, [load]);
 
-      try {
-        await api.put(`/configuration/system/${editingConfig.module}/${editingConfig.configKey}`, {
-          configValue: values.configValue,
-        });
-        
-        enqueueSnackbar('Configuration updated successfully', { variant: 'success' });
-        setEditDialogOpen(false);
-        fetchConfigurations();
-      } catch (error: any) {
-        console.error('Error updating configuration:', error);
-        enqueueSnackbar(
-          error.response?.data?.message || 'Failed to update configuration',
-          { variant: 'error' }
-        );
-      }
-    },
+  const categories = useMemo(() => Array.from(new Set(settings.map((s) => s.category))).sort(), [settings]);
+
+  const filtered = settings.filter((s) => {
+    if (category !== 'all' && s.category !== category) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      return s.key.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q);
+    }
+    return true;
   });
 
-  const handleEditConfig = (config: SystemConfig) => {
-    setEditingConfig(config);
-    editConfigFormik.setValues({
-      configValue: config.configValue,
-    });
-    setEditDialogOpen(true);
+  const openEdit = (s: SystemSetting) => {
+    setEditing(s);
+    setEditText(toEditText(s));
+    setEditError(null);
   };
 
-  const getParsedValue = (config: SystemConfig) => {
+  const save = async (setting: SystemSetting, value: any) => {
+    setSaving(true);
+    setEditError(null);
     try {
-      switch (config.dataType) {
-        case 'boolean':
-          return config.configValue.toLowerCase() === 'true' ? 'true' : 'false';
-        case 'number':
-          return parseFloat(config.configValue).toString();
-        case 'json':
-        case 'array':
-          return JSON.stringify(JSON.parse(config.configValue), null, 2);
-        default:
-          return config.configValue;
-      }
-    } catch {
-      return config.configValue;
+      await configurationAPI.updateSystemKey(setting.key, {
+        configKey: setting.key,
+        configValue: value,
+        category: setting.category,
+        dataType: setting.dataType,
+      });
+      enqueueSnackbar(`Saved ${setting.key}`, { variant: 'success' });
+      setEditing(null);
+      await load();
+    } catch (err) {
+      const message = apiErrorMessage(err, `Failed to save ${setting.key}`);
+      if (editing) setEditError(message);
+      else enqueueSnackbar(message, { variant: 'error' });
+    } finally {
+      setSaving(false);
     }
   };
 
-  const getDisplayValue = (config: SystemConfig) => {
-    if (config.isEncrypted && !showEncrypted[config.id]) {
-      return '••••••••';
-    }
-    return getParsedValue(config);
-  };
-
-  const getCategoryColor = (category: string): 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' => {
-    switch (category) {
-      case 'system':
-        return 'primary';
-      case 'security':
-        return 'error';
-      case 'feature':
-        return 'success';
-      case 'integration':
-        return 'info';
-      case 'ui':
-        return 'secondary';
-      case 'workflow':
-        return 'warning';
-      default:
-        return 'primary';
+  const submitEdit = () => {
+    if (!editing) return;
+    try {
+      save(editing, parseEditText(editing, editText));
+    } catch (e: any) {
+      setEditError(e.message);
     }
   };
-
-  const toggleShowEncrypted = (configId: string) => {
-    setShowEncrypted(prev => ({
-      ...prev,
-      [configId]: !prev[configId],
-    }));
-  };
-
-  const groupedConfigurations = configurations.reduce((groups: Record<string, Record<string, SystemConfig[]>>, config) => {
-    if (!groups[config.module]) {
-      groups[config.module] = {};
-    }
-    if (!groups[config.module][config.category]) {
-      groups[config.module][config.category] = [];
-    }
-    groups[config.module][config.category].push(config);
-    return groups;
-  }, {});
-
-  const modules = [...new Set(configurations.map(c => c.module))];
-  const categories = [...new Set(configurations.map(c => c.category))];
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>
-        System Settings
-      </Typography>
+      <Grid container spacing={2} alignItems="center" sx={{ mb: 2 }}>
+        <Grid size={{ xs: 12, md: 5 }}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Search settings"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            InputProps={{
+              startAdornment: (
+                <InputAdornment position="start">
+                  <SearchIcon fontSize="small" />
+                </InputAdornment>
+              ),
+            }}
+          />
+        </Grid>
+        <Grid size={{ xs: 12, md: 3 }}>
+          <TextField select fullWidth size="small" label="Category" value={category} onChange={(e) => setCategory(e.target.value)}>
+            <MenuItem value="all">All Categories</MenuItem>
+            {categories.map((c) => (
+              <MenuItem key={c} value={c} sx={{ textTransform: 'capitalize' }}>
+                {c}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Grid>
+        <Grid size={{ xs: 12, md: 2 }}>
+          <Button fullWidth variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
+            Reload
+          </Button>
+        </Grid>
+      </Grid>
 
-      {/* Filters */}
-      <Card sx={{ mb: 3 }}>
-        <CardContent>
-          <Grid container spacing={3} alignItems="center">
-            <Grid size={4}>
-              <TextField
-                fullWidth
-                label="Search configurations"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search by key or description..."
-              />
-            </Grid>
-            <Grid size={4}>
-              <TextField
-                fullWidth
-                select
-                label="Module"
-                value={filterModule}
-                onChange={(e) => setFilterModule(e.target.value)}
-              >
-                <MenuItem value="all">All Modules</MenuItem>
-                {modules.map((module) => (
-                  <MenuItem key={module} value={module}>
-                    {module}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Grid>
-            <Grid size={4}>
-              <TextField
-                fullWidth
-                select
-                label="Category"
-                value={filterCategory}
-                onChange={(e) => setFilterCategory(e.target.value)}
-              >
-                <MenuItem value="all">All Categories</MenuItem>
-                {categories.map((category) => (
-                  <MenuItem key={category} value={category}>
-                    {category}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Grid>
-            <Grid size={4}>
-              <Button
-                fullWidth
-                variant="contained"
-                startIcon={<RefreshIcon />}
-                onClick={fetchConfigurations}
-                disabled={loading}
-              >
-                Refresh
-              </Button>
-            </Grid>
-          </Grid>
-        </CardContent>
-      </Card>
-
-      {/* Configuration Groups */}
-      {Object.entries(groupedConfigurations).map(([module, categoryGroups]) => (
-        <Card key={module} sx={{ mb: 2 }}>
-          <Accordion>
-            <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-                <Typography variant="h6">{module}</Typography>
-                <Chip 
-                  label={`${Object.values(categoryGroups).flat().length} settings`}
-                  size="small"
-                  variant="outlined"
-                />
-              </Box>
-            </AccordionSummary>
-            <AccordionDetails>
-              {Object.entries(categoryGroups).map(([category, configs]) => (
-                <Box key={category} sx={{ mb: 3 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 2 }}>
-                    <Chip 
-                      label={category}
-                      color={getCategoryColor(category)}
-                      size="small"
-                    />
-                    <Typography variant="subtitle1" sx={{ textTransform: 'capitalize' }}>
-                      {category.replace('_', ' ')} Settings
-                    </Typography>
-                  </Box>
-                  
-                  <Grid container spacing={2}>
-                    {configs.map((config) => (
-                      <Grid size={12} key={config.id}>
-                        <Card variant="outlined">
-                          <CardContent>
-                            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                              <Box sx={{ flex: 1 }}>
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
-                                  <Typography variant="subtitle2" fontWeight="bold">
-                                    {config.configKey}
-                                  </Typography>
-                                  {config.isRequired && (
-                                    <Chip label="Required" size="small" color="error" variant="outlined" />
-                                  )}
-                                  {config.isReadOnly && (
-                                    <Chip label="Read Only" size="small" color="warning" variant="outlined" />
-                                  )}
-                                  {config.isEncrypted && (
-                                    <Chip 
-                                      label="Encrypted" 
-                                      size="small" 
-                                      color="secondary" 
-                                      variant="outlined"
-                                      icon={<SecurityIcon />}
-                                    />
-                                  )}
-                                  {config.environmentOverride && (
-                                    <Tooltip title="Can be overridden by environment variables">
-                                      <Chip 
-                                        label="Env Override" 
-                                        size="small" 
-                                        color="info" 
-                                        variant="outlined"
-                                        icon={<InfoIcon />}
-                                      />
-                                    </Tooltip>
-                                  )}
-                                </Box>
-                                
-                                {config.description && (
-                                  <Typography variant="body2" color="textSecondary" sx={{ mb: 1 }}>
-                                    {config.description}
-                                  </Typography>
-                                )}
-                                
-                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                  <Typography variant="caption" color="textSecondary">
-                                    Type: {config.dataType}
-                                  </Typography>
-                                  {config.defaultValue && (
-                                    <Typography variant="caption" color="textSecondary">
-                                      | Default: {config.defaultValue}
-                                    </Typography>
-                                  )}
-                                </Box>
-                                
-                                <Box sx={{ mt: 2 }}>
-                                  <Typography variant="body2" sx={{ fontFamily: 'monospace' }}>
-                                    <strong>Value:</strong> {getDisplayValue(config)}
-                                  </Typography>
-                                </Box>
-                              </Box>
-                              
-                              <Box sx={{ display: 'flex', gap: 1 }}>
-                                {config.isEncrypted && (
-                                  <IconButton
-                                    size="small"
-                                    onClick={() => toggleShowEncrypted(config.id)}
-                                  >
-                                    {showEncrypted[config.id] ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                                  </IconButton>
-                                )}
-                                <IconButton
-                                  size="small"
-                                  onClick={() => handleEditConfig(config)}
-                                  disabled={config.isReadOnly}
-                                >
-                                  <EditIcon />
-                                </IconButton>
-                              </Box>
-                            </Box>
-                            
-                            {config.validationRules && (
-                              <Box sx={{ mt: 2 }}>
-                                <Typography variant="caption" color="textSecondary">
-                                  <strong>Validation Rules:</strong> {JSON.stringify(config.validationRules)}
-                                </Typography>
-                              </Box>
-                            )}
-                          </CardContent>
-                        </Card>
-                      </Grid>
-                    ))}
-                  </Grid>
-                </Box>
-              ))}
-            </AccordionDetails>
-          </Accordion>
-        </Card>
-      ))}
-
-      {configurations.length === 0 && !loading && (
-        <Alert severity="info">
-          No configurations found. Try adjusting your search criteria.
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
         </Alert>
       )}
 
-      {/* Edit Configuration Dialog */}
-      <Dialog open={editDialogOpen} onClose={() => setEditDialogOpen(false)} maxWidth="md" fullWidth>
-        <form onSubmit={editConfigFormik.handleSubmit}>
-          <DialogTitle>
-            Edit Configuration: {editingConfig?.configKey}
-          </DialogTitle>
-          <DialogContent>
-            {editingConfig && (
-              <Box sx={{ pt: 1 }}>
-                <Alert severity="info" sx={{ mb: 2 }}>
-                  <Typography variant="body2">
-                    <strong>Module:</strong> {editingConfig.module}<br />
-                    <strong>Type:</strong> {editingConfig.dataType}<br />
-                    <strong>Category:</strong> {editingConfig.category}
-                  </Typography>
-                </Alert>
-                
-                {editingConfig.description && (
-                  <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-                    {editingConfig.description}
-                  </Typography>
-                )}
-
-                {editingConfig.dataType === 'boolean' ? (
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        checked={editConfigFormik.values.configValue === 'true'}
-                        onChange={(e) => editConfigFormik.setFieldValue('configValue', e.target.checked.toString())}
-                      />
-                    }
-                    label="Enabled"
-                  />
-                ) : editingConfig.dataType === 'json' || editingConfig.dataType === 'array' ? (
-                  <TextField
-                    fullWidth
-                    multiline
-                    rows={6}
-                    label="Configuration Value (JSON)"
-                    name="configValue"
-                    value={editConfigFormik.values.configValue}
-                    onChange={editConfigFormik.handleChange}
-                    error={editConfigFormik.touched.configValue && Boolean(editConfigFormik.errors.configValue)}
-                    helperText={editConfigFormik.touched.configValue && editConfigFormik.errors.configValue}
-                    sx={{ fontFamily: 'monospace' }}
-                  />
-                ) : (
-                  <TextField
-                    fullWidth
-                    label="Configuration Value"
-                    name="configValue"
-                    type={editingConfig.dataType === 'number' ? 'number' : 'text'}
-                    value={editConfigFormik.values.configValue}
-                    onChange={editConfigFormik.handleChange}
-                    error={editConfigFormik.touched.configValue && Boolean(editConfigFormik.errors.configValue)}
-                    helperText={editConfigFormik.touched.configValue && editConfigFormik.errors.configValue}
-                  />
-                )}
-
-                {editingConfig.validationRules && (
-                  <Alert severity="warning" sx={{ mt: 2 }}>
-                    <Typography variant="body2">
-                      <strong>Validation Rules:</strong><br />
-                      {JSON.stringify(editingConfig.validationRules, null, 2)}
+      <TableContainer>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>Setting</TableCell>
+              <TableCell>Category</TableCell>
+              <TableCell>Value</TableCell>
+              <TableCell>Version</TableCell>
+              <TableCell>Updated</TableCell>
+              <TableCell align="right">Edit</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                  <CircularProgress size={28} />
+                </TableCell>
+              </TableRow>
+            ) : filtered.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                  <Typography color="text.secondary">{settings.length === 0 ? 'No system settings are stored yet.' : 'No settings match these filters.'}</Typography>
+                </TableCell>
+              </TableRow>
+            ) : (
+              filtered.map((s) => (
+                <TableRow key={s.key} hover>
+                  <TableCell>
+                    <Typography variant="body2" sx={{ fontFamily: 'monospace', fontWeight: 600 }}>
+                      {s.key}
+                      {s.isRequired && <Chip label="required" size="small" variant="outlined" sx={{ ml: 1 }} />}
                     </Typography>
-                  </Alert>
-                )}
-
-                {editingConfig.defaultValue && (
-                  <Typography variant="caption" color="textSecondary" sx={{ mt: 1, display: 'block' }}>
-                    Default value: {editingConfig.defaultValue}
-                  </Typography>
-                )}
-              </Box>
+                    {s.description && (
+                      <Typography variant="caption" color="text.secondary">
+                        {s.description}
+                      </Typography>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Chip size="small" label={s.category} color={CATEGORY_COLOR[s.category] || 'default'} sx={{ textTransform: 'capitalize' }} />
+                  </TableCell>
+                  <TableCell sx={{ maxWidth: 320 }}>
+                    {s.dataType === 'boolean' ? (
+                      <Switch
+                        size="small"
+                        checked={s.value === true || s.value === 'true'}
+                        disabled={saving}
+                        onChange={(e) => save(s, e.target.checked)}
+                        inputProps={{ 'aria-label': s.key }}
+                      />
+                    ) : (
+                      <Typography variant="body2" sx={{ fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                        {displayValue(s)}
+                      </Typography>
+                    )}
+                  </TableCell>
+                  <TableCell>{s.version ?? '—'}</TableCell>
+                  <TableCell>{s.updatedAt ? formatDateShort(s.updatedAt) : '—'}</TableCell>
+                  <TableCell align="right">
+                    {s.dataType !== 'boolean' && (
+                      <Tooltip title="Edit value">
+                        <IconButton size="small" onClick={() => openEdit(s)} aria-label={`Edit ${s.key}`}>
+                          <EditIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))
             )}
-          </DialogContent>
-          <DialogActions>
-            <Button onClick={() => setEditDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              type="submit"
-              variant="contained"
-              startIcon={<SaveIcon />}
-              disabled={editConfigFormik.isSubmitting}
-            >
-              {editConfigFormik.isSubmitting ? 'Saving...' : 'Save'}
-            </Button>
-          </DialogActions>
-        </form>
+          </TableBody>
+        </Table>
+      </TableContainer>
+
+      <Dialog open={!!editing} onClose={() => !saving && setEditing(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Edit {editing?.key}</DialogTitle>
+        <DialogContent>
+          {editing?.description && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              {editing.description}
+            </Typography>
+          )}
+          {editError && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {editError}
+            </Alert>
+          )}
+          {editing?.validationRules?.enum ? (
+            <TextField select fullWidth label="Value" value={editText} onChange={(e) => setEditText(e.target.value)} sx={{ mt: 1 }}>
+              {editing.validationRules.enum.map((opt: any) => (
+                <MenuItem key={String(opt)} value={String(opt)}>
+                  {String(opt)}
+                </MenuItem>
+              ))}
+            </TextField>
+          ) : (
+            <TextField
+              autoFocus
+              fullWidth
+              label={`Value (${editing?.dataType})`}
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              type={editing?.dataType === 'number' ? 'number' : 'text'}
+              multiline={editing?.dataType === 'json' || editing?.dataType === 'array'}
+              minRows={editing?.dataType === 'json' || editing?.dataType === 'array' ? 4 : undefined}
+              sx={{ mt: 1 }}
+            />
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditing(null)} disabled={saving}>
+            Cancel
+          </Button>
+          <Button variant="contained" onClick={submitEdit} disabled={saving}>
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </DialogActions>
       </Dialog>
+    </Box>
+  );
+};
+
+const AuditLogsTab: React.FC = () => {
+  const [logs, setLogs] = useState<any[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [entityType, setEntityType] = useState('');
+  const [action, setAction] = useState('');
+  const [riskLevel, setRiskLevel] = useState('');
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [expanded, setExpanded] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await configurationAPI.getAuditLogs({
+        page: page + 1,
+        limit: rowsPerPage,
+        ...(entityType ? { entityType } : {}),
+        ...(action ? { action } : {}),
+        ...(riskLevel ? { riskLevel } : {}),
+      });
+      const body: any = res.data;
+      const list = asList(body?.data?.logs ?? body?.logs ?? body);
+      const pagination = body?.pagination ?? body?.data?.pagination;
+      setLogs(list);
+      setTotal(Number(pagination?.total ?? list.length));
+    } catch (err) {
+      setLogs([]);
+      setTotal(0);
+      setError(apiErrorMessage(err, 'Failed to load audit logs'));
+    } finally {
+      setLoading(false);
+    }
+  }, [page, rowsPerPage, entityType, action, riskLevel]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const entityTypes = useMemo(() => Array.from(new Set(logs.map((l) => l.entityType).filter(Boolean))).sort(), [logs]);
+
+  return (
+    <Box>
+      <Grid container spacing={2} alignItems="center" sx={{ mb: 2 }}>
+        <Grid size={{ xs: 12, md: 3 }}>
+          <TextField
+            fullWidth
+            size="small"
+            label="Entity type"
+            value={entityType}
+            onChange={(e) => {
+              setEntityType(e.target.value);
+              setPage(0);
+            }}
+            placeholder="e.g. SystemConfiguration"
+            inputProps={{ list: 'audit-entity-types' }}
+          />
+          <datalist id="audit-entity-types">
+            {entityTypes.map((t) => (
+              <option key={t} value={t} />
+            ))}
+          </datalist>
+        </Grid>
+        <Grid size={{ xs: 12, md: 3 }}>
+          <TextField select fullWidth size="small" label="Action" value={action} onChange={(e) => { setAction(e.target.value); setPage(0); }}>
+            <MenuItem value="">All Actions</MenuItem>
+            {['create', 'update', 'delete', 'approve', 'reject', 'view', 'export', 'login', 'logout', 'access_denied'].map((a) => (
+              <MenuItem key={a} value={a}>
+                {a.replace('_', ' ')}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Grid>
+        <Grid size={{ xs: 12, md: 3 }}>
+          <TextField select fullWidth size="small" label="Risk" value={riskLevel} onChange={(e) => { setRiskLevel(e.target.value); setPage(0); }}>
+            <MenuItem value="">All Levels</MenuItem>
+            {['low', 'medium', 'high', 'critical'].map((r) => (
+              <MenuItem key={r} value={r}>
+                {r}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Grid>
+        <Grid size={{ xs: 12, md: 2 }}>
+          <Button fullWidth variant="outlined" startIcon={<RefreshIcon />} onClick={load} disabled={loading}>
+            Reload
+          </Button>
+        </Grid>
+      </Grid>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
+        </Alert>
+      )}
+
+      <TableContainer>
+        <Table size="small">
+          <TableHead>
+            <TableRow>
+              <TableCell>When</TableCell>
+              <TableCell>User</TableCell>
+              <TableCell>Action</TableCell>
+              <TableCell>Entity</TableCell>
+              <TableCell>Description</TableCell>
+              <TableCell>Risk</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {loading ? (
+              <TableRow>
+                <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                  <CircularProgress size={28} />
+                </TableCell>
+              </TableRow>
+            ) : logs.length === 0 ? (
+              <TableRow>
+                <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
+                  <Typography color="text.secondary">No audit log entries match these filters.</Typography>
+                </TableCell>
+              </TableRow>
+            ) : (
+              logs.map((log) => {
+                const when = log.timestamp || log.createdAt;
+                const user = log.user ? `${log.user.firstName || ''} ${log.user.lastName || ''}`.trim() || log.user.email : log.userId ? `User #${log.userId}` : '—';
+                const hasDetail = (log.changes && log.changes.length) || log.oldValues || log.newValues;
+                return (
+                  <React.Fragment key={log.id}>
+                    <TableRow hover sx={{ cursor: hasDetail ? 'pointer' : 'default' }} onClick={() => hasDetail && setExpanded(expanded === log.id ? null : log.id)}>
+                      <TableCell sx={{ whiteSpace: 'nowrap' }}>{when ? new Date(when).toLocaleString() : '—'}</TableCell>
+                      <TableCell>{user}</TableCell>
+                      <TableCell>
+                        <Chip size="small" variant="outlined" label={String(log.action || '—').replace('_', ' ')} />
+                      </TableCell>
+                      <TableCell>
+                        {log.entityType || '—'}
+                        {log.entityId ? ` #${log.entityId}` : ''}
+                      </TableCell>
+                      <TableCell>{log.description || (log.changes?.length ? `Changed: ${log.changes.join(', ')}` : '—')}</TableCell>
+                      <TableCell>
+                        <Chip size="small" color={RISK_COLOR[log.riskLevel] || 'default'} label={log.riskLevel || 'low'} />
+                      </TableCell>
+                    </TableRow>
+                    {expanded === log.id && (
+                      <TableRow>
+                        <TableCell colSpan={6} sx={{ bgcolor: 'action.hover' }}>
+                          <Grid container spacing={2}>
+                            <Grid size={{ xs: 12, md: 6 }}>
+                              <Typography variant="caption" color="text.secondary">Before</Typography>
+                              <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(log.oldValues ?? null, null, 2)}</pre>
+                            </Grid>
+                            <Grid size={{ xs: 12, md: 6 }}>
+                              <Typography variant="caption" color="text.secondary">After</Typography>
+                              <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>{JSON.stringify(log.newValues ?? null, null, 2)}</pre>
+                            </Grid>
+                          </Grid>
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </React.Fragment>
+                );
+              })
+            )}
+          </TableBody>
+        </Table>
+      </TableContainer>
+      <TablePagination
+        component="div"
+        count={total}
+        page={page}
+        rowsPerPage={rowsPerPage}
+        rowsPerPageOptions={[10, 25, 50, 100]}
+        onPageChange={(_, p) => setPage(p)}
+        onRowsPerPageChange={(e) => {
+          setRowsPerPage(Number(e.target.value));
+          setPage(0);
+        }}
+      />
+    </Box>
+  );
+};
+
+const SystemSettings: React.FC = () => {
+  const [tab, setTab] = useState(0);
+  const [showHelp, setShowHelp] = useState(false);
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 2 }}>
+        <Box>
+          <Typography variant="h4">System Settings</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Organization-wide configuration stored in the database. Every change is versioned and audited.
+          </Typography>
+        </Box>
+        <FormControlLabel control={<Switch size="small" checked={showHelp} onChange={(e) => setShowHelp(e.target.checked)} />} label="Show help" />
+      </Box>
+      {showHelp && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Boolean settings save as soon as you toggle them. Other settings open an editor that checks the value against the
+          setting's type and limits before saving. The Audit Logs tab lists who changed what, and when.
+        </Alert>
+      )}
+      <Card>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 2 }}>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} aria-label="System settings sections">
+            <Tab label="Settings" />
+            <Tab label="Audit Logs" />
+          </Tabs>
+        </Box>
+        <CardContent>{tab === 0 ? <SettingsTab /> : <AuditLogsTab />}</CardContent>
+      </Card>
     </Box>
   );
 };

@@ -3,10 +3,13 @@ import { Op } from 'sequelize';
 import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass, sequelize } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { assertFundFamilyAccess, getAccessibleFundFamilyIds, isFundFamilyAccessible } from '../middleware/tenantScope';
 
 export class FundController {
   async createFund(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
+      await assertFundFamilyAccess(req.user, req.body?.fundFamilyId);
+
       // Every fund starts with a default investor class so commitments can be taken right away.
       const fund = await sequelize.transaction(async (transaction) => {
         const created = await Fund.create(req.body, { transaction });
@@ -64,8 +67,15 @@ export class FundController {
       const offset = (Number(page) - 1) * Number(limit);
       const whereClause: any = {};
 
+      // Tenant scope: non-admins assigned to fund families only list funds in those families.
+      const scope = await getAccessibleFundFamilyIds((req as AuthRequest).user);
       if (fundFamilyId) {
+        if (!isFundFamilyAccessible(scope, fundFamilyId as string)) {
+          throw new AppError('You do not have access to this fund family', 403);
+        }
         whereClause.fundFamilyId = fundFamilyId;
+      } else if (scope !== null) {
+        whereClause.fundFamilyId = { [Op.in]: scope };
       }
       
       if (status) {
@@ -147,6 +157,7 @@ export class FundController {
       if (!fund) {
         throw new AppError('Fund not found', 404);
       }
+      await assertFundFamilyAccess((req as AuthRequest).user, fund.fundFamilyId);
 
       res.status(200).json({
         success: true,
@@ -164,6 +175,11 @@ export class FundController {
       const fund = await Fund.findByPk(id);
       if (!fund) {
         throw new AppError('Fund not found', 404);
+      }
+      const user = (req as AuthRequest).user;
+      await assertFundFamilyAccess(user, fund.fundFamilyId);
+      if (req.body?.fundFamilyId !== undefined && Number(req.body.fundFamilyId) !== fund.fundFamilyId) {
+        await assertFundFamilyAccess(user, req.body.fundFamilyId);
       }
 
       await fund.update(req.body);
@@ -194,6 +210,7 @@ export class FundController {
       if (!fund) {
         throw new AppError('Fund not found', 404);
       }
+      await assertFundFamilyAccess((req as AuthRequest).user, fund.fundFamilyId);
 
       // Check if fund has any commitments
       const commitmentCount = await Commitment.count({
@@ -223,6 +240,7 @@ export class FundController {
       if (!fund) {
         throw new AppError('Fund not found', 404);
       }
+      await assertFundFamilyAccess((req as AuthRequest).user, fund.fundFamilyId);
 
       // Get commitments with calculated fields
       const commitments = await Commitment.findAll({
@@ -267,6 +285,7 @@ export class FundController {
       if (!fund) {
         throw new AppError('Fund not found', 404);
       }
+      await assertFundFamilyAccess((req as AuthRequest).user, fund.fundFamilyId);
 
       await fund.update({ status });
 

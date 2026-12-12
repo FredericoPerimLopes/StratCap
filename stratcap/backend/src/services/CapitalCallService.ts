@@ -7,6 +7,9 @@ import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
+import AllocationService from './AllocationService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { safeRecordCashTransaction } from './CashTransactionRecorder';
 import logger from '../utils/logger';
 
 export interface CapitalCallRequest {
@@ -42,9 +45,11 @@ export interface CapitalCallAllocationResult {
 
 class CapitalCallService {
   private notificationService: NotificationService;
+  private generalLedgerService: GeneralLedgerService;
 
   constructor() {
     this.notificationService = new NotificationService();
+    this.generalLedgerService = new GeneralLedgerService();
   }
 
   /**
@@ -469,6 +474,22 @@ class CapitalCallService {
       approvedAt: new Date(),
     });
 
+    // Accrue the call in the GL: Dr Capital Call Receivable / Cr Partners Capital - Contributions.
+    // Best effort: a GL failure is logged and never blocks the approval.
+    if (new Decimal(capitalActivity.totalAmount || 0).gt(0)) {
+      await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'capital_call',
+        fundId: capitalActivity.fundId,
+        amount: capitalActivity.totalAmount,
+        entryDate: capitalActivity.eventDate || new Date(),
+        reference: capitalActivity.eventNumber,
+        description: `Capital call ${capitalActivity.eventNumber} approved`,
+        userId: approvedBy,
+        sourceId: capitalActivity.id,
+        breakdown: { phase: 'called' },
+      });
+    }
+
     // Update all allocations to notified status and send notifications
     const allocations = await CapitalAllocation.findAll({
       where: { capitalActivityId },
@@ -494,6 +515,63 @@ class CapitalCallService {
         await this.notificationService.sendCapitalCallNotification(allocation, capitalActivity);
       } catch (error) {
         logger.warn(`Capital call ${capitalActivityId}: notification for allocation ${allocation.id} failed: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
+
+  /**
+   * Record an LP payment against a capital call allocation and post the cash receipt to the GL
+   * (Dr Cash / Cr Capital Call Receivable) for the newly received amount only.
+   */
+  async recordCapitalCallPayment(
+    allocationId: number,
+    paidAmount: string,
+    paidDate: Date,
+    notes?: string,
+    userId?: number
+  ): Promise<void> {
+    const allocation = await CapitalAllocation.findByPk(allocationId);
+    if (!allocation) {
+      throw new AppError('Capital allocation not found', 404);
+    }
+    const previouslyPaid = new Decimal(allocation.paidAmount || 0);
+
+    await new AllocationService().updateCapitalAllocationPayment(allocationId, paidAmount, paidDate, notes);
+
+    const received = new Decimal(paidAmount || 0).minus(previouslyPaid);
+    if (received.gt(0)) {
+      const capitalActivity = await CapitalActivity.findByPk(allocation.capitalActivityId);
+      if (capitalActivity) {
+        // Investor ledger row for the cash actually received (this payment's increment).
+        // The code carries the cumulative paid amount, so a retried call is not recorded twice.
+        const cumulativePaid = new Decimal(paidAmount || 0).toFixed(2);
+        await safeRecordCashTransaction({
+          fundId: capitalActivity.fundId,
+          commitmentId: allocation.commitmentId,
+          capitalActivityId: capitalActivity.id,
+          transactionType: 'capital_call',
+          amount: received,
+          transactionDate: paidDate,
+          effectiveDate: paidDate,
+          description: `Capital call ${capitalActivity.eventNumber} payment received`,
+          transactionCode: `CC-${capitalActivity.id}-A${allocationId}-${cumulativePaid}`,
+          batchId: capitalActivity.eventNumber,
+          referenceNumber: capitalActivity.eventNumber,
+          metadata: { allocationId, investorEntityId: allocation.investorEntityId, cumulativePaid, notes },
+        });
+
+        await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'capital_call',
+          fundId: capitalActivity.fundId,
+          amount: received.toString(),
+          entryDate: paidDate,
+          reference: capitalActivity.eventNumber,
+          description: `Capital call ${capitalActivity.eventNumber} payment received (allocation ${allocationId})`,
+          userId,
+          sourceId: allocationId,
+          investorId: allocation.investorEntityId,
+          breakdown: { phase: 'received' },
+        });
       }
     }
   }

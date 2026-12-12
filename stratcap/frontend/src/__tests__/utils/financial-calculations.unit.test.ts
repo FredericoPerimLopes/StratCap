@@ -29,7 +29,7 @@ describe('Financial Calculations', () => {
   describe('Management Fee Calculation', () => {
     it('calculates management fee correctly', () => {
       const result = calculateManagementFee({
-        commitedCapital: new Decimal(100000000), // $100M
+        committedCapital: new Decimal(100000000), // $100M
         feeRate: new Decimal(2.0), // 2%
         period: 'annual'
       });
@@ -39,7 +39,7 @@ describe('Financial Calculations', () => {
 
     it('handles quarterly management fees', () => {
       const result = calculateManagementFee({
-        commitedCapital: new Decimal(100000000),
+        committedCapital: new Decimal(100000000),
         feeRate: new Decimal(2.0),
         period: 'quarterly'
       });
@@ -49,7 +49,7 @@ describe('Financial Calculations', () => {
 
     it('calculates fees on invested capital after investment period', () => {
       const result = calculateManagementFee({
-        commitedCapital: new Decimal(100000000),
+        committedCapital: new Decimal(100000000),
         investedCapital: new Decimal(80000000), // $80M invested
         feeRate: new Decimal(2.0),
         period: 'annual',
@@ -61,7 +61,7 @@ describe('Financial Calculations', () => {
 
     it('handles fee rate changes over time', () => {
       const result = calculateManagementFee({
-        commitedCapital: new Decimal(100000000),
+        committedCapital: new Decimal(100000000),
         feeRate: new Decimal(1.5), // Reduced to 1.5% after year 5
         period: 'annual'
       });
@@ -72,7 +72,7 @@ describe('Financial Calculations', () => {
     it('throws error for invalid inputs', () => {
       expect(() => {
         calculateManagementFee({
-          commitedCapital: new Decimal(-100000000), // Negative amount
+          committedCapital: new Decimal(-100000000), // Negative amount
           feeRate: new Decimal(2.0),
           period: 'annual'
         });
@@ -80,7 +80,7 @@ describe('Financial Calculations', () => {
 
       expect(() => {
         calculateManagementFee({
-          commitedCapital: new Decimal(100000000),
+          committedCapital: new Decimal(100000000),
           feeRate: new Decimal(-2.0), // Negative rate
           period: 'annual'
         });
@@ -106,7 +106,7 @@ describe('Financial Calculations', () => {
       expect(result.gpDistribution.toString()).toBe('6400000');
     });
 
-    it('handles European waterfall (deal-by-deal carry)', () => {
+    it('handles American waterfall (deal-by-deal carry)', () => {
       const deals = [
         {
           invested: new Decimal(20000000),
@@ -124,7 +124,7 @@ describe('Financial Calculations', () => {
 
       const result = calculateCarriedInterest({
         deals,
-        waterfallType: 'european'
+        waterfallType: 'american'
       });
 
       // Deal 1: $30M - $20M * 1.08 = $8.4M excess, carry = $1.68M
@@ -133,13 +133,13 @@ describe('Financial Calculations', () => {
       expect(result.carriedInterest.toString()).toBe('1680000');
     });
 
-    it('handles American waterfall (whole fund carry)', () => {
+    it('handles European waterfall (whole fund carry)', () => {
       const result = calculateCarriedInterest({
         totalDistributions: new Decimal(120000000),
         totalContributions: new Decimal(100000000),
         hurdleRate: new Decimal(8.0),
         carriedInterestRate: new Decimal(20.0),
-        waterfallType: 'american'
+        waterfallType: 'european'
       });
 
       // Hurdle: $100M * 1.08 = $108M
@@ -233,8 +233,9 @@ describe('Financial Calculations', () => {
 
       const result = calculateIRR(cashFlows);
 
-      expect(parseFloat(result.toString())).toBeGreaterThan(15);
-      expect(parseFloat(result.toString())).toBeLessThan(25);
+      // $18M in, $18M out over ~3 years, with most proceeds late: a single-digit IRR
+      expect(parseFloat(result.toString())).toBeGreaterThan(5);
+      expect(parseFloat(result.toString())).toBeLessThan(10);
     });
 
     it('handles negative IRR for loss-making investments', () => {
@@ -355,7 +356,7 @@ describe('Financial Calculations', () => {
       
       // Check proportional allocation
       const investor1Call = result.calls.find(call => call.investorId === '1');
-      expect(investor1Call?.amount.toString()).toBe('2000000'); // 20% of $10M uncalled = $1.4M, but capped by total call
+      expect(investor1Call?.amount.toString()).toBe('2000000'); // pro rata to commitment: $6M × 10/30
     });
 
     it('handles partial funding scenarios', () => {
@@ -469,7 +470,7 @@ describe('Financial Calculations', () => {
     it('handles very large numbers correctly', () => {
       const largeAmount = new Decimal('999999999999999.99');
       const fee = calculateManagementFee({
-        commitedCapital: largeAmount,
+        committedCapital: largeAmount,
         feeRate: new Decimal(2.0),
         period: 'annual'
       });
@@ -482,7 +483,7 @@ describe('Financial Calculations', () => {
     it('throws appropriate errors for invalid inputs', () => {
       expect(() => {
         calculateManagementFee({
-          commitedCapital: new Decimal('invalid'),
+          committedCapital: new Decimal('invalid'),
           feeRate: new Decimal(2.0),
           period: 'annual'
         });

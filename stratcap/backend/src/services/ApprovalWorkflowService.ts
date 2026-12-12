@@ -362,14 +362,13 @@ class ApprovalWorkflowService {
     // For now, we'll create a basic workflow tracking entry
     // In a real implementation, this would integrate with a workflow engine
     
-    // Convert string entityId to number for CapitalActivity compatibility
-    const entityIdNumber = parseInt(request.entityId, 10);
-    if (isNaN(entityIdNumber)) {
-      throw new Error('Invalid entity ID format');
-    }
-
     // For capital activities, use the existing approval request method
     if (request.workflowType === 'capital_activity') {
+      // CapitalActivity ids are integers; other entities (e.g. credit paydowns) use UUIDs.
+      const entityIdNumber = /^\d+$/.test(String(request.entityId)) ? Number(request.entityId) : NaN;
+      if (isNaN(entityIdNumber)) {
+        throw new Error('Invalid entity ID format');
+      }
       await this.requestApproval({
         capitalActivityId: entityIdNumber,
         requestedBy: parseInt(request.requestedBy, 10),
@@ -426,12 +425,17 @@ class ApprovalWorkflowService {
   async cancelWorkflow(entityId: string, cancellation: {
     cancelledBy: string;
     reason?: string;
+    workflowType?: string;
   }): Promise<void> {
-    // Convert string entityId to number for CapitalActivity compatibility
-    const entityIdNumber = parseInt(entityId, 10);
-    if (isNaN(entityIdNumber)) {
-      throw new Error('Invalid entity ID format');
+    // Only integer ids can be CapitalActivity ids. parseInt would read a UUID such as
+    // '12ab…' as 12 and cancel an unrelated capital activity, so require digits only.
+    const isCapitalActivityId = /^\d+$/.test(String(entityId))
+      && (!cancellation.workflowType || cancellation.workflowType === 'capital_activity');
+    if (!isCapitalActivityId) {
+      console.log(`Cancelled workflow for entity ${entityId} by ${cancellation.cancelledBy}`);
+      return;
     }
+    const entityIdNumber = Number(entityId);
 
     const cancelledByNumber = parseInt(cancellation.cancelledBy, 10);
     if (isNaN(cancelledByNumber)) {

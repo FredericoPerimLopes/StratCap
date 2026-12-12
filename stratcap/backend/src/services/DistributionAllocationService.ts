@@ -242,10 +242,13 @@ class DistributionAllocationService {
         domicile: 'US', // Default, should be configurable
         accreditedInvestor: true,
         qualifiedPurchaser: true,
-        kycStatus: 'approved',
-        amlStatus: 'approved',
+        // System-created GP record: KYC/AML have not actually been performed, so leave them
+        // pending for compliance to complete rather than asserting an approval.
+        kycStatus: 'pending',
+        amlStatus: 'pending',
         metadata: {
           isGP: true,
+          isSystemGP: true,
           fundFamilyId: fund.fundFamilyId
         }
       }, { transaction });

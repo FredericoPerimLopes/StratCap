@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { waterfallAPI, fundAPI, investorAPI } from '../../services/api';
+import { waterfallAPI, fundAPI, investorAPI, PreferredReturnCompounding, WaterfallStructure } from '../../services/api';
 import {
   CalculatorIcon,
   ArrowPathIcon,
   ExclamationTriangleIcon,
   CheckCircleIcon,
   ClockIcon,
+  ShieldExclamationIcon,
 } from '@heroicons/react/24/outline';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
 import { apiErrorMessage, asList, asRecord, formatMoney, formatRate, toNumber, todayISO } from '../../utils/apiData';
@@ -25,7 +26,43 @@ interface WaterfallResult {
     gpTotalDistribution: string;
   };
   validation?: { isValid?: boolean; errors?: string[]; warnings?: string[] };
+  waterfallType?: WaterfallStructure;
+  preferredReturnCompounding?: PreferredReturnCompounding;
+  clawback?: any;
+  clawbackExposure?: any;
 }
+
+const STRUCTURE_OPTIONS: Array<{ value: WaterfallStructure; label: string; hint: string }> = [
+  { value: 'european', label: 'European (Whole-Fund)', hint: 'LPs get all contributed capital and the preferred return back before any carry.' },
+  { value: 'american', label: 'American (Deal-by-Deal)', hint: 'Carry is paid per realized deal; the GP may owe a clawback at fund end.' },
+];
+
+const COMPOUNDING_OPTIONS: Array<{ value: PreferredReturnCompounding; label: string }> = [
+  { value: 'compound', label: 'Compound (annual)' },
+  { value: 'simple', label: 'Simple' },
+];
+
+const asStructure = (value: unknown): WaterfallStructure =>
+  String(value || '').toLowerCase().startsWith('american') || value === 'deal_by_deal' ? 'american' : 'european';
+
+const asCompounding = (value: unknown): PreferredReturnCompounding =>
+  String(value || '').toLowerCase() === 'simple' ? 'simple' : 'compound';
+
+/** Normalise the different shapes a clawback figure can come back in. */
+const readClawback = (raw: any): { required: number; overdistribution?: number; netCarry?: number; carryPaid?: number; carryEarned?: number } | null => {
+  if (raw === null || raw === undefined || raw === '') return null;
+  if (typeof raw !== 'object') return { required: toNumber(raw) };
+  const calc = raw.calculations?.calculations || raw.calculations || {};
+  const required = raw.clawbackRequired ?? raw.clawbackExposure ?? raw.exposure ?? raw.amount ?? calc.clawbackRequired;
+  if (required === undefined) return null;
+  return {
+    required: toNumber(required),
+    overdistribution: raw.currentOverdistribution ?? calc.currentOverdistribution,
+    netCarry: raw.netCarriedInterest ?? calc.netCarriedInterest,
+    carryPaid: raw.totalCarriedInterestPaid ?? raw.calculations?.inputs?.totalCarriedInterestPaid,
+    carryEarned: raw.correctCarriedInterest ?? calc.correctCarriedInterest,
+  };
+};
 
 const TIER_LABEL: Record<string, string> = {
   preferred_return: 'Preferred Return',
@@ -76,6 +113,11 @@ const WaterfallCalculation: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<WaterfallResult | null>(null);
   const [recent, setRecent] = useState<any[]>([]);
+  const [structure, setStructure] = useState<WaterfallStructure>('european');
+  const [compounding, setCompounding] = useState<PreferredReturnCompounding>('compound');
+  const [clawback, setClawback] = useState<any>(null);
+  const [clawbackLoading, setClawbackLoading] = useState(false);
+  const [clawbackError, setClawbackError] = useState<string | null>(null);
 
   useEffect(() => {
     const load = async () => {
@@ -112,12 +154,21 @@ const WaterfallCalculation: React.FC = () => {
     }
   };
 
+  const selectedFund = funds.find((f) => String(f.id) === selectedFundId);
+
   useEffect(() => {
     setResult(null);
+    setClawback(null);
+    setClawbackError(null);
     loadRecent(selectedFundId);
   }, [selectedFundId]);
 
-  const selectedFund = funds.find((f) => String(f.id) === selectedFundId);
+  // Default the selectors to the fund's own terms when it carries them.
+  useEffect(() => {
+    if (!selectedFund) return;
+    setStructure(asStructure(selectedFund.waterfallType ?? selectedFund.waterfallStructure ?? selectedFund.distributionWaterfall));
+    setCompounding(asCompounding(selectedFund.preferredReturnCompounding ?? selectedFund.prefCompounding));
+  }, [selectedFund]);
   const currency = selectedFund?.currency || 'USD';
   const cleanedAmount = cleanAmount(amountInput);
 
@@ -144,6 +195,8 @@ const WaterfallCalculation: React.FC = () => {
         distributionAmount: String(cleanedAmount),
         distributionDate: asOfDate,
         calculationType: 'distribution',
+        waterfallType: structure,
+        preferredReturnCompounding: compounding,
       });
       const data = asRecord<WaterfallResult>(res.data);
       if (!data || !data.summary) {
@@ -158,6 +211,27 @@ const WaterfallCalculation: React.FC = () => {
       setIsCalculating(false);
     }
   };
+
+  const handleClawback = async () => {
+    if (!selectedFundId) return;
+    setClawbackLoading(true);
+    setClawbackError(null);
+    try {
+      const res = await waterfallAPI.calculateClawback({
+        fundId: Number(selectedFundId),
+        asOfDate,
+        waterfallType: structure,
+      });
+      setClawback(asRecord(res.data));
+    } catch (err) {
+      setClawback(null);
+      setClawbackError(apiErrorMessage(err, 'Clawback calculation failed'));
+    } finally {
+      setClawbackLoading(false);
+    }
+  };
+
+  const clawbackFigures = readClawback(clawback ?? result?.clawback ?? result?.clawbackExposure ?? (result?.summary as any)?.clawbackExposure);
 
   const tiers = useMemo(
     () => [...(result?.tiers || [])].sort((a, b) => (a.tierLevel ?? 0) - (b.tierLevel ?? 0)),
@@ -270,6 +344,49 @@ const WaterfallCalculation: React.FC = () => {
               {isCalculating ? 'Calculating…' : 'Calculate Waterfall'}
             </button>
           </div>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end mt-4">
+            <div className="md:col-span-2">
+              <span className="block text-sm font-medium text-gray-700 mb-1">Waterfall Structure</span>
+              <div className="inline-flex rounded-md shadow-sm" role="group" aria-label="Waterfall structure">
+                {STRUCTURE_OPTIONS.map((opt, i) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setStructure(opt.value)}
+                    aria-pressed={structure === opt.value}
+                    className={`px-4 py-2 text-sm font-medium border ${i === 0 ? 'rounded-l-md' : 'rounded-r-md -ml-px'} ${
+                      structure === opt.value ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-gray-500">{STRUCTURE_OPTIONS.find((o) => o.value === structure)?.hint}</p>
+            </div>
+            <div>
+              <label htmlFor="wf-compounding" className="block text-sm font-medium text-gray-700 mb-1">Preferred Return Compounding</label>
+              <select
+                id="wf-compounding"
+                value={compounding}
+                onChange={(e) => setCompounding(e.target.value as PreferredReturnCompounding)}
+                className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+              >
+                {COMPOUNDING_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>{o.label}</option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={handleClawback}
+              disabled={clawbackLoading || !selectedFundId}
+              className="inline-flex justify-center items-center px-4 py-2 border border-gray-300 rounded-md text-sm font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50"
+            >
+              {clawbackLoading ? <ArrowPathIcon className="h-4 w-4 mr-2 animate-spin" /> : <ShieldExclamationIcon className="h-4 w-4 mr-2" />}
+              Check Clawback Exposure
+            </button>
+          </div>
           {selectedFund && (
             <p className="mt-3 text-xs text-gray-500">
               Terms: preferred return {formatRate(selectedFund.preferredReturnRate)}, carried interest {formatRate(selectedFund.carriedInterestRate)}.
@@ -288,8 +405,53 @@ const WaterfallCalculation: React.FC = () => {
         </div>
       )}
 
+      {clawbackError && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded text-sm" role="alert">
+          {clawbackError}
+        </div>
+      )}
+
+      {clawbackFigures && (
+        <div
+          className={`rounded-lg shadow p-4 border ${clawbackFigures.required > 0 ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}
+          data-testid="clawback-exposure"
+        >
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-gray-900">GP Clawback Exposure</h3>
+              <p className="text-xs text-gray-600">
+                {clawbackFigures.required > 0
+                  ? 'Carry paid so far exceeds the carry earned on whole-fund results; the GP would return the difference.'
+                  : 'No clawback: carry paid does not exceed the carry earned on whole-fund results.'}
+              </p>
+            </div>
+            <p className={`text-2xl font-semibold ${clawbackFigures.required > 0 ? 'text-amber-700' : 'text-green-700'}`}>
+              {formatMoney(clawbackFigures.required, currency)}
+            </p>
+          </div>
+          <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-3 text-sm">
+            {clawbackFigures.carryPaid !== undefined && (
+              <div><span className="text-gray-500">Carry paid</span><div className="font-medium">{formatMoney(clawbackFigures.carryPaid, currency)}</div></div>
+            )}
+            {clawbackFigures.carryEarned !== undefined && (
+              <div><span className="text-gray-500">Carry earned</span><div className="font-medium">{formatMoney(clawbackFigures.carryEarned, currency)}</div></div>
+            )}
+            {clawbackFigures.overdistribution !== undefined && (
+              <div><span className="text-gray-500">Over-distribution</span><div className="font-medium">{formatMoney(clawbackFigures.overdistribution, currency)}</div></div>
+            )}
+            {clawbackFigures.netCarry !== undefined && (
+              <div><span className="text-gray-500">Net carry after clawback</span><div className="font-medium">{formatMoney(clawbackFigures.netCarry, currency)}</div></div>
+            )}
+          </div>
+        </div>
+      )}
+
       {result && (
         <>
+          <p className="text-xs text-gray-500">
+            Structure: {STRUCTURE_OPTIONS.find((o) => o.value === (result.waterfallType ? asStructure(result.waterfallType) : structure))?.label}
+            {' · '}Preferred return: {COMPOUNDING_OPTIONS.find((o) => o.value === (result.preferredReturnCompounding ? asCompounding(result.preferredReturnCompounding) : compounding))?.label}
+          </p>
           {result.validation && (
             <div
               className={`px-4 py-3 rounded border flex items-start ${

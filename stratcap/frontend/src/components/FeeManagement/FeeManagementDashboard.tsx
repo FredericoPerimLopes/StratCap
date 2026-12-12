@@ -48,9 +48,29 @@ import {
   PieChart,
   Pie,
   Cell,
+  Legend,
   AreaChart,
   Area
 } from 'recharts';
+
+const RADIAN = Math.PI / 180;
+
+/**
+ * Percent label drawn inside its own slice so it can never clip off the chart edge.
+ * Names live in the legend, not around the pie.
+ */
+const renderSlicePercent = (props: any) => {
+  const { cx, cy, midAngle, innerRadius, outerRadius, percent } = props;
+  if (!percent || percent < 0.04) return null;
+  const radius = innerRadius + (outerRadius - innerRadius) / 2;
+  const x = cx + radius * Math.cos(-midAngle * RADIAN);
+  const y = cy + radius * Math.sin(-midAngle * RADIAN);
+  return (
+    <text x={x} y={y} fill="#fff" textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={600}>
+      {`${(percent * 100).toFixed(0)}%`}
+    </text>
+  );
+};
 
 interface FeeCalculation {
   id: number;
@@ -524,21 +544,37 @@ const FeeManagementDashboard: React.FC = () => {
                     <p className="text-sm text-gray-500">No fees calculated yet.</p>
                   ) : (
                   <ResponsiveContainer width="100%" height={300}>
-                    <PieChart>
+                    <PieChart margin={{ top: 8, right: 16, bottom: 8, left: 16 }}>
                       <Pie
                         data={feeByType}
                         cx="50%"
-                        cy="50%"
-                        outerRadius={100}
+                        cy="45%"
+                        innerRadius={55}
+                        outerRadius={95}
+                        paddingAngle={feeByType.length > 1 ? 2 : 0}
                         fill="#8884d8"
                         dataKey="value"
-                        label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
+                        nameKey="name"
+                        labelLine={false}
+                        label={renderSlicePercent}
+                        isAnimationActive={false}
                       >
                         {feeByType.map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={entry.color} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
+                      <Tooltip formatter={(value, name) => [formatCurrency(value as number), name as string]} />
+                      <Legend
+                        verticalAlign="bottom"
+                        align="center"
+                        iconType="circle"
+                        wrapperStyle={{ paddingTop: 8 }}
+                        formatter={(value: string, entry: any) => {
+                          const total = feeByType.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+                          const pct = total > 0 ? ((Number(entry?.payload?.value) || 0) / total) * 100 : 0;
+                          return `${value} (${pct.toFixed(0)}%)`;
+                        }}
+                      />
                     </PieChart>
                   </ResponsiveContainer>
                   )}

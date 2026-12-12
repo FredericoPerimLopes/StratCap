@@ -38,6 +38,22 @@ const requireUserId = (req: AuthRequest): number => {
   return id;
 };
 
+const WATERFALL_TYPES = ['european', 'american'] as const;
+const COMPOUNDING_TYPES = ['simple', 'compound'] as const;
+
+/** Optional non-negative Decimal from a request field; throws AppError(400) when malformed. */
+const optionalDecimal = (value: unknown, field: string): Decimal | undefined => {
+  if (value === undefined || value === null || value === '') return undefined;
+  let d: Decimal;
+  try {
+    d = new Decimal(value as any);
+  } catch {
+    throw new AppError(`${field} must be a number`, 400);
+  }
+  if (!d.isFinite() || d.lt(0)) throw new AppError(`${field} must be a non-negative number`, 400);
+  return d;
+};
+
 class WaterfallController {
   /**
    * Parse a calculation id and make sure the calculation exists (404 otherwise)
@@ -80,7 +96,37 @@ class WaterfallController {
         calculationType = 'distribution',
         capitalActivityId,
         customTiers,
+        waterfallType,
+        compounding,
+        preferredReturnCompounding,
+        investmentId,
+        dealCostBasis,
+        dealDate,
       } = req.body;
+      const resolvedCompounding = compounding ?? preferredReturnCompounding;
+
+      if (waterfallType !== undefined && !(WATERFALL_TYPES as readonly string[]).includes(waterfallType)) {
+        res.status(400).json({ error: `Invalid waterfallType. Allowed: ${WATERFALL_TYPES.join(', ')}` });
+        return;
+      }
+      if (resolvedCompounding !== undefined && !(COMPOUNDING_TYPES as readonly string[]).includes(resolvedCompounding)) {
+        res.status(400).json({ error: `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}` });
+        return;
+      }
+      if (investmentId !== undefined && investmentId !== null && !(Number.isInteger(Number(investmentId)) && Number(investmentId) > 0)) {
+        res.status(400).json({ error: 'Invalid investmentId' });
+        return;
+      }
+      if (waterfallType === 'american' && !investmentId && (dealCostBasis === undefined || dealCostBasis === null || dealCostBasis === '')) {
+        res.status(400).json({ error: 'American (deal-by-deal) waterfall requires investmentId or dealCostBasis' });
+        return;
+      }
+      const dealCostBasisDecimal = optionalDecimal(dealCostBasis, 'dealCostBasis');
+      const dealDateValue = dealDate ? new Date(dealDate) : undefined;
+      if (dealDateValue && isNaN(dealDateValue.getTime())) {
+        res.status(400).json({ error: 'Invalid dealDate' });
+        return;
+      }
 
       // Validate inputs
       if (!fundId || !distributionAmount || !distributionDate) {
@@ -119,6 +165,11 @@ class WaterfallController {
         capitalActivityId,
         userId,
         customTiers,
+        waterfallType,
+        compounding: resolvedCompounding,
+        investmentId: investmentId ? Number(investmentId) : undefined,
+        dealCostBasis: dealCostBasisDecimal,
+        dealDate: dealDateValue,
       });
 
       // Validate calculation
@@ -128,16 +179,14 @@ class WaterfallController {
         success: true,
         data: {
           calculation: result.calculation,
-          tiers: result.tiers,
+          tiers: result.tiers.map(t => WaterfallCalculationService.formatTierMoney(t)),
           distributions: result.distributions,
           summary: {
-            totalDistributed: result.summary.totalDistributed.toString(),
-            returnOfCapital: result.summary.returnOfCapital.toString(),
-            capitalGains: result.summary.capitalGains.toString(),
-            preferredReturnPaid: result.summary.preferredReturnPaid.toString(),
-            carriedInterestAmount: result.summary.carriedInterestAmount.toString(),
-            lpTotalDistribution: result.summary.lpTotalDistribution.toString(),
-            gpTotalDistribution: result.summary.gpTotalDistribution.toString(),
+            ...WaterfallCalculationService.formatSummaryMoney(result.summary),
+            waterfallType: result.summary.waterfallType,
+            compounding: result.summary.compounding,
+            investmentId: result.summary.investmentId ?? null,
+            clawbackExposure: result.summary.clawbackExposure ?? null,
           },
           validation,
           auditTrailCount: result.auditTrail.length,
@@ -284,15 +333,7 @@ class WaterfallController {
 
       const formattedResults = results.map(result => ({
         calculation: result.calculation,
-        summary: {
-          totalDistributed: result.summary.totalDistributed.toString(),
-          returnOfCapital: result.summary.returnOfCapital.toString(),
-          capitalGains: result.summary.capitalGains.toString(),
-          preferredReturnPaid: result.summary.preferredReturnPaid.toString(),
-          carriedInterestAmount: result.summary.carriedInterestAmount.toString(),
-          lpTotalDistribution: result.summary.lpTotalDistribution.toString(),
-          gpTotalDistribution: result.summary.gpTotalDistribution.toString(),
-        },
+        summary: WaterfallCalculationService.formatSummaryMoney(result.summary),
         tierCount: result.tiers.length,
         distributionEventCount: result.distributions.length,
       }));
@@ -559,7 +600,13 @@ class WaterfallController {
         daysSinceContribution,
         previousPreferredPaid = '0',
         availableAmount,
+        compounding = 'simple',
       } = req.body;
+
+      if (!(COMPOUNDING_TYPES as readonly string[]).includes(compounding)) {
+        res.status(400).json({ error: `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}` });
+        return;
+      }
 
       if (!capitalBase || !annualRate || daysSinceContribution === undefined || !availableAmount) {
         res.status(400).json({
@@ -573,7 +620,8 @@ class WaterfallController {
         new Decimal(annualRate),
         parseInt(daysSinceContribution),
         new Decimal(previousPreferredPaid),
-        new Decimal(availableAmount)
+        new Decimal(availableAmount),
+        compounding
       );
 
       res.json({
@@ -634,6 +682,97 @@ class WaterfallController {
     } catch (error) {
       console.error('Error calculating carried interest:', error);
       sendError(res, error);
+    }
+  };
+
+  /**
+   * Calculate GP clawback / escrow exposure.
+   *
+   * With fundId, contributions, distributions, carry paid, NAV and preferred return are derived
+   * from the fund's records (any of them can be overridden in the body). Without fundId the
+   * caller supplies totalContributions, totalDistributions, carriedInterestPaid and
+   * carriedInterestRate directly.
+   */
+  calculateClawback = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const body = req.body || {};
+      const compounding = body.compounding;
+      if (compounding !== undefined && !(COMPOUNDING_TYPES as readonly string[]).includes(compounding)) {
+        throw new AppError(`Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}`, 400);
+      }
+      const asOfDate = body.asOfDate ? new Date(body.asOfDate) : undefined;
+      if (asOfDate && isNaN(asOfDate.getTime())) {
+        throw new AppError('Invalid asOfDate', 400);
+      }
+      const overrides = {
+        totalContributions: optionalDecimal(body.totalContributions, 'totalContributions'),
+        totalDistributions: optionalDecimal(body.totalDistributions, 'totalDistributions'),
+        carriedInterestPaid: optionalDecimal(body.carriedInterestPaid, 'carriedInterestPaid'),
+        unrealizedValue: optionalDecimal(body.unrealizedValue, 'unrealizedValue'),
+        escrowBalance: optionalDecimal(body.escrowBalance, 'escrowBalance'),
+        escrowPercentage: optionalDecimal(body.escrowPercentage, 'escrowPercentage'),
+        gpTaxRate: optionalDecimal(body.gpTaxRate, 'gpTaxRate'),
+      };
+
+      if (body.fundId !== undefined && body.fundId !== null && body.fundId !== '') {
+        const fundId = Number(body.fundId);
+        if (!Number.isInteger(fundId) || fundId <= 0) throw new AppError('Invalid fundId', 400);
+        const fund = await Fund.findByPk(fundId);
+        if (!fund) throw new AppError(`Fund with ID ${fundId} not found`, 404);
+
+        const exposure = await this.waterfallService.calculateFundClawback(fundId, {
+          asOfDate,
+          compounding,
+          includeUnrealized: body.includeUnrealized !== false,
+          ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined)),
+        });
+        res.json({ success: true, data: { fundId, ...exposure } });
+        return;
+      }
+
+      const missing = ['totalContributions', 'totalDistributions', 'carriedInterestPaid', 'carriedInterestRate']
+        .filter(field => body[field] === undefined || body[field] === null || body[field] === '');
+      if (missing.length > 0) {
+        throw new AppError(`Provide fundId, or: ${missing.join(', ')}`, 400);
+      }
+      const carriedInterestRate = optionalDecimal(body.carriedInterestRate, 'carriedInterestRate')!;
+
+      const result = await this.carriedInterestService.calculateClawback({
+        totalContributions: overrides.totalContributions!,
+        totalDistributions: overrides.totalDistributions!,
+        carriedInterestPaid: overrides.carriedInterestPaid!,
+        carriedInterestRate,
+        preferredReturnAmount: optionalDecimal(body.preferredReturnAmount, 'preferredReturnAmount'),
+        preferredReturnRate: optionalDecimal(body.preferredReturnRate, 'preferredReturnRate'),
+        yearsOutstanding: optionalDecimal(body.yearsOutstanding, 'yearsOutstanding'),
+        compounding,
+        unrealizedValue: overrides.unrealizedValue,
+        includeUnrealized: body.includeUnrealized !== false,
+        escrowBalance: overrides.escrowBalance,
+        escrowPercentage: overrides.escrowPercentage,
+        gpTaxRate: overrides.gpTaxRate,
+      });
+
+      res.json({
+        success: true,
+        data: {
+          clawbackRequired: result.clawbackRequired.toFixed(2),
+          entitledCarriedInterest: result.entitledCarriedInterest.toFixed(2),
+          currentOverdistribution: result.currentOverdistribution.toFixed(2),
+          netCarriedInterest: result.netCarriedInterest.toFixed(2),
+          escrowBalance: result.escrowBalance.toFixed(2),
+          escrowApplied: result.escrowApplied.toFixed(2),
+          gpCashDue: result.gpCashDue.toFixed(2),
+          calculations: result.calculations,
+        },
+      });
+    } catch (error) {
+      if (!(error instanceof AppError) && error instanceof Error && /must be/.test(error.message)) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+      console.error('Error calculating clawback:', error);
+      sendError(res, error, 'Failed to calculate clawback');
     }
   };
 }

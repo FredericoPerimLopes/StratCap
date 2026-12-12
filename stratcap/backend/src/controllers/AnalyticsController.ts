@@ -17,7 +17,8 @@ export class AnalyticsController {
       const { asOfDate, includeUnrealized, benchmarkType } = req.query;
 
       const asOf = asOfDate ? new Date(asOfDate as string) : undefined;
-      const includeUnreal = includeUnrealized === 'true';
+      // Mark-to-market NAV is part of fund performance unless the caller opts out.
+      const includeUnreal = includeUnrealized !== 'false';
 
       // Get performance metrics
       const performanceMetrics = await PerformanceAnalyticsService.calculateFundPerformance(

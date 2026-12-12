@@ -20,6 +20,12 @@ const sendActivityError = (res: Response, error: unknown, fallbackMessage: strin
   if (error instanceof AppError) {
     return res.status(error.statusCode).json({ success: false, error: error.message });
   }
+  if ((error as any)?.name === 'SequelizeUniqueConstraintError') {
+    return res.status(409).json({
+      success: false,
+      error: 'A capital activity with this event number already exists for this fund',
+    });
+  }
   const message = error instanceof Error ? error.message : fallbackMessage;
   const status = /not found/i.test(message) ? 404 : 500;
   return res.status(status).json({ success: false, error: message || fallbackMessage });
@@ -287,11 +293,12 @@ class CapitalActivityController {
         return res.status(404).json({ success: false, error: 'Capital allocation not found' });
       }
 
-      await this.allocationService.updateCapitalAllocationPayment(
+      await this.capitalCallService.recordCapitalCallPayment(
         allocationId,
         paidAmount,
         new Date(paidDate),
-        notes
+        notes,
+        (req as any).user?.id
       );
 
       return res.json({ message: 'Capital allocation payment updated successfully' });

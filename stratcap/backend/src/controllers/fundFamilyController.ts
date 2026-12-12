@@ -3,6 +3,7 @@ import { FundFamily, Fund, User, Commitment, Investment } from '../models';
 import { Decimal } from 'decimal.js';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { assertFundFamilyAccess, getAccessibleFundFamilyIds } from '../middleware/tenantScope';
 import { Op } from 'sequelize';
 
 export class FundFamilyController {
@@ -30,7 +31,13 @@ export class FundFamilyController {
       const offset = (Number(page) - 1) * Number(limit);
 
       const where: any = {};
-      
+
+      // Tenant scope: non-admins assigned to fund families only list those families.
+      const scope = await getAccessibleFundFamilyIds(req.user);
+      if (scope !== null) {
+        where.id = { [Op.in]: scope };
+      }
+
       if (search) {
         where[Op.or] = [
           { name: { [Op.iLike]: `%${search}%` } },
@@ -75,6 +82,7 @@ export class FundFamilyController {
   async getById(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
+      await assertFundFamilyAccess(req.user, id);
 
       const fundFamily = await FundFamily.findByPk(id, {
         include: [
@@ -109,6 +117,7 @@ export class FundFamilyController {
     try {
       const { id } = req.params;
 
+      await assertFundFamilyAccess(req.user, id);
       const fundFamily = await FundFamily.findByPk(id);
       if (!fundFamily) {
         throw new AppError('Fund family not found', 404);
@@ -129,6 +138,7 @@ export class FundFamilyController {
     try {
       const { id } = req.params;
 
+      await assertFundFamilyAccess(req.user, id);
       const fundFamily = await FundFamily.findByPk(id);
       if (!fundFamily) {
         throw new AppError('Fund family not found', 404);
@@ -156,6 +166,7 @@ export class FundFamilyController {
       const { id } = req.params;
       const { userId } = req.body;
 
+      await assertFundFamilyAccess(req.user, id);
       const fundFamily = await FundFamily.findByPk(id);
       if (!fundFamily) {
         throw new AppError('Fund family not found', 404);
@@ -181,6 +192,7 @@ export class FundFamilyController {
     try {
       const { id, userId } = req.params;
 
+      await assertFundFamilyAccess(req.user, id);
       const fundFamily = await FundFamily.findByPk(id);
       if (!fundFamily) {
         throw new AppError('Fund family not found', 404);
@@ -201,6 +213,7 @@ export class FundFamilyController {
     try {
       const { id } = req.params;
 
+      await assertFundFamilyAccess(req.user, id);
       const fundFamily = await FundFamily.findByPk(id);
 
       if (!fundFamily) {

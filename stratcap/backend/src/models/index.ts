@@ -11,6 +11,7 @@ import DistributionAllocation from './DistributionAllocation';
 import NotificationTemplate from './NotificationTemplate';
 import Transaction from './Transaction';
 import Investment from './Investment';
+import InvestmentValuation from './InvestmentValuation';
 import Closing from './Closing';
 import FeeCalculation from './FeeCalculation';
 import FeeCharge from './FeeCharge';
@@ -27,6 +28,8 @@ import GlobalEntity from './GlobalEntity';
 import AuditLog from './AuditLog';
 import NotificationQueue from './NotificationQueue';
 import SystemConfiguration from './SystemConfiguration';
+import WorkflowConfiguration from './WorkflowConfiguration';
+import UserPreference from './UserPreference';
 import { CreditFacility, initCreditFacility } from './CreditFacility';
 import { CreditDrawdown, initCreditDrawdown } from './CreditDrawdown';
 import { CreditPaydown, initCreditPaydown } from './CreditPaydown';
@@ -55,6 +58,8 @@ const models = {
   InvestorEntity,
   InvestorClass,
   SystemConfiguration,
+  WorkflowConfiguration,
+  UserPreference,
   NotificationTemplate,
   Commitment,
   CapitalActivity,
@@ -62,6 +67,7 @@ const models = {
   DistributionAllocation,
   Transaction,
   Investment,
+  InvestmentValuation,
   Closing,
   FeeCalculation,
   FeeCharge,
@@ -117,6 +123,13 @@ BorrowingBase.belongsTo(User, { foreignKey: 'approvedBy', as: 'approvedByUser' }
 UserSession.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 PasswordResetToken.belongsTo(User, { foreignKey: 'userId', as: 'user' });
 
+// Configuration model associations (aliases match the models' declared association fields)
+WorkflowConfiguration.belongsTo(Fund, { foreignKey: 'fundId', as: 'fund' });
+WorkflowConfiguration.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+WorkflowConfiguration.belongsTo(User, { foreignKey: 'lastModifiedBy', as: 'lastModifier' });
+UserPreference.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+User.hasMany(UserPreference, { foreignKey: 'userId', as: 'preferences' });
+
 export {
   sequelize,
   User,
@@ -128,6 +141,7 @@ export {
   CapitalActivity,
   Transaction,
   Investment,
+  InvestmentValuation,
   Closing,
   FeeCalculation,
   FeeCharge,
@@ -144,6 +158,8 @@ export {
   AuditLog,
   NotificationQueue,
   SystemConfiguration,
+  WorkflowConfiguration,
+  UserPreference,
   CreditFacility,
   CreditDrawdown,
   CreditPaydown,

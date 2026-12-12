@@ -6,6 +6,12 @@ import { Decimal } from 'decimal.js';
 import { CreditFacilityService } from './CreditFacilityService';
 import NotificationService from './NotificationService';
 import ApprovalWorkflowService from './ApprovalWorkflowService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { toDecimalRate } from './PreferredReturnService';
+import { AppError } from '../middleware/errorHandler';
+
+export const PAYDOWN_TYPES = ['scheduled', 'voluntary', 'mandatory', 'prepayment'] as const;
+export const PAYDOWN_PAYMENT_METHODS = ['wire', 'ach', 'check', 'internal_transfer'] as const;
 
 export interface PaydownRequest {
   facilityId: string;
@@ -49,6 +55,8 @@ export class PaydownService {
   private notificationService: NotificationService;
   private approvalWorkflowService: ApprovalWorkflowService;
 
+  private generalLedgerService = new GeneralLedgerService();
+
   constructor() {
     this.creditFacilityService = new CreditFacilityService();
     this.notificationService = new NotificationService();
@@ -62,10 +70,14 @@ export class PaydownService {
     request: PaydownRequest,
     transaction?: Transaction
   ): Promise<CreditPaydown> {
+    // Reject malformed input before any query runs, so a bad enum value is a 400
+    // rather than a Postgres error that aborts the caller's transaction.
+    this.assertRequestShape(request);
+
     // Validate the paydown request
     const validation = await this.validatePaydownRequest(request);
     if (!validation.isValid) {
-      throw new Error(`Paydown request validation failed: ${validation.errors.join(', ')}`);
+      throw new AppError(`Paydown request validation failed: ${validation.errors.join(', ')}`, 400);
     }
 
     const facility = await this.creditFacilityService.getFacilityById(request.facilityId);
@@ -177,6 +189,49 @@ export class PaydownService {
   }
 
   /**
+   * Record the outstanding approvals on a pending paydown and move it to 'approved',
+   * so processPaydown can run (e.g. > $1M paydowns that need senior_management sign-off).
+   */
+  async approvePaydown(
+    paydownId: string,
+    approvedBy: string | number,
+    notes?: string,
+    transaction?: Transaction
+  ): Promise<CreditPaydown> {
+    const paydown = await CreditPaydown.findByPk(paydownId, { transaction });
+    if (!paydown) {
+      throw new AppError(`Paydown with ID ${paydownId} not found`, 404);
+    }
+    if (paydown.status === 'approved') {
+      return paydown;
+    }
+    if (!paydown.canApprove()) {
+      throw new AppError(`Paydown cannot be approved in status '${paydown.status}'`, 400);
+    }
+
+    const approvals = paydown.approvals || {};
+    const required: string[] = Array.isArray(approvals.required) ? approvals.required : [];
+    const completed: string[] = Array.isArray(approvals.completed) ? approvals.completed : [];
+    const approvedAt = new Date();
+    const history = Array.isArray(approvals.history) ? approvals.history : [];
+
+    await paydown.update({
+      status: 'approved',
+      approvals: {
+        ...approvals,
+        required,
+        completed: Array.from(new Set([...completed, ...required])),
+        approvedBy: String(approvedBy),
+        approvedAt,
+        notes,
+        history: [...history, { approvedBy: String(approvedBy), approvedAt, approvals: required, notes }],
+      },
+    }, { transaction });
+
+    return paydown;
+  }
+
+  /**
    * Process an approved paydown
    */
   async processPaydown(
@@ -186,7 +241,15 @@ export class PaydownService {
     const paydown = await this.getPaydownById(processing.paydownId);
     
     if (!paydown.canProcess()) {
-      throw new Error('Paydown cannot be processed in current status');
+      const missing = (paydown.approvals?.required || []).filter(
+        (a: string) => !(paydown.approvals?.completed || []).includes(a)
+      );
+      throw new AppError(
+        missing.length > 0 && paydown.status === 'pending'
+          ? `Paydown requires approval (${missing.join(', ')}) before it can be processed`
+          : `Paydown cannot be processed in status '${paydown.status}'`,
+        400
+      );
     }
 
     const actualPaymentDate = processing.actualPaymentDate || new Date();
@@ -208,8 +271,35 @@ export class PaydownService {
       paydownAmount: actualAmount,
     }, { transaction });
 
-    // Send notifications
     const facility = await this.creditFacilityService.getFacilityById(paydown.facilityId);
+
+    // Post the repayment to the GL: Dr Credit Facility Payable (principal) and
+    // Dr Interest and Financing Expense (interest + fees) / Cr Cash. Best effort, in a savepoint.
+    const fundId = Number(facility.fundId);
+    if (Number.isInteger(fundId) && fundId > 0 && new Decimal(actualAmount || 0).gt(0)) {
+      const entry = await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'credit_paydown',
+        fundId,
+        amount: actualAmount,
+        entryDate: actualPaymentDate,
+        reference: processing.paymentReference || `PD-${paydown.id}`,
+        description: `Credit facility paydown processed (${facility.facilityName})`,
+        userId: Number(processing.processedBy) || undefined,
+        sourceId: paydown.id,
+        breakdown: {
+          principal: paydown.principalAmount,
+          interest: paydown.interestAmount,
+          fees: paydown.feesAmount,
+        },
+      }, transaction);
+      if (entry) {
+        await paydown.update({
+          accountingEntries: { ...(paydown.accountingEntries || {}), journalEntryId: entry.id },
+        }, { transaction });
+      }
+    }
+
+    // Send notifications
     await this.notificationService.sendNotification({
       type: 'paydown_processed',
       title: 'Credit Paydown Processed',
@@ -256,6 +346,7 @@ export class PaydownService {
     await this.approvalWorkflowService.cancelWorkflow(paydownId, {
       cancelledBy,
       reason,
+      workflowType: 'credit_paydown',
     });
 
     // Send notifications
@@ -343,7 +434,7 @@ export class PaydownService {
     });
     
     if (!paydown) {
-      throw new Error(`Paydown with ID ${paydownId} not found`);
+      throw new AppError(`Paydown with ID ${paydownId} not found`, 404);
     }
     
     return paydown;
@@ -384,18 +475,20 @@ export class PaydownService {
   ): Promise<PaydownAllocation> {
     // Calculate accrued interest
     const outstanding = facility.getOutstandingBalanceDecimal();
-    const interestRate = facility.getInterestRateDecimal();
-    
+    // Rates may be stored as decimals (0.065) or percents (6.5); normalize once.
+    const annualRate = toDecimalRate(facility.interestRate);
+
     // Simple daily interest calculation (in practice, would be more complex)
-    const dailyRate = interestRate.dividedBy(365).dividedBy(100);
+    const dailyRate = annualRate.dividedBy(365);
     const daysAccrued = this.calculateDaysAccrued(facility, paymentDate);
-    const accruedInterest = outstanding.times(dailyRate).times(daysAccrued);
+    const accruedInterest = Decimal.max(0, outstanding.times(dailyRate).times(daysAccrued))
+      .toDecimalPlaces(2);
 
     // Calculate fees
     let fees = new Decimal(0);
     if (facility.utilizationFeeRate) {
-      const utilizationFee = outstanding.times(facility.getUtilizationFeeRateDecimal().dividedBy(365).dividedBy(100));
-      fees = fees.plus(utilizationFee);
+      const utilizationFee = outstanding.times(toDecimalRate(facility.utilizationFeeRate).dividedBy(365));
+      fees = Decimal.max(0, fees.plus(utilizationFee)).toDecimalPlaces(2);
     }
 
     // Calculate prepayment penalty if applicable
@@ -445,19 +538,57 @@ export class PaydownService {
     }
 
     // Example penalty calculation (varies by facility terms)
-    const penaltyRate = new Decimal(keyTerms.prepaymentPenalty.rate || 0);
+    const penaltyRate = toDecimalRate(keyTerms.prepaymentPenalty.rate || 0);
     const penaltyType = keyTerms.prepaymentPenalty.type || 'percentage';
 
     if (penaltyType === 'percentage') {
-      return principalAmount.times(penaltyRate.dividedBy(100));
+      return principalAmount.times(penaltyRate).toDecimalPlaces(2);
     } else if (penaltyType === 'months_interest') {
-      const interestRate = facility.getInterestRateDecimal();
-      const monthlyRate = interestRate.dividedBy(12).dividedBy(100);
+      const monthlyRate = toDecimalRate(facility.interestRate).dividedBy(12);
       const months = new Decimal(keyTerms.prepaymentPenalty.months || 1);
-      return principalAmount.times(monthlyRate).times(months);
+      return principalAmount.times(monthlyRate).times(months).toDecimalPlaces(2);
     }
 
     return new Decimal(0);
+  }
+
+  /**
+   * Synchronous shape check for a paydown request. Throws a 400 AppError.
+   */
+  private assertRequestShape(request: PaydownRequest): void {
+    const errors: string[] = [];
+    if (!request.facilityId) errors.push('facilityId is required');
+    if (!request.paydownType || !(PAYDOWN_TYPES as readonly string[]).includes(request.paydownType)) {
+      errors.push(`paydownType must be one of: ${PAYDOWN_TYPES.join(', ')}`);
+    }
+    if (!request.paymentMethod || !(PAYDOWN_PAYMENT_METHODS as readonly string[]).includes(request.paymentMethod)) {
+      errors.push(`paymentMethod must be one of: ${PAYDOWN_PAYMENT_METHODS.join(', ')}`);
+    }
+    let amount: Decimal | null = null;
+    try {
+      amount = new Decimal(request.paydownAmount);
+    } catch {
+      amount = null;
+    }
+    if (!amount || !amount.isFinite() || amount.lessThanOrEqualTo(0)) {
+      errors.push('paydownAmount must be a positive number');
+    }
+    if (!(request.paymentDate instanceof Date) || Number.isNaN(request.paymentDate.getTime())) {
+      errors.push('paymentDate must be a valid date');
+    }
+    for (const field of ['principalAmount', 'interestAmount', 'feesAmount'] as const) {
+      const value = request[field];
+      if (value === undefined || value === null || value === '') continue;
+      try {
+        const d = new Decimal(value);
+        if (!d.isFinite() || d.isNegative()) errors.push(`${field} must be a non-negative number`);
+      } catch {
+        errors.push(`${field} must be a non-negative number`);
+      }
+    }
+    if (errors.length > 0) {
+      throw new AppError(`Invalid paydown request: ${errors.join('; ')}`, 400);
+    }
   }
 
   /**
@@ -546,34 +677,44 @@ export class PaydownService {
    * Generate accounting entries for paydown
    */
   private generateAccountingEntries(facility: CreditFacility, allocation: PaydownAllocation): any {
-    return {
-      entries: [
-        {
-          account: 'Cash',
-          debit: allocation.totalPayment,
-          credit: new Decimal(0),
-          description: `Credit facility paydown`,
-        },
-        {
-          account: 'Credit Facility Payable',
-          debit: new Decimal(0),
-          credit: allocation.principal,
-          description: `Principal paydown - ${facility.facilityName}`,
-        },
-        {
-          account: 'Interest Expense',
-          debit: new Decimal(0),
-          credit: allocation.interest,
-          description: `Interest payment - ${facility.facilityName}`,
-        },
-        {
-          account: 'Fee Expense',
-          debit: new Decimal(0),
-          credit: allocation.fees,
-          description: `Fee payment - ${facility.facilityName}`,
-        },
-      ],
-    };
+    // A repayment reduces the liability and expenses interest/fees; cash goes out.
+    const penalty = allocation.prepaymentPenalty || new Decimal(0);
+    const cashOut = allocation.principal.plus(allocation.interest).plus(allocation.fees).plus(penalty);
+    const entries: any[] = [
+      {
+        account: 'Credit Facility Payable',
+        debit: allocation.principal,
+        credit: new Decimal(0),
+        description: `Principal paydown - ${facility.facilityName}`,
+      },
+      {
+        account: 'Interest Expense',
+        debit: allocation.interest,
+        credit: new Decimal(0),
+        description: `Interest payment - ${facility.facilityName}`,
+      },
+      {
+        account: 'Fee Expense',
+        debit: allocation.fees,
+        credit: new Decimal(0),
+        description: `Fee payment - ${facility.facilityName}`,
+      },
+    ];
+    if (penalty.greaterThan(0)) {
+      entries.push({
+        account: 'Prepayment Penalty Expense',
+        debit: penalty,
+        credit: new Decimal(0),
+        description: `Prepayment penalty - ${facility.facilityName}`,
+      });
+    }
+    entries.push({
+      account: 'Cash',
+      debit: new Decimal(0),
+      credit: cashOut,
+      description: `Credit facility paydown`,
+    });
+    return { entries };
   }
 
   /**
@@ -605,7 +746,8 @@ export class PaydownService {
     // This is a simplified calculation
     // In practice, would track last interest payment date
     const lastPaymentDate = new Date(facility.createdAt);
-    return Math.ceil((paymentDate.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24));
+    const days = Math.ceil((paymentDate.getTime() - lastPaymentDate.getTime()) / (1000 * 60 * 60 * 24));
+    return Number.isFinite(days) ? Math.max(0, days) : 0;
   }
 
   /**
