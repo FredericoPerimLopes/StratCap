@@ -2,6 +2,13 @@ import { DataTypes, Model, Optional } from 'sequelize';
 import sequelize from '../db/database';
 import { Decimal } from 'decimal.js';
 
+export const FUND_ASSET_CLASSES = ['private_equity', 'real_estate', 'hedge_fund', 'credit', 'infrastructure', 'multi_strategy'] as const;
+export type FundAssetClass = typeof FUND_ASSET_CLASSES[number];
+export const FUND_LIQUIDITY_STRUCTURES = ['closed_end', 'open_end', 'evergreen', 'interval'] as const;
+export type FundLiquidityStructure = typeof FUND_LIQUIDITY_STRUCTURES[number];
+export const FUND_TAX_STRUCTURES = ['partnership', 'reit', 'corp', 'blocker', 'offshore', 'other'] as const;
+export type FundTaxStructure = typeof FUND_TAX_STRUCTURES[number];
+
 interface FundAttributes {
   id: number;
   fundFamilyId: number;
@@ -21,11 +28,15 @@ interface FundAttributes {
   currency: string;
   status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   settings?: Record<string, any>;
+  assetClass: FundAssetClass;
+  liquidityStructure: FundLiquidityStructure;
+  parentFundId?: number | null;
+  taxStructure?: FundTaxStructure | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
-interface FundCreationAttributes extends Optional<FundAttributes, 'id' | 'status' | 'createdAt' | 'updatedAt'> {}
+interface FundCreationAttributes extends Optional<FundAttributes, 'id' | 'status' | 'assetClass' | 'liquidityStructure' | 'createdAt' | 'updatedAt'> {}
 
 class Fund extends Model<FundAttributes, FundCreationAttributes> implements FundAttributes {
   public id!: number;
@@ -46,6 +57,10 @@ class Fund extends Model<FundAttributes, FundCreationAttributes> implements Fund
   public currency!: string;
   public status!: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   public settings?: Record<string, any>;
+  public assetClass!: FundAssetClass;
+  public liquidityStructure!: FundLiquidityStructure;
+  public parentFundId?: number | null;
+  public taxStructure?: FundTaxStructure | null;
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
 
@@ -54,6 +69,8 @@ class Fund extends Model<FundAttributes, FundCreationAttributes> implements Fund
   public readonly commitments?: any[];
   public readonly investments?: any[];
   public readonly capitalActivities?: any[];
+  public readonly parentFund?: Fund | null;
+  public readonly childFunds?: Fund[];
 
   // Virtual getters for Decimal values
   get targetSizeDecimal(): Decimal {
@@ -85,6 +102,14 @@ class Fund extends Model<FundAttributes, FundCreationAttributes> implements Fund
     Fund.hasMany(models.InvestorClass, {
       foreignKey: 'fundId',
       as: 'investorClasses',
+    });
+    Fund.belongsTo(models.Fund, {
+      foreignKey: 'parentFundId',
+      as: 'parentFund',
+    });
+    Fund.hasMany(models.Fund, {
+      foreignKey: 'parentFundId',
+      as: 'childFunds',
     });
   }
 }
@@ -192,6 +217,28 @@ Fund.init(
       allowNull: true,
       defaultValue: {},
     },
+    assetClass: {
+      type: DataTypes.ENUM(...FUND_ASSET_CLASSES),
+      allowNull: false,
+      defaultValue: 'private_equity',
+    },
+    liquidityStructure: {
+      type: DataTypes.ENUM(...FUND_LIQUIDITY_STRUCTURES),
+      allowNull: false,
+      defaultValue: 'closed_end',
+    },
+    parentFundId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: {
+        model: 'Funds',
+        key: 'id',
+      },
+    },
+    taxStructure: {
+      type: DataTypes.ENUM(...FUND_TAX_STRUCTURES),
+      allowNull: true,
+    },
   },
   {
     sequelize,
@@ -201,6 +248,12 @@ Fund.init(
       {
         unique: true,
         fields: ['fund_family_id', 'code'],
+      },
+      {
+        fields: ['asset_class'],
+      },
+      {
+        fields: ['parent_fund_id'],
       },
     ],
   }

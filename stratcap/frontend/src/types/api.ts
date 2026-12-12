@@ -32,8 +32,27 @@ export interface Fund {
   currency: string;
   status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   settings?: Record<string, any>;
+  assetClass?: FundAssetClass;
+  liquidityStructure?: FundLiquidityStructure;
+  parentFundId?: number | null;
+  taxStructure?: FundTaxStructure | null;
+  parentFund?: FundParentSummary | null;
+  childFunds?: FundParentSummary[];
   createdAt?: Date | string;
   updatedAt?: Date | string;
+}
+
+export type FundAssetClass = 'private_equity' | 'real_estate' | 'hedge_fund' | 'credit' | 'infrastructure' | 'multi_strategy';
+export type FundLiquidityStructure = 'closed_end' | 'open_end' | 'evergreen' | 'interval';
+export type FundTaxStructure = 'partnership' | 'reit' | 'corp' | 'blocker' | 'offshore' | 'other';
+
+/** The parent fund as GET /funds and GET /funds/:id include it. */
+export interface FundParentSummary {
+  id: number;
+  name: string;
+  code: string;
+  assetClass?: FundAssetClass;
+  liquidityStructure?: FundLiquidityStructure;
 }
 
 // Investor interfaces

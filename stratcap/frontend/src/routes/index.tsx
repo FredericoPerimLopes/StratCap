@@ -80,6 +80,10 @@ import JournalEntriesHistory from '../components/GeneralLedger/JournalEntriesHis
 // Portfolio Investments
 import InvestmentsPage from '../pages/investments/InvestmentsPage';
 
+// Multi-Strategy Operations
+import RealEstatePage from '../pages/real-estate/RealEstatePage';
+import HedgeFundPage from '../pages/hedge-funds/HedgeFundPage';
+
 // Documents
 import DocumentsPage from '../components/Documents/DocumentsPage';
 
@@ -196,6 +200,10 @@ const AppRoutes: React.FC = () => {
 
           {/* Portfolio Investments & Valuations */}
           <Route path="investments" element={<InvestmentsPage />} />
+
+          {/* Multi-Strategy Operations */}
+          <Route path="real-estate" element={<RealEstatePage />} />
+          <Route path="hedge-funds" element={<HedgeFundPage />} />
 
           {/* Commitments */}
           <Route path="commitments" element={<CommitmentsPage />} />

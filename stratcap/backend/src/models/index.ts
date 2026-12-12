@@ -41,6 +41,12 @@ import { PasswordResetToken, initPasswordResetToken } from './PasswordResetToken
 import GLAccount from './GLAccount';
 import GLAccountMapping from './GLAccountMapping';
 import { JournalEntry, JournalEntryLineItem } from './JournalEntry';
+import RealEstateProperty from './RealEstateProperty';
+import PropertyDebt from './PropertyDebt';
+import HedgeShareClass from './HedgeShareClass';
+import NavValuation from './NavValuation';
+import SubscriptionRedemption from './SubscriptionRedemption';
+import InvestorHighWaterMark from './InvestorHighWaterMark';
 
 // These models export an init function instead of initializing on import.
 initCreditFacility(sequelize);
@@ -94,6 +100,12 @@ const models = {
   GLAccountMapping,
   JournalEntry,
   JournalEntryLineItem,
+  RealEstateProperty,
+  PropertyDebt,
+  HedgeShareClass,
+  NavValuation,
+  SubscriptionRedemption,
+  InvestorHighWaterMark,
 };
 
 // Initialize associations
@@ -171,6 +183,12 @@ export {
   GLAccountMapping,
   JournalEntry,
   JournalEntryLineItem,
+  RealEstateProperty,
+  PropertyDebt,
+  HedgeShareClass,
+  NavValuation,
+  SubscriptionRedemption,
+  InvestorHighWaterMark,
 };
 
 export default models;

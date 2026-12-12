@@ -32,6 +32,8 @@ import closingRoutes from './routes/closing';
 import investorTransferRoutes from './routes/investorTransfer';
 import investmentRoutes from './routes/investment';
 import configurationRoutes from './routes/configuration';
+import realEstateRoutes from './routes/realEstate';
+import hedgeFundRoutes from './routes/hedgeFund';
 
 const app: Application = express();
 
@@ -116,6 +118,8 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/global-entities', globalEntityRoutes);
 app.use('/api/investments', protect, investmentRoutes);
 app.use('/api/configuration', configurationRoutes);
+app.use('/api/real-estate', protect, realEstateRoutes);
+app.use('/api/hedge-funds', protect, hedgeFundRoutes);
 
 // Error handling
 app.use(notFound);

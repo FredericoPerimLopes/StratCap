@@ -47,6 +47,8 @@ import {
   clearError
 } from '../../store/slices/fundSlice';
 import { toNumber } from '../../utils/apiData';
+import { ASSET_CLASSES, ASSET_CLASS_LABELS, fundAssetClass } from '../../utils/strategy';
+import { StrategyChips } from '../../components/MultiStrategy/StrategyWidgets';
 
 // interface FundFormData {
 //   fundFamilyId?: number;
@@ -69,6 +71,7 @@ const FundsPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [filterAssetClass, setFilterAssetClass] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState<number | null>(null);
   // const [showCreateModal, setShowCreateModal] = useState(false);
   // const [formData, setFormData] = useState<FundFormData>({
@@ -131,8 +134,9 @@ const FundsPage: React.FC = () => {
                          (fund.code?.toLowerCase() || '').includes(searchTerm.toLowerCase());
     const matchesType = !filterType || fund.type === filterType;
     const matchesStatus = !filterStatus || fund.status === filterStatus;
-    
-    return matchesSearch && matchesType && matchesStatus;
+    const matchesAssetClass = !filterAssetClass || fundAssetClass(fund) === filterAssetClass;
+
+    return matchesSearch && matchesType && matchesStatus && matchesAssetClass;
   });
   
 
@@ -214,7 +218,7 @@ const FundsPage: React.FC = () => {
       {/* Filters */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(4, 1fr)' }, gap: 3, alignItems: 'center' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(5, 1fr)' }, gap: 3, alignItems: 'center' }}>
             <Box>
               <TextField
                 fullWidth
@@ -244,6 +248,21 @@ const FundsPage: React.FC = () => {
                   <MenuItem value="feeder">Feeder</MenuItem>
                   <MenuItem value="parallel">Parallel</MenuItem>
                   <MenuItem value="subsidiary">Subsidiary</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
+            <Box>
+              <FormControl fullWidth size="small">
+                <InputLabel>Strategy</InputLabel>
+                <Select
+                  value={filterAssetClass}
+                  label="Strategy"
+                  onChange={(e) => setFilterAssetClass(e.target.value)}
+                >
+                  <MenuItem value="">All Strategies</MenuItem>
+                  {ASSET_CLASSES.map((value) => (
+                    <MenuItem key={value} value={value}>{ASSET_CLASS_LABELS[value]}</MenuItem>
+                  ))}
                 </Select>
               </FormControl>
             </Box>
@@ -280,6 +299,7 @@ const FundsPage: React.FC = () => {
             <TableRow>
               <TableCell>Fund</TableCell>
               <TableCell>Type</TableCell>
+              <TableCell>Strategy</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Vintage</TableCell>
               <TableCell>Target Size</TableCell>
@@ -291,13 +311,13 @@ const FundsPage: React.FC = () => {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                   <CircularProgress />
                 </TableCell>
               </TableRow>
             ) : filteredFunds.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                   <Typography color="text.secondary">No funds found</Typography>
                 </TableCell>
               </TableRow>
@@ -314,6 +334,11 @@ const FundsPage: React.FC = () => {
                         <Typography variant="body2" color="text.secondary">
                           {fund.code || 'No Code'}
                         </Typography>
+                        {fund.parentFund && (
+                          <Typography variant="caption" color="text.secondary">
+                            Parent: {fund.parentFund.name}
+                          </Typography>
+                        )}
                       </Box>
                     </Box>
                   </TableCell>
@@ -324,6 +349,9 @@ const FundsPage: React.FC = () => {
                       color="primary" 
                       variant="outlined"
                     />
+                  </TableCell>
+                  <TableCell>
+                    <StrategyChips fund={fund} />
                   </TableCell>
                   <TableCell>
                     <Chip 

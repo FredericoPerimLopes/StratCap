@@ -11,6 +11,19 @@ import {
   rateToPercent,
 } from '../../utils/apiData';
 import { formatDateForInput } from '../../utils/validation';
+import {
+  ASSET_CLASSES,
+  ASSET_CLASS_LABELS,
+  LIQUIDITY_STRUCTURES,
+  LIQUIDITY_LABELS,
+  TAX_STRUCTURES,
+  TAX_STRUCTURE_LABELS,
+  AssetClass,
+  LiquidityStructure,
+  fundAssetClass,
+  fundLiquidity,
+  assetClassLabel,
+} from '../../utils/strategy';
 
 interface FundFormProps {
   fund?: Fund;
@@ -36,6 +49,10 @@ interface FundFormState {
   currency: string;
   status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   settings: Record<string, any>;
+  assetClass: AssetClass;
+  liquidityStructure: LiquidityStructure;
+  taxStructure: string; // '' = not set
+  parentFundId: string; // '' = standalone fund
 }
 
 const EMPTY_FORM: FundFormState = {
@@ -56,6 +73,10 @@ const EMPTY_FORM: FundFormState = {
   currency: 'USD',
   status: 'fundraising',
   settings: {},
+  assetClass: 'private_equity',
+  liquidityStructure: 'closed_end',
+  taxStructure: '',
+  parentFundId: '',
 };
 
 const fundToForm = (fund: any): FundFormState => ({
@@ -76,6 +97,10 @@ const fundToForm = (fund: any): FundFormState => ({
   currency: fund.currency || 'USD',
   status: fund.status || 'fundraising',
   settings: fund.settings && typeof fund.settings === 'object' ? fund.settings : {},
+  assetClass: fundAssetClass(fund),
+  liquidityStructure: fundLiquidity(fund),
+  taxStructure: fund.taxStructure || '',
+  parentFundId: fund.parentFundId ? String(fund.parentFundId) : '',
 });
 
 const isAmount = (v: string) => /^\d+(\.\d+)?$/.test(v.replace(/,/g, '').trim());
@@ -94,6 +119,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
 
   const [formData, setFormData] = useState<FundFormState>(fund ? fundToForm(fund) : EMPTY_FORM);
   const [fundFamilies, setFundFamilies] = useState<any[]>([]);
+  const [parentCandidates, setParentCandidates] = useState<any[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(false);
   const [loadingFund, setLoadingFund] = useState(Boolean(!fund && routeId));
@@ -112,6 +138,16 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
       })
       .catch(() => setFundFamilies([]));
   }, []);
+
+  useEffect(() => {
+    fundAPI
+      .getAll({ limit: 100 })
+      .then((res) => setParentCandidates(asList(res?.data)))
+      .catch(() => setParentCandidates([]));
+  }, []);
+
+  // A fund cannot be its own parent.
+  const parentOptions = parentCandidates.filter((f) => f && f.id !== fundId);
 
   useEffect(() => {
     if (fund) {
@@ -198,7 +234,14 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
       extensionLength: Number(formData.extensionLength) || 0,
       currency: formData.currency,
       settings: formData.settings || {},
+      assetClass: formData.assetClass,
+      liquidityStructure: formData.liquidityStructure,
     };
+    // On create, leave unset optional links out; on edit, send null so a cleared value is saved.
+    if (formData.parentFundId) payload.parentFundId = Number(formData.parentFundId);
+    else if (isEdit) payload.parentFundId = null;
+    if (formData.taxStructure) payload.taxStructure = formData.taxStructure;
+    else if (isEdit) payload.taxStructure = null;
     if (formData.hardCap.trim()) payload.hardCap = cleanAmount(formData.hardCap);
     if (formData.investmentPeriodEnd) payload.investmentPeriodEnd = formData.investmentPeriodEnd;
     if (formData.termEnd) payload.termEnd = formData.termEnd;
@@ -320,6 +363,52 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
                 ))}
               </select>
               {errors.currency && <p className="mt-1 text-sm text-red-600">{errors.currency}</p>}
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-gray-50 p-4 rounded-lg">
+          <h3 className="text-lg font-medium text-gray-900 mb-4">Strategy &amp; Structure</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="assetClass" className="block text-sm font-medium text-gray-700 mb-1">Asset Class</label>
+              <select id="assetClass" name="assetClass" value={formData.assetClass} onChange={handleChange} className={inputClass()}>
+                {ASSET_CLASSES.map((value) => (
+                  <option key={value} value={value}>{ASSET_CLASS_LABELS[value]}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="liquidityStructure" className="block text-sm font-medium text-gray-700 mb-1">Liquidity Structure</label>
+              <select id="liquidityStructure" name="liquidityStructure" value={formData.liquidityStructure} onChange={handleChange} className={inputClass()}>
+                {LIQUIDITY_STRUCTURES.map((value) => (
+                  <option key={value} value={value}>{LIQUIDITY_LABELS[value]}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="taxStructure" className="block text-sm font-medium text-gray-700 mb-1">Tax Structure</label>
+              <select id="taxStructure" name="taxStructure" value={formData.taxStructure} onChange={handleChange} className={inputClass()}>
+                <option value="">Not specified</option>
+                {TAX_STRUCTURES.map((value) => (
+                  <option key={value} value={value}>{TAX_STRUCTURE_LABELS[value]}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="parentFundId" className="block text-sm font-medium text-gray-700 mb-1">Parent / Master Fund</label>
+              <select id="parentFundId" name="parentFundId" value={formData.parentFundId} onChange={handleChange} className={inputClass()}>
+                <option value="">None (standalone vehicle)</option>
+                {parentOptions.map((f) => (
+                  <option key={f.id} value={String(f.id)}>
+                    {f.name}{f.code ? ` (${f.code})` : ''} · {assetClassLabel(f.assetClass)}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-sm text-gray-500">Link feeders, parallels, blockers or SPVs to their master fund.</p>
             </div>
           </div>
         </div>

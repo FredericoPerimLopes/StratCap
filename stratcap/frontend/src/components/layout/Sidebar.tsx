@@ -43,7 +43,9 @@ import {
   ReceiptLong as TransactionsIcon,
   ShowChart as InvestmentsIcon,
   ListAlt as JournalEntriesIcon,
-  Balance as TrialBalanceIcon
+  Balance as TrialBalanceIcon,
+  Apartment as RealEstateIcon,
+  CandlestickChart as HedgeFundIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -68,6 +70,8 @@ const navigation: NavigationItem[] = [
       { name: 'Funds', href: '/funds', icon: FundsIcon },
       { name: 'Fund Families', href: '/fund-families', icon: FundFamiliesIcon },
       { name: 'Investments', href: '/investments', icon: InvestmentsIcon },
+      { name: 'Real Estate', href: '/real-estate', icon: RealEstateIcon },
+      { name: 'Hedge Funds', href: '/hedge-funds', icon: HedgeFundIcon },
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },

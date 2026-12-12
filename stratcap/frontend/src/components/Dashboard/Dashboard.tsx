@@ -15,6 +15,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  LinearProgress,
 } from '@mui/material';
 import {
   Refresh as RefreshIcon,
@@ -24,6 +25,7 @@ import { format } from 'date-fns';
 import { fundAPI, investorAPI, capitalActivityAPI, commitmentAPI, reportAPI } from '../../services/api';
 import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
 import { apiErrorMessage, asList, asRecord, formatDateShort, toNumber } from '../../utils/apiData';
+import { ASSET_CLASSES, ASSET_CLASS_COLORS, AssetClass, assetClassLabel, fundAssetClass } from '../../utils/strategy';
 
 interface DashboardMetrics {
   totalTargetSize: number;
@@ -49,6 +51,25 @@ interface RecentTransaction {
   investor?: string;
 }
 
+interface StrategySlice {
+  assetClass: AssetClass;
+  fundCount: number;
+  targetSize: number;
+  share: number; // of total target size, 0..1
+}
+
+/** Group funds by asset class; only classes that have funds appear. */
+const buildStrategyBreakdown = (funds: any[]): StrategySlice[] => {
+  const total = funds.reduce((sum, f) => sum + toNumber(f.targetSize), 0);
+  return ASSET_CLASSES.map((assetClass) => {
+    const inClass = funds.filter((f) => fundAssetClass(f) === assetClass);
+    const targetSize = inClass.reduce((sum, f) => sum + toNumber(f.targetSize), 0);
+    return { assetClass, fundCount: inClass.length, targetSize, share: total > 0 ? targetSize / total : 0 };
+  })
+    .filter((slice) => slice.fundCount > 0)
+    .sort((a, b) => b.targetSize - a.targetSize || b.fundCount - a.fundCount);
+};
+
 const ACTIVE_FUND_STATUSES = new Set(['fundraising', 'investing', 'harvesting']);
 
 const formatCompact = (value: number): string => {
@@ -65,6 +86,7 @@ const Dashboard: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [recent, setRecent] = useState<RecentTransaction[]>([]);
+  const [strategies, setStrategies] = useState<StrategySlice[]>([]);
   const [lastRefresh, setLastRefresh] = useState(new Date());
 
   const fetchDashboardData = useCallback(async () => {
@@ -134,6 +156,7 @@ const Dashboard: React.FC = () => {
         ytdCapitalCalls,
         pendingActivities,
       });
+      setStrategies(buildStrategyBreakdown(funds));
       setRecent(Array.isArray(report?.recentActivity?.transactions) ? report.recentActivity.transactions : []);
       setLastRefresh(new Date());
     } catch (err: any) {
@@ -271,6 +294,53 @@ const Dashboard: React.FC = () => {
               </Box>
             </Paper>
           </Box>
+
+          <Paper sx={{ p: 3, mb: 3 }}>
+            <Typography variant="h6" gutterBottom>
+              Portfolio by Strategy
+            </Typography>
+            {strategies.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No funds yet. Funds appear here grouped by asset class once created.
+              </Typography>
+            ) : (
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Strategy</TableCell>
+                    <TableCell align="right">Funds</TableCell>
+                    <TableCell align="right">Target Size</TableCell>
+                    <TableCell sx={{ width: '35%' }}>Share of Target Size</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {strategies.map((slice) => (
+                    <TableRow key={slice.assetClass}>
+                      <TableCell>
+                        <Chip size="small" label={assetClassLabel(slice.assetClass)} color={ASSET_CLASS_COLORS[slice.assetClass]} />
+                      </TableCell>
+                      <TableCell align="right">{slice.fundCount}</TableCell>
+                      <TableCell align="right">{formatCompact(slice.targetSize)}</TableCell>
+                      <TableCell>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <LinearProgress
+                            variant="determinate"
+                            value={slice.share * 100}
+                            color={ASSET_CLASS_COLORS[slice.assetClass]}
+                            sx={{ flex: 1, height: 8, borderRadius: 4 }}
+                            aria-label={`${assetClassLabel(slice.assetClass)} share of target size`}
+                          />
+                          <Typography variant="body2" sx={{ minWidth: 48, textAlign: 'right' }}>
+                            {(slice.share * 100).toFixed(1)}%
+                          </Typography>
+                        </Box>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </Paper>
 
           <Paper sx={{ p: 3 }}>
             <Typography variant="h6" gutterBottom>

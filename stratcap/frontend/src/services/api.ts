@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
 import { store } from '../store/store';
 import { clearCredentials, refreshTokens } from '../store/slices/authSlice';
+import type { FundAssetClass, FundLiquidityStructure } from '../types/api';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -173,8 +174,25 @@ export const fundFamilyAPI = {
 };
 
 // Fund API
+export type {
+  Fund,
+  FundAssetClass,
+  FundLiquidityStructure,
+  FundTaxStructure,
+  FundParentSummary,
+} from '../types/api';
+
+export interface FundListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  fundFamilyId?: number;
+  assetClass?: FundAssetClass;
+  liquidityStructure?: FundLiquidityStructure;
+}
+
 export const fundAPI = {
-  getAll: (params?: { page?: number; limit?: number; search?: string; fundFamilyId?: number }) =>
+  getAll: (params?: FundListParams) =>
     api.get<APIResponse<any[]>>('/funds', { params }),
 
   getById: (id: number) => api.get<APIResponse<any>>(`/funds/${id}`),
@@ -1053,6 +1071,84 @@ export const investmentAPI = {
     api.post<APIResponse<any>>(`/investments/${id}/valuations`, data),
 
   getValuations: (id: number) => api.get<APIResponse<any>>(`/investments/${id}/valuations`),
+};
+
+// Real Estate API (properties/SPVs, property debt, promote waterfall, RE fees)
+export type PropertyDebtLoanType = 'senior_mortgage' | 'construction' | 'mezzanine' | 'bridge' | 'preferred_equity';
+export type RealEstateFeeType = 'acquisition' | 'asset_management' | 'development' | 'disposition';
+
+export interface PropertyDrawPayload {
+  drawAmount: string;
+  drawDate?: string;
+  description?: string;
+  capexCategory?: string;
+}
+
+export const realEstateAPI = {
+  getProperties: (fundId?: number) =>
+    api.get<APIResponse<any[]>>('/real-estate/properties', { params: { fundId } }),
+
+  getProperty: (id: number) => api.get<APIResponse<any>>(`/real-estate/properties/${id}`),
+
+  createProperty: (data: any) => api.post<APIResponse<any>>('/real-estate/properties', data),
+
+  updateProperty: (id: number, data: any) => api.patch<APIResponse<any>>(`/real-estate/properties/${id}`, data),
+
+  deleteProperty: (id: number) => api.delete<APIResponse>(`/real-estate/properties/${id}`),
+
+  getPropertyDebt: (propertyId: number) =>
+    api.get<APIResponse<any[]>>(`/real-estate/properties/${propertyId}/debt`),
+
+  createPropertyDebt: (propertyId: number, data: any) =>
+    api.post<APIResponse<any>>(`/real-estate/properties/${propertyId}/debt`, data),
+
+  drawDebt: (debtId: number, data: PropertyDrawPayload) =>
+    api.post<APIResponse<any>>(`/real-estate/debt/${debtId}/draw`, data),
+
+  getFundSummary: (fundId: number) => api.get<APIResponse<any>>(`/real-estate/funds/${fundId}/summary`),
+
+  calculateFee: (data: any) => api.post<APIResponse<any>>('/real-estate/fees/calculate', data),
+
+  calculatePromoteWaterfall: (data: any) =>
+    api.post<APIResponse<any>>('/real-estate/promote-waterfall/calculate', data),
+};
+
+// Hedge Fund API (share classes, NAV, subscriptions/redemptions, HWM & crystallization, analytics)
+export type HedgeOrderType = 'subscription' | 'redemption' | 'side_pocket_transfer';
+
+export interface CrystallizePayload {
+  shareClassId: number;
+  crystallizationDate: string;
+  navPerShare?: string;
+}
+
+export const hedgeFundAPI = {
+  getShareClasses: (fundId: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/share-classes`),
+
+  createShareClass: (fundId: number, data: any) =>
+    api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/share-classes`, data),
+
+  updateShareClass: (id: number, data: any) => api.patch<APIResponse<any>>(`/hedge-funds/share-classes/${id}`, data),
+
+  getNavValuations: (fundId: number, shareClassId?: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/nav`, { params: { shareClassId } }),
+
+  strikeNav: (fundId: number, data: any) => api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/nav/strike`, data),
+
+  getOrders: (fundId: number, params?: any) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/orders`, { params }),
+
+  submitOrder: (fundId: number, data: any) => api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/orders`, data),
+
+  getHighWaterMarks: (fundId: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/high-water-marks`),
+
+  crystallize: (fundId: number, data: CrystallizePayload) =>
+    api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/crystallize`, data),
+
+  getAnalytics: (fundId: number, shareClassId?: number) =>
+    api.get<APIResponse<any>>(`/hedge-funds/funds/${fundId}/analytics`, { params: { shareClassId } }),
 };
 
 // Configuration API

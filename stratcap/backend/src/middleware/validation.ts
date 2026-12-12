@@ -148,6 +148,18 @@ const fiscalYearEnd = () =>
 
 const id = () => Joi.number().integer().positive();
 
+const FUND_ASSET_CLASSES = ['private_equity', 'real_estate', 'hedge_fund', 'credit', 'infrastructure', 'multi_strategy'];
+const FUND_LIQUIDITY_STRUCTURES = ['closed_end', 'open_end', 'evergreen', 'interval'];
+const FUND_TAX_STRUCTURES = ['partnership', 'reit', 'corp', 'blocker', 'offshore', 'other'];
+
+/** Optional multi-strategy fields shared by createFund and updateFund. */
+const fundStrategyFields = () => ({
+  assetClass: Joi.string().valid(...FUND_ASSET_CLASSES),
+  liquidityStructure: Joi.string().valid(...FUND_LIQUIDITY_STRUCTURES),
+  parentFundId: nullable(id()),
+  taxStructure: nullable(Joi.string().valid(...FUND_TAX_STRUCTURES)),
+});
+
 // Common validation schemas
 export const schemas = {
   // Auth schemas
@@ -240,6 +252,7 @@ export const schemas = {
     currency: currency().default('USD'),
     status: Joi.string().valid('fundraising', 'investing', 'harvesting', 'closed'),
     settings: Joi.object(),
+    ...fundStrategyFields(),
   }),
 
   // Investor schemas
@@ -358,6 +371,7 @@ export const schemas = {
     currency: currency(),
     status: Joi.string().valid('fundraising', 'investing', 'harvesting', 'closed'),
     settings: Joi.object(),
+    ...fundStrategyFields(),
   }),
 
   updateInvestor: Joi.object({

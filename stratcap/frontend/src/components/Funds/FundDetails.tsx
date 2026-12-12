@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import {
@@ -34,6 +34,10 @@ import {
   clearCurrentFund,
   clearError
 } from '../../store/slices/fundSlice';
+import { fundAPI } from '../../services/api';
+import { asList } from '../../utils/apiData';
+import { assetClassLabel, liquidityLabel, taxStructureLabel } from '../../utils/strategy';
+import { StrategyChips } from '../MultiStrategy/StrategyWidgets';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -67,6 +71,7 @@ const FundDetails: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const { currentFund, isLoading, error } = useSelector((state: RootState) => state.fund);
   const [tabValue, setTabValue] = React.useState(0);
+  const [childFunds, setChildFunds] = useState<any[]>([]);
 
   useEffect(() => {
     if (id) {
@@ -78,6 +83,24 @@ const FundDetails: React.FC = () => {
       dispatch(clearError());
     };
   }, [dispatch, id]);
+
+  // Child vehicles (feeders, parallels, blockers, SPVs) are the funds whose parentFundId is this fund.
+  useEffect(() => {
+    if (!id) return;
+    const fundId = Number(id);
+    let cancelled = false;
+    fundAPI
+      .getAll({ limit: 100 })
+      .then((res) => {
+        if (!cancelled) setChildFunds(asList(res?.data).filter((f: any) => Number(f.parentFundId) === fundId));
+      })
+      .catch(() => {
+        if (!cancelled) setChildFunds([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
 
   const handleBack = () => {
     navigate('/funds');
@@ -162,6 +185,9 @@ const FundDetails: React.FC = () => {
               <Typography variant="h6" color="text.secondary">
                 {currentFund.code}
               </Typography>
+              <Box sx={{ mt: 1 }}>
+                <StrategyChips fund={currentFund} />
+              </Box>
             </Box>
           </Box>
         </Box>
@@ -295,6 +321,32 @@ const FundDetails: React.FC = () => {
                     <TableCell><strong>Currency</strong></TableCell>
                     <TableCell>{currentFund.currency}</TableCell>
                   </TableRow>
+                  <TableRow>
+                    <TableCell><strong>Asset Class</strong></TableCell>
+                    <TableCell>{assetClassLabel(currentFund.assetClass)}</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell><strong>Liquidity Structure</strong></TableCell>
+                    <TableCell>{liquidityLabel(currentFund.liquidityStructure)}</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell><strong>Tax Structure</strong></TableCell>
+                    <TableCell>{taxStructureLabel(currentFund.taxStructure)}</TableCell>
+                  </TableRow>
+                  <TableRow>
+                    <TableCell><strong>Parent Fund</strong></TableCell>
+                    <TableCell>
+                      {currentFund.parentFund ? (
+                        <Link to={`/funds/${currentFund.parentFund.id}`}>
+                          {currentFund.parentFund.name} ({currentFund.parentFund.code})
+                        </Link>
+                      ) : currentFund.parentFundId ? (
+                        <Link to={`/funds/${currentFund.parentFundId}`}>Fund #{currentFund.parentFundId}</Link>
+                      ) : (
+                        'None (standalone vehicle)'
+                      )}
+                    </TableCell>
+                  </TableRow>
                 </TableBody>
               </Table>
             </Box>
@@ -333,6 +385,31 @@ const FundDetails: React.FC = () => {
                 </TableBody>
               </Table>
             </Box>
+          </Box>
+
+          <Box sx={{ mt: 4 }}>
+            <Typography variant="h6" sx={{ mb: 2 }}>Child Vehicles</Typography>
+            {childFunds.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No feeder, parallel or SPV vehicles are linked to this fund.
+              </Typography>
+            ) : (
+              <Table size="small">
+                <TableBody>
+                  {childFunds.map((child) => (
+                    <TableRow key={child.id}>
+                      <TableCell>
+                        <Link to={`/funds/${child.id}`}>{child.name}</Link> ({child.code})
+                      </TableCell>
+                      <TableCell>{child.type}</TableCell>
+                      <TableCell>
+                        <StrategyChips fund={child} />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </Box>
         </TabPanel>
 
