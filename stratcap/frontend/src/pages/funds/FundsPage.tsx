@@ -46,6 +46,7 @@ import {
   deleteFund,
   clearError
 } from '../../store/slices/fundSlice';
+import { toNumber } from '../../utils/apiData';
 
 // interface FundFormData {
 //   fundFamilyId?: number;
@@ -135,15 +136,21 @@ const FundsPage: React.FC = () => {
   });
   
 
-  const formatCurrency = (amount: string | number) => {
-    const num = typeof amount === 'string' ? parseFloat(amount) : amount;
-    if (isNaN(num)) return '$0';
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(num);
+  // Same whole-unit format as Fund Details, in the fund's own currency (EUR funds show €150,000,000).
+  const formatCurrency = (amount: string | number | null | undefined, currency?: string) => {
+    const amountValue = toNumber(amount);
+    const format = (code: string) =>
+      new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0
+      }).format(amountValue);
+    try {
+      return format(currency || 'USD');
+    } catch {
+      return format('USD');
+    }
   };
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'info' | 'default' => {
@@ -326,7 +333,7 @@ const FundsPage: React.FC = () => {
                     />
                   </TableCell>
                   <TableCell>{fund.vintage || 'N/A'}</TableCell>
-                  <TableCell>{formatCurrency(fund.targetSize || 0)}</TableCell>
+                  <TableCell>{formatCurrency(fund.targetSize, (fund as any).currency)}</TableCell>
                   <TableCell>{fund.managementFeeRate ? (parseFloat(fund.managementFeeRate) * 100).toFixed(1) + '%' : 'N/A'}</TableCell>
                   <TableCell>{fund.carriedInterestRate ? (parseFloat(fund.carriedInterestRate) * 100).toFixed(1) + '%' : 'N/A'}</TableCell>
                   <TableCell align="right">

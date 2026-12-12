@@ -2,6 +2,14 @@ import {
   Fund,
   Commitment
 } from '../models';
+import { AppError } from '../middleware/errorHandler';
+
+const DEFAULT_SIMULATIONS = 1000;
+const MAX_SIMULATIONS = 10000;
+const DEFAULT_CONFIDENCE_INTERVALS = [5, 25, 75, 95];
+const DEFAULT_PROJECTION_SEED = 42;
+
+type Rng = () => number;
 
 interface ScenarioAssumptions {
   deploymentSchedule?: {
@@ -101,42 +109,36 @@ export class HypotheticalScenarioService {
     scenarioName: string,
     assumptions: ScenarioAssumptions
   ): Promise<ScenarioResult> {
-    const fund = await Fund.findByPk(fundId);
-    if (!fund) {
-      throw new Error('Fund not found');
-    }
+    const normalized = this.normalizeAssumptions(assumptions);
+    const totalCommitments = await this.loadTotalCommitments(fundId);
+    return this.buildScenario(fundId, scenarioName, normalized, totalCommitments);
+  }
 
-    const commitments = await Commitment.findAll({
-      where: { fundId, status: 'active' }
-    });
-
-    const totalCommitments = commitments.reduce((sum, c) => 
-      sum + parseFloat(c.commitmentAmount), 0
-    );
-
-    // Generate scenario ID
+  /**
+   * Build a full scenario (projection, risk, sensitivity) from already-loaded inputs.
+   * Risk and sensitivity use lightweight projections only, so nothing here recurses.
+   */
+  private buildScenario(
+    fundId: string,
+    scenarioName: string,
+    assumptions: ScenarioAssumptions,
+    totalCommitments: number
+  ): ScenarioResult {
     const scenarioId = this.generateScenarioId(fundId, scenarioName);
 
-    // Project cash flows based on assumptions
-    const cashFlowProjections = await this.projectCashFlows(
-      fundId,
+    const { cashFlowProjections, projectedMetrics } = this.projectScenario(
       totalCommitments,
-      assumptions
-    );
-
-    // Calculate projected metrics
-    const projectedMetrics = this.calculateProjectedMetrics(cashFlowProjections);
-
-    // Perform risk analysis
-    const riskMetrics = await this.performRiskAnalysis(
-      fundId,
       assumptions,
-      { simulations: 1000, confidenceIntervals: [5, 25, 75, 95] }
+      this.createRng(DEFAULT_PROJECTION_SEED)
     );
 
-    // Perform sensitivity analysis
-    const sensitivityAnalysis = await this.performSensitivityAnalysis(
-      fundId,
+    const riskMetrics = this.performRiskAnalysis(totalCommitments, assumptions, {
+      simulations: DEFAULT_SIMULATIONS,
+      confidenceIntervals: DEFAULT_CONFIDENCE_INTERVALS,
+    });
+
+    const sensitivityAnalysis = this.performSensitivityAnalysis(
+      totalCommitments,
       assumptions,
       projectedMetrics
     );
@@ -224,7 +226,7 @@ export class HypotheticalScenarioService {
   async runMonteCarloSimulation(
     fundId: string,
     baseAssumptions: ScenarioAssumptions,
-    parameters: MonteCarloParameters
+    parameters: Partial<MonteCarloParameters> = {}
   ): Promise<{
     results: Array<{
       simulation: number;
@@ -248,46 +250,43 @@ export class HypotheticalScenarioService {
       };
     };
   }> {
-    const results: Array<{
-      simulation: number;
-      irr: number;
-      moic: number;
-      finalNav: number;
-    }> = [];
+    const normalizedParams = this.normalizeMonteCarloParameters(parameters);
+    const assumptions = this.normalizeAssumptions(baseAssumptions);
+    const totalCommitments = await this.loadTotalCommitments(fundId);
+    return this.simulate(totalCommitments, assumptions, normalizedParams);
+  }
 
-    // Set random seed for reproducibility
-    if (parameters.randomSeed) {
-      this.setSeed(parameters.randomSeed);
-    }
+  /**
+   * In-memory Monte Carlo over lightweight projections. Never calls createScenario
+   * or performRiskAnalysis, so it cannot recurse.
+   */
+  private simulate(
+    totalCommitments: number,
+    baseAssumptions: ScenarioAssumptions,
+    parameters: MonteCarloParameters
+  ): { results: Array<{ simulation: number; irr: number; moic: number; finalNav: number }>; statistics: any } {
+    const rng = this.createRng(parameters.randomSeed ?? DEFAULT_PROJECTION_SEED);
+    const results: Array<{ simulation: number; irr: number; moic: number; finalNav: number }> = [];
 
     for (let i = 0; i < parameters.simulations; i++) {
-      // Generate random variations of assumptions
-      const simulationAssumptions = this.generateRandomAssumptions(baseAssumptions);
-      
-      // Run scenario
-      const scenario = await this.createScenario(
-        fundId,
-        `Monte Carlo Simulation ${i + 1}`,
-        simulationAssumptions
+      const simulationAssumptions = this.generateRandomAssumptions(baseAssumptions, rng);
+      const { cashFlowProjections, projectedMetrics } = this.projectScenario(
+        totalCommitments,
+        simulationAssumptions,
+        rng
       );
-
-      const finalNav = scenario.cashFlowProjections[scenario.cashFlowProjections.length - 1]?.nav || 0;
+      const finalNav = cashFlowProjections[cashFlowProjections.length - 1]?.nav || 0;
 
       results.push({
         simulation: i + 1,
-        irr: scenario.projectedMetrics.irr,
-        moic: scenario.projectedMetrics.moic,
+        irr: projectedMetrics.irr,
+        moic: projectedMetrics.moic,
         finalNav
       });
     }
 
-    // Calculate statistics
     const statistics = this.calculateMonteCarloStatistics(results, parameters.confidenceIntervals);
-
-    return {
-      results,
-      statistics
-    };
+    return { results, statistics };
   }
 
   /**
@@ -350,22 +349,23 @@ export class HypotheticalScenarioService {
     };
   }>> {
     const results = [];
+    const normalizedBase = this.normalizeAssumptions(baseAssumptions);
+    const totalCommitments = await this.loadTotalCommitments(fundId);
+
+    // Base scenario for comparison (computed once)
+    const baseScenario = this.buildScenario(fundId, 'Base Case', normalizedBase, totalCommitments);
 
     for (const stressTest of stressScenarios) {
       // Merge base assumptions with stress test adjustments
-      const stressAssumptions = this.mergeAssumptions(baseAssumptions, stressTest.adjustments);
-      
-      const scenario = await this.createScenario(
-        fundId,
-        `Stress Test: ${stressTest.name}`,
-        stressAssumptions
+      const stressAssumptions = this.normalizeAssumptions(
+        this.mergeAssumptions(normalizedBase, stressTest.adjustments || {})
       );
 
-      // Create base scenario for comparison
-      const baseScenario = await this.createScenario(
+      const scenario = this.buildScenario(
         fundId,
-        'Base Case',
-        baseAssumptions
+        `Stress Test: ${stressTest.name}`,
+        stressAssumptions,
+        totalCommitments
       );
 
       const impactAnalysis = {
@@ -388,17 +388,27 @@ export class HypotheticalScenarioService {
   /**
    * Project cash flows based on scenario assumptions
    */
-  private async projectCashFlows(
-    _fundId: string,
+  private projectScenario(
     totalCommitments: number,
-    assumptions: ScenarioAssumptions
-  ): Promise<Array<{
+    assumptions: ScenarioAssumptions,
+    rng: Rng
+  ): { cashFlowProjections: ScenarioResult['cashFlowProjections']; projectedMetrics: ScenarioResult['projectedMetrics'] } {
+    const cashFlowProjections = this.projectCashFlows(totalCommitments, assumptions, rng);
+    const projectedMetrics = this.calculateProjectedMetrics(cashFlowProjections);
+    return { cashFlowProjections, projectedMetrics };
+  }
+
+  private projectCashFlows(
+    totalCommitments: number,
+    assumptions: ScenarioAssumptions,
+    rng: Rng
+  ): Array<{
     date: Date;
     capitalCalls: number;
     distributions: number;
     netCashFlow: number;
     nav: number;
-  }>> {
+  }> {
     const projectionMonths = 15 * 12; // 15 years
     const projections = [];
     const startDate = new Date();
@@ -424,7 +434,8 @@ export class HypotheticalScenarioService {
         cumulativeCalls,
         month,
         assumptions.exitAssumptions,
-        assumptions.marketConditions
+        assumptions.marketConditions,
+        rng
       );
 
       cumulativeCalls += capitalCalls;
@@ -493,16 +504,12 @@ export class HypotheticalScenarioService {
   /**
    * Perform risk analysis using Monte Carlo methods
    */
-  private async performRiskAnalysis(
-    fundId: string,
+  private performRiskAnalysis(
+    totalCommitments: number,
     assumptions: ScenarioAssumptions,
     parameters: MonteCarloParameters
-  ): Promise<any> {
-    const monteCarloResult = await this.runMonteCarloSimulation(
-      fundId,
-      assumptions,
-      parameters
-    );
+  ): ScenarioResult['riskMetrics'] {
+    const monteCarloResult = this.simulate(totalCommitments, assumptions, parameters);
 
     const irrValues = monteCarloResult.results.map(r => r.irr).sort((a, b) => a - b);
     
@@ -520,10 +527,10 @@ export class HypotheticalScenarioService {
    * Perform sensitivity analysis
    */
   private performSensitivityAnalysis(
-    fundId: string,
+    totalCommitments: number,
     baseAssumptions: ScenarioAssumptions,
-    baseMetrics: any
-  ): Promise<any[]> {
+    baseMetrics: ScenarioResult['projectedMetrics']
+  ): ScenarioResult['sensitivityAnalysis'] {
     const variables = [
       'deploymentSchedule.finalDeploymentRate',
       'exitAssumptions.averageHoldingPeriod',
@@ -532,11 +539,17 @@ export class HypotheticalScenarioService {
       'feeAssumptions.managementFeeRate'
     ];
 
-    return Promise.all(variables.map(async variable => {
-      const impact10 = await this.calculateVariableImpact(fundId, baseAssumptions, variable, 0.1);
-      const impact25 = await this.calculateVariableImpact(fundId, baseAssumptions, variable, 0.25);
-      
-      const elasticity = impact10 !== 0 ? (impact10 / baseMetrics.irr) / 0.1 : 0;
+    const baseIrr = this.projectScenario(
+      totalCommitments,
+      baseAssumptions,
+      this.createRng(DEFAULT_PROJECTION_SEED)
+    ).projectedMetrics.irr;
+
+    return variables.map(variable => {
+      const impact10 = this.calculateVariableImpact(totalCommitments, baseAssumptions, variable, 0.1, baseIrr);
+      const impact25 = this.calculateVariableImpact(totalCommitments, baseAssumptions, variable, 0.25, baseIrr);
+
+      const elasticity = impact10 !== 0 && baseMetrics.irr !== 0 ? (impact10 / baseMetrics.irr) / 0.1 : 0;
 
       return {
         variable,
@@ -545,7 +558,7 @@ export class HypotheticalScenarioService {
         impact25Percent: impact25,
         elasticity
       };
-    }));
+    });
   }
 
   // Helper methods for calculations
@@ -586,8 +599,9 @@ export class HypotheticalScenarioService {
     _totalCommitments: number,
     _cumulativeCalls: number,
     month: number,
-    exitAssumptions?: ScenarioAssumptions['exitAssumptions'],
-    _marketConditions?: ScenarioAssumptions['marketConditions']
+    exitAssumptions: ScenarioAssumptions['exitAssumptions'] | undefined,
+    _marketConditions: ScenarioAssumptions['marketConditions'] | undefined,
+    rng: Rng
   ): number {
     if (!exitAssumptions || month < 24) return 0; // No distributions in first 2 years
 
@@ -602,7 +616,7 @@ export class HypotheticalScenarioService {
     // Apply market conditions
     let marketAdjustment = 1;
     if (_marketConditions) {
-      marketAdjustment = 1 + (Math.random() - 0.5) * _marketConditions.volatility;
+      marketAdjustment = 1 + (rng() - 0.5) * _marketConditions.volatility;
     }
 
     // const distributionPeriodMonths = holdingPeriodMonths * 0.8; // Distribute over 80% of holding period
@@ -686,6 +700,7 @@ export class HypotheticalScenarioService {
 
   // Statistical helper methods
   private calculateMean(values: number[]): number {
+    if (values.length === 0) return 0;
     return values.reduce((sum, val) => sum + val, 0) / values.length;
   }
 
@@ -700,6 +715,7 @@ export class HypotheticalScenarioService {
   }
 
   private getPercentile(sortedValues: number[], percentile: number): number {
+    if (sortedValues.length === 0) return 0;
     const index = Math.ceil((percentile / 100) * sortedValues.length) - 1;
     return sortedValues[Math.max(0, Math.min(index, sortedValues.length - 1))];
   }
@@ -709,13 +725,13 @@ export class HypotheticalScenarioService {
     return `${fundId}_${scenarioName.replace(/\s+/g, '_')}_${timestamp}`;
   }
 
-  private generateRandomAssumptions(baseAssumptions: ScenarioAssumptions): ScenarioAssumptions {
+  private generateRandomAssumptions(baseAssumptions: ScenarioAssumptions, rng: Rng): ScenarioAssumptions {
     // Create variations within reasonable bounds
     const randomAssumptions = JSON.parse(JSON.stringify(baseAssumptions));
     
     // Add random variations (simplified)
     if (randomAssumptions.marketConditions) {
-      randomAssumptions.marketConditions.baseIRR *= (0.8 + Math.random() * 0.4); // ±20% variation
+      randomAssumptions.marketConditions.baseIRR *= (0.8 + rng() * 0.4); // ±20% variation
     }
     
     return randomAssumptions;
@@ -868,20 +884,26 @@ export class HypotheticalScenarioService {
     };
   }
 
-  private async calculateVariableImpact(
-    fundId: string,
+  private calculateVariableImpact(
+    totalCommitments: number,
     baseAssumptions: ScenarioAssumptions,
     variable: string,
-    adjustment: number
-  ): Promise<number> {
+    adjustment: number,
+    baseIrr: number
+  ): number {
     const adjustedAssumptions = JSON.parse(JSON.stringify(baseAssumptions));
     const currentValue = this.getNestedValue(adjustedAssumptions, variable);
+    if (typeof currentValue !== 'number' || !isFinite(currentValue)) return 0;
     this.setNestedValue(adjustedAssumptions, variable, currentValue * (1 + adjustment));
 
-    const scenario = await this.createScenario(fundId, 'Sensitivity Test', adjustedAssumptions);
-    const baseScenario = await this.createScenario(fundId, 'Base Case', baseAssumptions);
+    // Same seed as the base projection so the difference reflects the variable, not noise
+    const { projectedMetrics } = this.projectScenario(
+      totalCommitments,
+      adjustedAssumptions,
+      this.createRng(DEFAULT_PROJECTION_SEED)
+    );
 
-    return scenario.projectedMetrics.irr - baseScenario.projectedMetrics.irr;
+    return projectedMetrics.irr - baseIrr;
   }
 
   private getNestedValue(obj: any, path: string): any {
@@ -898,16 +920,106 @@ export class HypotheticalScenarioService {
     target[lastKey] = value;
   }
 
-  private setSeed(seed: number): void {
-    // Simple pseudo-random number generator seeding
-    Math.random = this.seededRandom(seed);
+  /**
+   * Local seeded PRNG (mulberry32). Never touches the global Math.random.
+   */
+  private createRng(seed: number): Rng {
+    let state = (Math.floor(Number(seed)) || 0) >>> 0;
+    return () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
   }
 
-  private seededRandom(seed: number): () => number {
-    let current = seed;
-    return function() {
-      current = (current * 9301 + 49297) % 233280;
-      return current / 233280;
+  private async loadTotalCommitments(fundId: string): Promise<number> {
+    if (fundId === undefined || fundId === null || String(fundId).trim() === '') {
+      throw new AppError('Fund ID is required', 400);
+    }
+    const fund = await Fund.findByPk(fundId);
+    if (!fund) {
+      throw new AppError('Fund not found', 404);
+    }
+
+    const commitments = await Commitment.findAll({
+      where: { fundId, status: 'active' }
+    });
+
+    return commitments.reduce((sum, c) => sum + (parseFloat(c.commitmentAmount as any) || 0), 0);
+  }
+
+  private normalizeMonteCarloParameters(parameters: Partial<MonteCarloParameters> | undefined): MonteCarloParameters {
+    const params = parameters && typeof parameters === 'object' ? parameters : {};
+
+    let simulations = DEFAULT_SIMULATIONS;
+    if (params.simulations !== undefined && params.simulations !== null) {
+      const n = Number(params.simulations);
+      if (!Number.isInteger(n) || n < 1 || n > MAX_SIMULATIONS) {
+        throw new AppError(`simulations must be an integer between 1 and ${MAX_SIMULATIONS}`, 400);
+      }
+      simulations = n;
+    }
+
+    let confidenceIntervals = DEFAULT_CONFIDENCE_INTERVALS;
+    if (params.confidenceIntervals !== undefined && params.confidenceIntervals !== null) {
+      if (
+        !Array.isArray(params.confidenceIntervals) ||
+        params.confidenceIntervals.some(p => typeof p !== 'number' || !isFinite(p) || p < 0 || p > 100)
+      ) {
+        throw new AppError('confidenceIntervals must be an array of numbers between 0 and 100', 400);
+      }
+      confidenceIntervals = params.confidenceIntervals;
+    }
+
+    let randomSeed: number | undefined;
+    if (params.randomSeed !== undefined && params.randomSeed !== null) {
+      const seed = Number(params.randomSeed);
+      if (!isFinite(seed)) {
+        throw new AppError('randomSeed must be a number', 400);
+      }
+      randomSeed = seed;
+    }
+
+    return { simulations, confidenceIntervals, randomSeed, correlationMatrix: params.correlationMatrix };
+  }
+
+  /**
+   * Fill in missing assumption blocks with sensible defaults and reject unusable values.
+   */
+  private normalizeAssumptions(assumptions: ScenarioAssumptions | undefined): ScenarioAssumptions {
+    if (assumptions !== undefined && (assumptions === null || typeof assumptions !== 'object' || Array.isArray(assumptions))) {
+      throw new AppError('assumptions must be an object', 400);
+    }
+    const merged = this.mergeAssumptions(assumptions || {}, {});
+    const schedule = merged.deploymentSchedule!;
+    const exit = merged.exitAssumptions!;
+
+    const months = Number(schedule.totalDeploymentMonths);
+    if (!isFinite(months) || months <= 0) {
+      throw new AppError('deploymentSchedule.totalDeploymentMonths must be a positive number', 400);
+    }
+    const rate = Number(schedule.finalDeploymentRate);
+    if (!isFinite(rate) || rate < 0) {
+      throw new AppError('deploymentSchedule.finalDeploymentRate must be a non-negative number', 400);
+    }
+    const holding = Number(exit.averageHoldingPeriod);
+    if (!isFinite(holding) || holding <= 0) {
+      throw new AppError('exitAssumptions.averageHoldingPeriod must be a positive number', 400);
+    }
+    const multiples = Object.assign(
+      { percentile25: 1.5, percentile50: 2.5, percentile75: 4.0 },
+      exit.exitMultiples || {}
+    );
+    if (!isFinite(Number(multiples.percentile50))) {
+      throw new AppError('exitAssumptions.exitMultiples.percentile50 must be a number', 400);
+    }
+
+    return {
+      ...merged,
+      deploymentSchedule: { ...schedule, totalDeploymentMonths: months, finalDeploymentRate: rate },
+      exitAssumptions: { ...exit, averageHoldingPeriod: holding, exitMultiples: multiples }
     };
   }
 }

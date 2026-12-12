@@ -1,413 +1,224 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  Alert,
   Box,
+  Button,
   Card,
   CardContent,
-  Typography,
-  TextField,
-  Button,
-  MenuItem,
-  InputAdornment,
-  Alert,
+  CircularProgress,
   Divider,
-  FormControl,
-  FormLabel,
-  RadioGroup,
-  FormControlLabel,
-  Radio,
+  InputAdornment,
+  MenuItem,
+  TextField,
+  Typography,
 } from '@mui/material';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
-import { useFormik } from 'formik';
-import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
-import api from '../../services/api';
-import { formatCurrency, formatDate } from '../../utils/formatters';
+import api, { creditFacilityAPI } from '../../services/api';
+import { apiErrorMessage, asRecord, formatMoney, todayISO, toNumber } from '../../utils/apiData';
 
-interface PaydownFormData {
-  paymentAmount: number;
-  paymentDate: Date | null;
-  paymentType: 'principal' | 'interest' | 'both' | 'prepayment';
-  allocationMethod?: 'fifo' | 'lifo' | 'prorata';
-  reference?: string;
-  notes?: string;
-}
-
-const validationSchema = Yup.object({
-  paymentAmount: Yup.number()
-    .required('Payment amount is required')
-    .positive('Amount must be positive'),
-  paymentDate: Yup.date()
-    .required('Payment date is required')
-    .max(new Date(), 'Payment date cannot be in the future'),
-  paymentType: Yup.string()
-    .required('Payment type is required'),
-  allocationMethod: Yup.string()
-    .when('paymentType', (paymentType: any, schema) => {
-      return paymentType === 'principal' || paymentType === 'both' 
-        ? schema.required('Allocation method is required for principal payments') 
-        : schema;
-    }),
-  reference: Yup.string(),
-  notes: Yup.string(),
-});
+type PaydownType = 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
+type PaymentMethod = 'wire' | 'ach' | 'check' | 'internal_transfer';
 
 const PaydownForm: React.FC = () => {
   const navigate = useNavigate();
-  const { facilityId } = useParams<{ facilityId: string }>();
+  // The route is `:id/paydown`; older links used `:facilityId`.
+  const { id, facilityId } = useParams<{ id?: string; facilityId?: string }>();
+  const targetId = facilityId || id;
   const { enqueueSnackbar } = useSnackbar();
-  const [loading, setLoading] = useState(false);
+
   const [facility, setFacility] = useState<any>(null);
-  const [outstandingInterest, setOutstandingInterest] = useState<number>(0);
-  const [allocationPreview, setAllocationPreview] = useState<any>(null);
-
-  useEffect(() => {
-    if (facilityId) {
-      fetchFacilityDetails();
-      fetchOutstandingInterest();
-    }
-  }, [facilityId]);
-
-  const fetchFacilityDetails = async () => {
-    try {
-      const response = await api.get(`/credit-facilities/${facilityId}`);
-      setFacility(response.data.data);
-    } catch (error) {
-      console.error('Error fetching facility:', error);
-      enqueueSnackbar('Failed to load facility details', { variant: 'error' });
-    }
-  };
-
-  const fetchOutstandingInterest = async () => {
-    try {
-      const response = await api.get(`/credit-facilities/${facilityId}/interest/outstanding`);
-      setOutstandingInterest(parseFloat(response.data.data.totalInterest || '0'));
-    } catch (error) {
-      console.error('Error fetching outstanding interest:', error);
-    }
-  };
-
-  const previewAllocation = async (amount: number, paymentType: string, allocationMethod?: string) => {
-    try {
-      const response = await api.post(`/credit-facilities/${facilityId}/paydowns/preview`, {
-        paymentAmount: amount,
-        paymentType,
-        allocationMethod,
-      });
-      setAllocationPreview(response.data.data);
-    } catch (error) {
-      console.error('Error previewing allocation:', error);
-      setAllocationPreview(null);
-    }
-  };
-
-  const formik = useFormik<PaydownFormData>({
-    initialValues: {
-      paymentAmount: 0,
-      paymentDate: new Date(),
-      paymentType: 'both',
-      allocationMethod: 'fifo',
-      reference: '',
-      notes: '',
-    },
-    validationSchema,
-    onSubmit: async (values) => {
-      try {
-        setLoading(true);
-
-        const payload = {
-          facilityId,
-          paymentAmount: values.paymentAmount,
-          paymentDate: values.paymentDate?.toISOString(),
-          paymentType: values.paymentType,
-          allocationMethod: values.allocationMethod,
-          reference: values.reference,
-          notes: values.notes,
-        };
-
-        await api.post('/credit-facilities/paydowns', payload);
-        enqueueSnackbar('Payment processed successfully', { variant: 'success' });
-        navigate(`/credit-facilities/${facilityId}`);
-      } catch (error: any) {
-        console.error('Error processing payment:', error);
-        enqueueSnackbar(
-          error.response?.data?.message || 'Failed to process payment',
-          { variant: 'error' }
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [form, setForm] = useState({
+    paydownAmount: '',
+    paymentDate: todayISO(),
+    paydownType: 'voluntary' as PaydownType,
+    paymentMethod: 'wire' as PaymentMethod,
+    principalAmount: '',
+    interestAmount: '',
+    feesAmount: '',
+    purpose: '',
   });
 
-  // Preview allocation on amount or type change
   useEffect(() => {
-    const timer = setTimeout(() => {
-      if (formik.values.paymentAmount > 0) {
-        previewAllocation(
-          formik.values.paymentAmount,
-          formik.values.paymentType,
-          formik.values.allocationMethod
-        );
-      }
-    }, 500);
+    if (!targetId) {
+      setLoadError('No credit facility was specified.');
+      return;
+    }
+    creditFacilityAPI
+      .getById(targetId)
+      .then((res) => setFacility(asRecord(res.data)))
+      .catch((err) => setLoadError(apiErrorMessage(err, 'Failed to load credit facility')));
+  }, [targetId]);
 
-    return () => clearTimeout(timer);
-  }, [formik.values.paymentAmount, formik.values.paymentType, formik.values.allocationMethod]);
+  const set = (field: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setForm((prev) => ({ ...prev, [field]: e.target.value }));
 
+  if (loadError) {
+    return (
+      <Box>
+        <Alert severity="error" sx={{ mb: 2 }}>{loadError}</Alert>
+        <Button variant="outlined" onClick={() => navigate('/credit-facilities')}>Back to Credit Facilities</Button>
+      </Box>
+    );
+  }
   if (!facility) {
-    return <Typography>Loading...</Typography>;
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}>
+        <CircularProgress />
+      </Box>
+    );
   }
 
-  const currentBalance = parseFloat(facility.currentBalance || '0');
-  const showAllocationMethod = formik.values.paymentType === 'principal' || formik.values.paymentType === 'both';
+  const currency = facility.fund?.currency || 'USD';
+  const outstanding = toNumber(facility.outstandingBalance);
+  const amount = toNumber(form.paydownAmount);
+  const hasSplit = form.principalAmount !== '' || form.interestAmount !== '' || form.feesAmount !== '';
+  const splitTotal = toNumber(form.principalAmount) + toNumber(form.interestAmount) + toNumber(form.feesAmount);
+  const principal = hasSplit ? toNumber(form.principalAmount) : amount;
+
+  const errors: string[] = [];
+  if (form.paydownAmount !== '' && amount <= 0) errors.push('Paydown amount must be greater than 0.');
+  if (outstanding <= 0) errors.push('This facility has no outstanding balance to repay.');
+  else if (principal > outstanding) errors.push(`Principal exceeds the outstanding balance (${formatMoney(outstanding, currency)}).`);
+  if (hasSplit && Math.abs(splitTotal - amount) > 0.005) {
+    errors.push(`Principal + interest + fees (${formatMoney(splitTotal, currency)}) must equal the paydown amount.`);
+  }
+  const canSubmit = amount > 0 && form.paymentDate && errors.length === 0;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+    setSubmitting(true);
+    setSubmitError(null);
+    const money = (v: string) => (v === '' ? undefined : String(toNumber(v)));
+    try {
+      await api.post('/credit-facilities/paydowns', {
+        facilityId: targetId,
+        paydownAmount: String(amount),
+        paymentDate: form.paymentDate,
+        paydownType: form.paydownType,
+        paymentMethod: form.paymentMethod,
+        purpose: form.purpose.trim() || undefined,
+        // Left empty, the backend allocates the payment between interest, fees and principal.
+        principalAmount: hasSplit ? money(form.principalAmount) : undefined,
+        interestAmount: hasSplit ? money(form.interestAmount) : undefined,
+        feesAmount: hasSplit ? money(form.feesAmount) : undefined,
+      });
+      enqueueSnackbar('Paydown initiated', { variant: 'success' });
+      navigate('/credit-facilities');
+    } catch (err) {
+      const message = apiErrorMessage(err, 'Failed to initiate paydown');
+      setSubmitError(message);
+      enqueueSnackbar(message, { variant: 'error' });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const moneyAdornment = { startAdornment: <InputAdornment position="start">{currency}</InputAdornment> };
 
   return (
-    <LocalizationProvider dateAdapter={AdapterDateFns}>
-      <Box>
-        <Typography variant="h4" gutterBottom>
-          Make Payment
-        </Typography>
+    <Box>
+      <Typography variant="h4" gutterBottom>Make Paydown</Typography>
+      <Typography variant="subtitle1" color="text.secondary" gutterBottom>
+        {facility.facilityName} — {facility.lender}
+      </Typography>
 
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          {/* Facility Summary */}
-          <Card>
-            <CardContent>
-              <Typography variant="h6" gutterBottom>
-                Facility Summary
-              </Typography>
-              <Box display="flex" gap={2} flexWrap="wrap">
-                <Box>
-                  <Typography color="textSecondary">Facility Name</Typography>
-                  <Typography variant="body1" fontWeight={500}>
-                    {facility.facilityName}
-                  </Typography>
-                </Box>
-                <Box>
-                  <Typography color="textSecondary">Lender</Typography>
-                  <Typography variant="body1">{facility.lender}</Typography>
-                </Box>
-                <Box>
-                  <Typography color="textSecondary">Current Balance</Typography>
-                  <Typography variant="body1" color="error" fontWeight={500}>
-                    {formatCurrency(currentBalance)}
-                  </Typography>
-                </Box>
-                <Box>
-                  <Typography color="textSecondary">Outstanding Interest</Typography>
-                  <Typography variant="body1">
-                    {formatCurrency(outstandingInterest)}
-                  </Typography>
-                </Box>
-              </Box>
-            </CardContent>
-          </Card>
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(3, 1fr)' }, gap: 2 }}>
+            <Box>
+              <Typography variant="body2" color="text.secondary">Outstanding Balance</Typography>
+              <Typography variant="h6">{formatMoney(outstanding, currency)}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="body2" color="text.secondary">Available</Typography>
+              <Typography variant="h6">{formatMoney(facility.availableAmount, currency)}</Typography>
+            </Box>
+            <Box>
+              <Typography variant="body2" color="text.secondary">Balance after Paydown</Typography>
+              <Typography variant="h6">{formatMoney(Math.max(outstanding - principal, 0), currency)}</Typography>
+            </Box>
+          </Box>
+        </CardContent>
+      </Card>
 
-          {/* Payment Form */}
-          <form onSubmit={formik.handleSubmit}>
-            <Card>
-              <CardContent>
-                <Typography variant="h6" gutterBottom>
-                  Payment Details
+      <form onSubmit={handleSubmit} noValidate>
+        <Card>
+          <CardContent>
+            <Typography variant="h6">Paydown Details</Typography>
+            <Divider sx={{ mb: 2 }} />
+            <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 3 }}>
+              <TextField
+                label="Paydown Amount"
+                type="number"
+                required
+                value={form.paydownAmount}
+                onChange={set('paydownAmount')}
+                InputProps={moneyAdornment}
+              />
+              <TextField
+                label="Payment Date"
+                type="date"
+                required
+                InputLabelProps={{ shrink: true }}
+                value={form.paymentDate}
+                onChange={set('paymentDate')}
+              />
+              <TextField select label="Paydown Type" value={form.paydownType} onChange={set('paydownType')}>
+                <MenuItem value="voluntary">Voluntary</MenuItem>
+                <MenuItem value="scheduled">Scheduled</MenuItem>
+                <MenuItem value="mandatory">Mandatory</MenuItem>
+                <MenuItem value="prepayment">Prepayment</MenuItem>
+              </TextField>
+              <TextField select label="Payment Method" value={form.paymentMethod} onChange={set('paymentMethod')}>
+                <MenuItem value="wire">Wire</MenuItem>
+                <MenuItem value="ach">ACH</MenuItem>
+                <MenuItem value="check">Check</MenuItem>
+                <MenuItem value="internal_transfer">Internal Transfer</MenuItem>
+              </TextField>
+
+              <Box sx={{ gridColumn: '1 / -1' }}>
+                <Typography variant="subtitle2">Allocation (optional)</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Leave blank to let the system allocate the payment to interest, fees and principal.
                 </Typography>
-                <Divider sx={{ mb: 3 }} />
+              </Box>
+              <TextField label="Principal" type="number" value={form.principalAmount} onChange={set('principalAmount')} InputProps={moneyAdornment} />
+              <TextField label="Interest" type="number" value={form.interestAmount} onChange={set('interestAmount')} InputProps={moneyAdornment} />
+              <TextField label="Fees" type="number" value={form.feesAmount} onChange={set('feesAmount')} InputProps={moneyAdornment} />
+              <TextField
+                label="Purpose / Notes"
+                multiline
+                rows={3}
+                value={form.purpose}
+                onChange={set('purpose')}
+                sx={{ gridColumn: '1 / -1' }}
+              />
+            </Box>
 
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-                  <Box>
-                    <TextField
-                      fullWidth
-                      label="Payment Amount"
-                      name="paymentAmount"
-                      type="number"
-                      value={formik.values.paymentAmount}
-                      onChange={formik.handleChange}
-                      error={formik.touched.paymentAmount && Boolean(formik.errors.paymentAmount)}
-                      helperText={formik.touched.paymentAmount && formik.errors.paymentAmount}
-                      InputProps={{
-                        startAdornment: <InputAdornment position="start">$</InputAdornment>,
-                      }}
-                    />
-                    {formik.values.paymentAmount > currentBalance + outstandingInterest && (
-                      <Alert severity="info" sx={{ mt: 1 }}>
-                        Payment exceeds total outstanding amount
-                      </Alert>
-                    )}
-                  </Box>
+            {errors.length > 0 && (
+              <Alert severity="warning" sx={{ mt: 2 }}>
+                {errors.map((msg) => <div key={msg}>{msg}</div>)}
+              </Alert>
+            )}
+            {submitError && <Alert severity="error" sx={{ mt: 2 }}>{submitError}</Alert>}
 
-                  <Box>
-                    <DatePicker
-                      label="Payment Date"
-                      value={formik.values.paymentDate}
-                      onChange={(value) => formik.setFieldValue('paymentDate', value)}
-                      slotProps={{
-                        textField: {
-                          fullWidth: true,
-                          error: formik.touched.paymentDate && Boolean(formik.errors.paymentDate),
-                          helperText: formik.touched.paymentDate && formik.errors.paymentDate,
-                        },
-                      }}
-                    />
-                  </Box>
-
-                  <Box>
-                    <FormControl component="fieldset">
-                      <FormLabel component="legend">Payment Type</FormLabel>
-                      <RadioGroup
-                        row
-                        name="paymentType"
-                        value={formik.values.paymentType}
-                        onChange={formik.handleChange}
-                      >
-                        <FormControlLabel
-                          value="principal"
-                          control={<Radio />}
-                          label="Principal Only"
-                        />
-                        <FormControlLabel
-                          value="interest"
-                          control={<Radio />}
-                          label="Interest Only"
-                        />
-                        <FormControlLabel
-                          value="both"
-                          control={<Radio />}
-                          label="Principal & Interest"
-                        />
-                        <FormControlLabel
-                          value="prepayment"
-                          control={<Radio />}
-                          label="Prepayment"
-                        />
-                      </RadioGroup>
-                    </FormControl>
-                  </Box>
-
-                  {showAllocationMethod && (
-                    <Box>
-                      <TextField
-                        fullWidth
-                        select
-                        label="Allocation Method"
-                        name="allocationMethod"
-                        value={formik.values.allocationMethod}
-                        onChange={formik.handleChange}
-                        error={formik.touched.allocationMethod && Boolean(formik.errors.allocationMethod)}
-                        helperText={formik.touched.allocationMethod && formik.errors.allocationMethod}
-                      >
-                        <MenuItem value="fifo">FIFO (First In, First Out)</MenuItem>
-                        <MenuItem value="lifo">LIFO (Last In, First Out)</MenuItem>
-                        <MenuItem value="prorata">Pro Rata</MenuItem>
-                      </TextField>
-                    </Box>
-                  )}
-
-                  <Box>
-                    <TextField
-                      fullWidth
-                      label="Reference Number"
-                      name="reference"
-                      value={formik.values.reference}
-                      onChange={formik.handleChange}
-                      placeholder="Check number, wire reference, etc."
-                    />
-                  </Box>
-
-                  <Box>
-                    <TextField
-                      fullWidth
-                      multiline
-                      rows={3}
-                      label="Notes"
-                      name="notes"
-                      value={formik.values.notes}
-                      onChange={formik.handleChange}
-                      placeholder="Additional information about this payment..."
-                    />
-                  </Box>
-                </Box>
-
-                {/* Allocation Preview */}
-                {allocationPreview && formik.values.paymentAmount > 0 && (
-                  <Box sx={{ mt: 3 }}>
-                    <Typography variant="subtitle1" gutterBottom>
-                      Payment Allocation Preview
-                    </Typography>
-                    <Card variant="outlined">
-                      <CardContent>
-                        <Box display="flex" gap={2} flexWrap="wrap">
-                          <Box>
-                            <Typography color="textSecondary" variant="body2">
-                              Interest Portion
-                            </Typography>
-                            <Typography variant="h6">
-                              {formatCurrency(parseFloat(allocationPreview.interestAmount || '0'))}
-                            </Typography>
-                          </Box>
-                          <Box>
-                            <Typography color="textSecondary" variant="body2">
-                              Principal Portion
-                            </Typography>
-                            <Typography variant="h6">
-                              {formatCurrency(parseFloat(allocationPreview.principalAmount || '0'))}
-                            </Typography>
-                          </Box>
-                          <Box>
-                            <Typography color="textSecondary" variant="body2">
-                              Remaining Balance After Payment
-                            </Typography>
-                            <Typography variant="h6">
-                              {formatCurrency(parseFloat(allocationPreview.remainingBalance || '0'))}
-                            </Typography>
-                          </Box>
-                        </Box>
-
-                        {allocationPreview.allocatedDrawdowns && (
-                          <Box sx={{ mt: 2 }}>
-                            <Typography variant="subtitle2" gutterBottom>
-                              Drawdown Allocations:
-                            </Typography>
-                            {allocationPreview.allocatedDrawdowns.map((drawdown: any, index: number) => (
-                              <Box key={index} sx={{ display: 'flex', justifyContent: 'space-between', py: 0.5 }}>
-                                <Typography variant="body2">
-                                  Drawdown {formatDate(drawdown.drawdownDate)}
-                                </Typography>
-                                <Typography variant="body2">
-                                  {formatCurrency(parseFloat(drawdown.allocatedAmount))}
-                                </Typography>
-                              </Box>
-                            ))}
-                          </Box>
-                        )}
-                      </CardContent>
-                    </Card>
-                  </Box>
-                )}
-
-                <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end', mt: 3 }}>
-                  <Button
-                    variant="outlined"
-                    onClick={() => navigate(`/credit-facilities/${facilityId}`)}
-                    disabled={loading}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    variant="contained"
-                    color="primary"
-                    disabled={loading || formik.values.paymentAmount <= 0}
-                  >
-                    {loading ? 'Processing...' : 'Process Payment'}
-                  </Button>
-                </Box>
-              </CardContent>
-            </Card>
-          </form>
-        </Box>
-      </Box>
-    </LocalizationProvider>
+            <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end', mt: 3 }}>
+              <Button variant="outlined" onClick={() => navigate('/credit-facilities')} disabled={submitting}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="contained" disabled={submitting || !canSubmit}>
+                {submitting ? 'Processing...' : 'Submit Paydown'}
+              </Button>
+            </Box>
+          </CardContent>
+        </Card>
+      </form>
+    </Box>
   );
 };
 

@@ -99,12 +99,18 @@ const FundDetails: React.FC = () => {
 
   const formatCurrency = (amount: string | number) => {
     const num = typeof amount === 'string' ? parseFloat(amount) : amount;
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(num);
+    const format = (code: string) =>
+      new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0
+      }).format(Number.isFinite(num) ? num : 0);
+    try {
+      return format(currentFund?.currency || 'USD');
+    } catch {
+      return format('USD');
+    }
   };
 
   const formatPercentage = (rate: string | number) => {

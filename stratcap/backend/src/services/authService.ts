@@ -16,7 +16,34 @@ interface LoginResult {
 interface MFASetupResult {
   secret: string;
   qrCode: string;
+  backupCodes: string[];
 }
+
+export type PublicUser = Omit<
+  ReturnType<User['get']>,
+  'password' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordResetToken' | 'passwordResetExpires'
+>;
+
+const SENSITIVE_USER_FIELDS = [
+  'password',
+  'mfaSecret',
+  'mfaBackupCodes',
+  'passwordResetToken',
+  'passwordResetExpires',
+] as const;
+
+/** The user's attributes without password hashes, MFA secrets or reset tokens. */
+export const toPublicUser = (user: User): PublicUser => {
+  const plain = { ...user.get({ plain: true }) } as Record<string, unknown>;
+  SENSITIVE_USER_FIELDS.forEach((field) => delete plain[field]);
+  return plain as PublicUser;
+};
+
+const PASSWORD_RESET_MESSAGE =
+  'If an account exists with that email, a password reset link has been sent.';
+
+const hashBackupCode = (code: string): string =>
+  crypto.createHash('sha256').update(code).digest('hex');
 
 export class AuthService {
   async register(data: {
@@ -25,8 +52,13 @@ export class AuthService {
     firstName: string;
     lastName: string;
     role?: string;
-  }): Promise<User> {
+  }): Promise<PublicUser> {
     try {
+      const role = data.role || 'viewer';
+      if (!['manager', 'analyst', 'viewer'].includes(role)) {
+        throw new AppError('Self-registration is not allowed for this role', 403);
+      }
+
       // Check if user already exists
       const existingUser = await User.findOne({ where: { email: data.email } });
       if (existingUser) {
@@ -39,14 +71,11 @@ export class AuthService {
         password: data.password,
         firstName: data.firstName,
         lastName: data.lastName,
-        role: data.role as any || 'viewer',
+        role: role as 'manager' | 'analyst' | 'viewer',
       });
 
-      // Remove password from response
-      user.password = undefined as any;
-
       logger.info(`New user registered: ${user.email}`);
-      return user;
+      return toPublicUser(user);
     } catch (error) {
       logger.error('Registration error:', error);
       throw error;
@@ -94,10 +123,6 @@ export class AuthService {
       const token = generateToken(user);
       const refreshToken = generateRefreshToken(user);
 
-      // Remove sensitive data
-      user.password = undefined as any;
-      user.mfaSecret = undefined;
-
       logger.info(`User logged in: ${user.email}`);
       return { user, token, refreshToken };
     } catch (error) {
@@ -131,10 +156,6 @@ export class AuthService {
       const token = generateToken(user);
       const newRefreshToken = generateRefreshToken(user);
 
-      // Remove sensitive data
-      user.password = undefined as any;
-      user.mfaSecret = undefined;
-
       return { user, token, refreshToken: newRefreshToken };
     } catch (error) {
       logger.error('Token refresh error:', error);
@@ -154,8 +175,14 @@ export class AuthService {
         name: `StratCap (${user.email})`,
       });
 
+      // One-time backup codes: shown to the user once, stored only as hashes.
+      const backupCodes = Array.from({ length: 8 }, () =>
+        crypto.randomBytes(4).toString('hex').toUpperCase()
+      );
+
       // Save secret to user
       user.mfaSecret = secret.base32;
+      user.mfaBackupCodes = JSON.stringify(backupCodes.map(hashBackupCode));
       await user.save();
 
       // Generate QR code
@@ -164,6 +191,7 @@ export class AuthService {
       return {
         secret: secret.base32,
         qrCode,
+        backupCodes,
       };
     } catch (error) {
       logger.error('MFA setup error:', error);
@@ -198,15 +226,39 @@ export class AuthService {
     }
   }
 
-  async disableMFA(userId: number): Promise<void> {
+  async disableMFA(
+    userId: number,
+    proof: { token?: string; password?: string } = {}
+  ): Promise<void> {
     try {
       const user = await User.findByPk(userId);
       if (!user) {
         throw new AppError('User not found', 404);
       }
 
+      const { token, password } = proof;
+      if (!token && !password) {
+        throw new AppError('An MFA token or your password is required to disable MFA', 400);
+      }
+
+      const tokenValid =
+        !!token &&
+        !!user.mfaSecret &&
+        speakeasy.totp.verify({
+          secret: user.mfaSecret,
+          encoding: 'base32',
+          token,
+          window: 2,
+        });
+      const passwordValid = !tokenValid && !!password && (await user.validatePassword(password));
+
+      if (!tokenValid && !passwordValid) {
+        throw new AppError('Invalid MFA token or password', 401);
+      }
+
       user.mfaEnabled = false;
-      user.mfaSecret = undefined;
+      user.mfaSecret = null as any;
+      user.mfaBackupCodes = null as any;
       await user.save();
 
       logger.info(`MFA disabled for user: ${user.email}`);
@@ -247,8 +299,8 @@ export class AuthService {
     try {
       const user = await User.findOne({ where: { email } });
       if (!user) {
-        // Don't reveal if user exists
-        return 'If an account exists with this email, a password reset link has been sent.';
+        // Same answer either way, so the response does not reveal who has an account.
+        return PASSWORD_RESET_MESSAGE;
       }
 
       // Generate reset token
@@ -264,10 +316,10 @@ export class AuthService {
       await user.save();
 
       logger.info(`Password reset requested for: ${user.email}`);
-      
-      // In production, send email with reset link
-      // For now, return the token (in production, this would be sent via email)
-      return resetToken;
+
+      // The raw token goes only to the user's inbox, never into the HTTP response.
+      // TODO: deliver `resetToken` by email once an email service is configured.
+      return PASSWORD_RESET_MESSAGE;
     } catch (error) {
       logger.error('Password reset request error:', error);
       throw error;

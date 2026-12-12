@@ -1,668 +1,360 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  PlusIcon,
-  MagnifyingGlassIcon,
-  EyeIcon,
-  PencilIcon,
-  TrashIcon,
-  FunnelIcon,
-  DocumentArrowDownIcon,
-  DocumentArrowUpIcon,
-  CurrencyDollarIcon,
-  BuildingOfficeIcon,
-  UserIcon,
-  ChartPieIcon,
-  BanknotesIcon,
-  CalendarIcon,
-  CheckCircleIcon,
-  ExclamationTriangleIcon
-} from '@heroicons/react/24/outline';
-import {
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
-  AreaChart,
-  Area
-} from 'recharts';
+  Alert,
+  Box,
+  Button,
+  Card,
+  CardContent,
+  Chip,
+  CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  InputAdornment,
+  MenuItem,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { Add as AddIcon } from '@mui/icons-material';
+import { commitmentAPI, fundAPI, investorAPI } from '../../services/api';
+import { apiErrorMessage, asList, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
 
-interface Commitment {
-  id: number;
-  fundId: number;
-  investorEntityId: number;
-  investorClassId: number;
-  commitmentAmount: string;
-  commitmentDate: string;
-  closingId?: number;
-  status: 'pending' | 'active' | 'suspended' | 'terminated';
-  sideLetterTerms?: Record<string, any>;
-  feeOverrides?: Record<string, any>;
-  capitalCalled: string;
-  capitalReturned: string;
-  unfundedCommitment: string;
-  preferredReturn: string;
-  carriedInterest: string;
-  notes?: string;
-  metadata?: Record<string, any>;
-  // Display fields populated from relations
-  investorName?: string;
-  fundName?: string;
-  investorType?: string;
-}
+type CommitmentStatus = 'pending' | 'active' | 'suspended' | 'terminated';
 
-interface CommitmentFormData {
-  fundId: number;
-  investorEntityId: number;
-  investorClassId: number;
-  commitmentAmount: string;
-  commitmentDate: string;
-  closingId?: number;
-  sideLetterTerms?: Record<string, any>;
-  feeOverrides?: Record<string, any>;
-  notes?: string;
-  metadata?: Record<string, any>;
-}
+const STATUS_COLOR: Record<CommitmentStatus, 'default' | 'success' | 'warning' | 'error'> = {
+  pending: 'default',
+  active: 'success',
+  suspended: 'warning',
+  terminated: 'error',
+};
+
+const EMPTY_FORM = { fundId: '', investorEntityId: '', investorClassId: '', commitmentAmount: '', commitmentDate: todayISO(), notes: '' };
 
 const CommitmentsPage: React.FC = () => {
-  const [commitments, setCommitments] = useState<Commitment[]>([
-    {
-      id: 1,
-      fundId: 1,
-      investorEntityId: 1,
-      investorClassId: 1,
-      commitmentAmount: '25000000',
-      commitmentDate: '2023-01-15',
-      status: 'active',
-      capitalCalled: '18000000',
-      capitalReturned: '5000000',
-      unfundedCommitment: '7000000',
-      preferredReturn: '0',
-      carriedInterest: '0',
-      investorName: 'Pension Fund Alpha',
-      fundName: 'Growth Fund III',
-      investorType: 'institution'
-    },
-    {
-      id: 2,
-      fundId: 1,
-      investorEntityId: 2,
-      investorClassId: 1,
-      commitmentAmount: '15000000',
-      commitmentDate: '2023-02-20',
-      status: 'active',
-      capitalCalled: '15000000',
-      capitalReturned: '8000000',
-      unfundedCommitment: '0',
-      preferredReturn: '0',
-      carriedInterest: '0',
-      investorName: 'Endowment Beta',
-      fundName: 'Growth Fund III',
-      investorType: 'institution'
-    },
-    {
-      id: 3,
-      fundId: 2,
-      investorEntityId: 3,
-      investorClassId: 1,
-      commitmentAmount: '5000000',
-      commitmentDate: '2023-03-10',
-      status: 'active',
-      capitalCalled: '3500000',
-      capitalReturned: '1200000',
-      unfundedCommitment: '1500000',
-      preferredReturn: '0',
-      carriedInterest: '0',
-      investorName: 'John Smith Family Trust',
-      fundName: 'Venture Fund II',
-      investorType: 'trust'
-    }
-  ]);
-  
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterFund, setFilterFund] = useState('');
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterInvestorType, setFilterInvestorType] = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showDeleteModal, setShowDeleteModal] = useState<number | null>(null);
-  const [formData, setFormData] = useState<CommitmentFormData>({
-    fundId: 0,
-    investorEntityId: 0,
-    investorClassId: 0,
-    commitmentAmount: '',
-    commitmentDate: '',
-    closingId: undefined,
-    sideLetterTerms: {},
-    feeOverrides: {},
-    notes: '',
-    metadata: {}
-  });
+  const [commitments, setCommitments] = useState<any[]>([]);
+  const [funds, setFunds] = useState<any[]>([]);
+  const [investors, setInvestors] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [fundFilter, setFundFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [search, setSearch] = useState('');
 
-  const handleCreateCommitment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const newCommitment: Commitment = {
-      id: Date.now(),
-      fundId: formData.fundId,
-      investorEntityId: formData.investorEntityId,
-      investorClassId: formData.investorClassId,
-      commitmentAmount: formData.commitmentAmount,
-      commitmentDate: formData.commitmentDate,
-      closingId: formData.closingId,
-      status: 'active',
-      sideLetterTerms: formData.sideLetterTerms,
-      feeOverrides: formData.feeOverrides,
-      capitalCalled: '0',
-      capitalReturned: '0',
-      unfundedCommitment: formData.commitmentAmount,
-      preferredReturn: '0',
-      carriedInterest: '0',
-      notes: formData.notes,
-      metadata: formData.metadata,
-      investorName: 'New Investor',
-      fundName: 'New Fund',
-      investorType: 'institution'
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [classes, setClasses] = useState<any[]>([]);
+  const [classesLoading, setClassesLoading] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [statusBusy, setStatusBusy] = useState<number | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      // The list endpoints reject unknown filters, so everything is filtered on the client.
+      const [commitRes, fundRes, investorRes] = await Promise.all([
+        commitmentAPI.getAll({ limit: 100 }),
+        fundAPI.getAll({ limit: 100 }),
+        investorAPI.getAll({ limit: 100 }),
+      ]);
+      setCommitments(asList(commitRes.data));
+      setFunds(asList(fundRes.data));
+      setInvestors(asList(investorRes.data));
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to load commitments'));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  // Investor classes belong to a fund; reload them whenever the chosen fund changes.
+  useEffect(() => {
+    if (!form.fundId) {
+      setClasses([]);
+      return;
+    }
+    let cancelled = false;
+    setClassesLoading(true);
+    fundAPI
+      .getInvestorClasses(Number(form.fundId))
+      .then((res) => asList(res.data))
+      .catch(async () => {
+        const res = await fundAPI.getById(Number(form.fundId));
+        return asList((res.data as any)?.data?.investorClasses);
+      })
+      .then((list) => {
+        if (cancelled) return;
+        setClasses(list);
+        setForm((prev) => ({ ...prev, investorClassId: list.length === 1 ? String(list[0].id) : '' }));
+      })
+      .catch(() => !cancelled && setClasses([]))
+      .finally(() => !cancelled && setClassesLoading(false));
+    return () => {
+      cancelled = true;
     };
-    setCommitments([...commitments, newCommitment]);
-    setShowCreateModal(false);
-    setFormData({
-      fundId: 0,
-      investorEntityId: 0,
-      investorClassId: 0,
-      commitmentAmount: '',
-      commitmentDate: '',
-      closingId: undefined,
-      sideLetterTerms: {},
-      feeOverrides: {},
-      notes: '',
-      metadata: {}
-    });
-  };
+  }, [form.fundId]);
 
-  const handleDeleteCommitment = (id: number) => {
-    setCommitments(commitments.filter(c => c.id !== id));
-    setShowDeleteModal(null);
-  };
+  const fundById = useMemo(() => new Map(funds.map((f) => [String(f.id), f])), [funds]);
 
-  const filteredCommitments = commitments.filter(commitment => {
-    const matchesSearch = (commitment.investorName?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         commitment.fundName?.toLowerCase().includes(searchTerm.toLowerCase())) || false;
-    const matchesFund = !filterFund || commitment.fundName === filterFund;
-    const matchesStatus = !filterStatus || commitment.status === filterStatus;
-    const matchesType = !filterInvestorType || commitment.investorType === filterInvestorType;
-    return matchesSearch && matchesFund && matchesStatus && matchesType;
+  const filtered = commitments.filter((c) => {
+    if (fundFilter && String(c.fundId) !== fundFilter) return false;
+    if (statusFilter && c.status !== statusFilter) return false;
+    if (search) {
+      const q = search.toLowerCase();
+      const name = `${c.investorEntity?.name || ''} ${c.fund?.name || ''}`.toLowerCase();
+      if (!name.includes(q)) return false;
+    }
+    return true;
   });
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
+  const live = filtered.filter((c) => c.status !== 'terminated');
+  const totals = live.reduce(
+    (acc, c) => ({
+      committed: acc.committed + toNumber(c.commitmentAmount),
+      called: acc.called + toNumber(c.capitalCalled),
+      unfunded: acc.unfunded + toNumber(c.unfundedCommitment ?? toNumber(c.commitmentAmount) - toNumber(c.capitalCalled)),
+      returned: acc.returned + toNumber(c.capitalReturned),
+    }),
+    { committed: 0, called: 0, unfunded: 0, returned: 0 }
+  );
+  const filterCurrency = fundFilter ? fundById.get(fundFilter)?.currency || 'USD' : 'USD';
+  const currencies = new Set(live.map((c) => c.fund?.currency || fundById.get(String(c.fundId))?.currency || 'USD'));
+  const mixedCurrencies = !fundFilter && currencies.size > 1;
+
+  const openCreate = () => {
+    setForm({ ...EMPTY_FORM, fundId: fundFilter || '' });
+    setFormError(null);
+    setDialogOpen(true);
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'active': return 'bg-green-100 text-green-800';
-      case 'fulfilled': return 'bg-blue-100 text-blue-800';
-      case 'cancelled': return 'bg-red-100 text-red-800';
-      default: return 'bg-gray-100 text-gray-800';
+  const formCurrency = fundById.get(form.fundId)?.currency || 'USD';
+  const amount = toNumber(form.commitmentAmount);
+  const canSave = form.fundId && form.investorEntityId && form.investorClassId && amount > 0 && form.commitmentDate;
+
+  const handleCreate = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    setFormError(null);
+    try {
+      await commitmentAPI.create({
+        fundId: Number(form.fundId),
+        investorEntityId: Number(form.investorEntityId),
+        investorClassId: Number(form.investorClassId),
+        commitmentAmount: String(amount),
+        commitmentDate: form.commitmentDate,
+        ...(form.notes.trim() ? { notes: form.notes.trim() } : {}),
+      });
+      setDialogOpen(false);
+      await load();
+    } catch (err) {
+      setFormError(apiErrorMessage(err, 'Failed to create commitment'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const getInvestorTypeIcon = (type: string) => {
-    switch (type) {
-      case 'individual': return <UserIcon className="h-5 w-5 text-blue-500" />;
-      case 'institution': return <BuildingOfficeIcon className="h-5 w-5 text-green-500" />;
-      case 'fund': return <ChartPieIcon className="h-5 w-5 text-purple-500" />;
-      case 'trust': return <BanknotesIcon className="h-5 w-5 text-orange-500" />;
-      default: return <UserIcon className="h-5 w-5 text-gray-500" />;
+  const changeStatus = async (id: number, status: CommitmentStatus) => {
+    setStatusBusy(id);
+    setError(null);
+    try {
+      await commitmentAPI.updateStatus(id, status);
+      await load();
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to update commitment status'));
+    } finally {
+      setStatusBusy(null);
     }
   };
 
-  const getCallPercentage = (called: number, total: number) => {
-    return total > 0 ? (called / total) * 100 : 0;
-  };
-
-  // Calculate summary metrics
-  const totalCommitments = commitments.reduce((sum, c) => sum + parseFloat(c.commitmentAmount || '0'), 0);
-  const totalCalled = commitments.reduce((sum, c) => sum + parseFloat(c.capitalCalled || '0'), 0);
-  const totalDistributed = commitments.reduce((sum, c) => sum + parseFloat(c.capitalReturned || '0'), 0);
-  const totalRemaining = commitments.reduce((sum, c) => sum + parseFloat(c.unfundedCommitment || '0'), 0);
-
-  // Sample data for charts
-  const commitmentTrendData = [
-    { month: 'Jan', commitments: 45000000, called: 25000000 },
-    { month: 'Feb', commitments: 60000000, called: 35000000 },
-    { month: 'Mar', commitments: 65000000, called: 40000000 },
-    { month: 'Apr', commitments: 95000000, called: 50000000 },
-    { month: 'May', commitments: 110000000, called: 65000000 },
-    { month: 'Jun', commitments: 125000000, called: 83000000 }
+  const tiles = [
+    { title: 'Total Committed', value: totals.committed },
+    { title: 'Capital Called', value: totals.called, sub: totals.committed > 0 ? `${((totals.called / totals.committed) * 100).toFixed(1)}% called` : undefined },
+    { title: 'Unfunded', value: totals.unfunded },
+    { title: 'Capital Returned', value: totals.returned },
   ];
-
-  const investorTypeData = [
-    { name: 'Institution', value: 70, color: '#10B981' },
-    { name: 'Trust', value: 15, color: '#F59E0B' },
-    { name: 'Fund', value: 10, color: '#8B5CF6' },
-    { name: 'Individual', value: 5, color: '#3B82F6' }
-  ];
-
-  const fundCommitmentData = [
-    { fund: 'Growth Fund III', commitments: 90000000, called: 68000000 },
-    { fund: 'Venture Fund II', commitments: 5000000, called: 3500000 },
-    { fund: 'Real Estate Fund I', commitments: 30000000, called: 12000000 }
-  ];
-
-  const uniqueFunds = [...new Set(commitments.map(c => `Fund ${c.fundId}`))];
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex justify-between items-center">
-        <h1 className="text-2xl font-bold text-gray-900">Commitment Management</h1>
-        <div className="flex space-x-3">
-          <button className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
-            <DocumentArrowUpIcon className="h-4 w-4 mr-2" />
-            Import
-          </button>
-          <button className="inline-flex items-center px-4 py-2 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 bg-white hover:bg-gray-50">
-            <DocumentArrowDownIcon className="h-4 w-4 mr-2" />
-            Export
-          </button>
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-          >
-            <PlusIcon className="h-4 w-4 mr-2" />
-            Add Commitment
-          </button>
-        </div>
-      </div>
+    <Box>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
+        <Box>
+          <Typography variant="h4">Commitments</Typography>
+          <Typography variant="body2" color="text.secondary">Investor commitments across all funds.</Typography>
+        </Box>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate} disabled={loading}>
+          New Commitment
+        </Button>
+      </Box>
 
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CurrencyDollarIcon className="h-8 w-8 text-blue-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Total Commitments</p>
-              <p className="text-2xl font-semibold text-gray-900">{formatCurrency(totalCommitments)}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <BanknotesIcon className="h-8 w-8 text-green-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Called Capital</p>
-              <p className="text-2xl font-semibold text-gray-900">{formatCurrency(totalCalled)}</p>
-              <p className="text-sm text-gray-500">{((totalCalled / totalCommitments) * 100).toFixed(1)}% of total</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <ChartPieIcon className="h-8 w-8 text-purple-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Distributed</p>
-              <p className="text-2xl font-semibold text-gray-900">{formatCurrency(totalDistributed)}</p>
-              <p className="text-sm text-gray-500">{((totalDistributed / totalCalled) * 100).toFixed(1)}% of called</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CalendarIcon className="h-8 w-8 text-orange-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Remaining</p>
-              <p className="text-2xl font-semibold text-gray-900">{formatCurrency(totalRemaining)}</p>
-              <p className="text-sm text-gray-500">{((totalRemaining / totalCommitments) * 100).toFixed(1)}% available</p>
-            </div>
-          </div>
-        </div>
-      </div>
+      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Commitment vs Called Capital Trend</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <AreaChart data={commitmentTrendData}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="month" />
-              <YAxis />
-              <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
-              <Area type="monotone" dataKey="commitments" stackId="1" stroke="#3B82F6" fill="#3B82F6" name="Commitments" />
-              <Area type="monotone" dataKey="called" stackId="2" stroke="#10B981" fill="#10B981" name="Called" />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2, mb: 1 }}>
+        {tiles.map((t) => (
+          <Card key={t.title}>
+            <CardContent>
+              <Typography variant="body2" color="text.secondary">{t.title}</Typography>
+              <Typography variant="h5">{formatMoney(t.value, filterCurrency, { compact: true })}</Typography>
+              {t.sub && <Typography variant="caption" color="text.secondary">{t.sub}</Typography>}
+            </CardContent>
+          </Card>
+        ))}
+      </Box>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 3 }}>
+        Totals exclude terminated commitments.
+        {mixedCurrencies && ' Funds use different currencies; filter by fund for exact totals.'}
+      </Typography>
 
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Investor Types</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={investorTypeData}
-                cx="50%"
-                cy="50%"
-                outerRadius={80}
-                fill="#8884d8"
-                dataKey="value"
-                label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-              >
-                {investorTypeData.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
-                ))}
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+      <Card>
+        <CardContent>
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', mb: 2 }}>
+            <TextField size="small" label="Search investor or fund" value={search} onChange={(e) => setSearch(e.target.value)} sx={{ minWidth: 240 }} />
+            <TextField size="small" select label="Fund" value={fundFilter} onChange={(e) => setFundFilter(e.target.value)} sx={{ minWidth: 200 }}>
+              <MenuItem value="">All funds</MenuItem>
+              {funds.map((f) => <MenuItem key={f.id} value={String(f.id)}>{f.name}</MenuItem>)}
+            </TextField>
+            <TextField size="small" select label="Status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} sx={{ minWidth: 160 }}>
+              <MenuItem value="">All statuses</MenuItem>
+              {(Object.keys(STATUS_COLOR) as CommitmentStatus[]).map((s) => (
+                <MenuItem key={s} value={s} sx={{ textTransform: 'capitalize' }}>{s}</MenuItem>
+              ))}
+            </TextField>
+          </Box>
 
-      {/* Fund Breakdown */}
-      <div className="bg-white p-6 rounded-lg shadow">
-        <h3 className="text-lg font-medium text-gray-900 mb-4">Commitments by Fund</h3>
-        <ResponsiveContainer width="100%" height={300}>
-          <BarChart data={fundCommitmentData}>
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis dataKey="fund" />
-            <YAxis />
-            <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
-            <Bar dataKey="commitments" fill="#3B82F6" name="Total Commitments" />
-            <Bar dataKey="called" fill="#10B981" name="Called Capital" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+          {loading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', p: 4 }}><CircularProgress /></Box>
+          ) : filtered.length === 0 ? (
+            <Alert severity="info">
+              {commitments.length === 0 ? 'No commitments yet. Create one to start tracking investor capital.' : 'No commitments match these filters.'}
+            </Alert>
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Investor</TableCell>
+                    <TableCell>Fund</TableCell>
+                    <TableCell>Class</TableCell>
+                    <TableCell>Date</TableCell>
+                    <TableCell align="right">Commitment</TableCell>
+                    <TableCell align="right">Called</TableCell>
+                    <TableCell align="right">Unfunded</TableCell>
+                    <TableCell>Status</TableCell>
+                    <TableCell align="right">Actions</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {filtered.map((c) => {
+                    const currency = c.fund?.currency || fundById.get(String(c.fundId))?.currency || 'USD';
+                    const status = (c.status || 'pending') as CommitmentStatus;
+                    return (
+                      <TableRow key={c.id} hover>
+                        <TableCell>
+                          {c.investorEntity ? (
+                            <Link to={`/investors/${c.investorEntityId}`}>{c.investorEntity.name}</Link>
+                          ) : `Investor #${c.investorEntityId}`}
+                        </TableCell>
+                        <TableCell>{c.fund?.name || fundById.get(String(c.fundId))?.name || `Fund #${c.fundId}`}</TableCell>
+                        <TableCell>{c.investorClass?.name || '—'}</TableCell>
+                        <TableCell>{formatDateShort(c.commitmentDate)}</TableCell>
+                        <TableCell align="right">{formatMoney(c.commitmentAmount, currency)}</TableCell>
+                        <TableCell align="right">{formatMoney(c.capitalCalled, currency)}</TableCell>
+                        <TableCell align="right">{formatMoney(c.unfundedCommitment, currency)}</TableCell>
+                        <TableCell>
+                          <Chip size="small" label={status} color={STATUS_COLOR[status] || 'default'} sx={{ textTransform: 'capitalize' }} />
+                        </TableCell>
+                        <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                          {status === 'pending' && (
+                            <Button size="small" disabled={statusBusy === c.id} onClick={() => changeStatus(c.id, 'active')}>Activate</Button>
+                          )}
+                          {status === 'active' && (
+                            <Button size="small" color="warning" disabled={statusBusy === c.id} onClick={() => changeStatus(c.id, 'suspended')}>Suspend</Button>
+                          )}
+                          {status === 'suspended' && (
+                            <Button size="small" disabled={statusBusy === c.id} onClick={() => changeStatus(c.id, 'active')}>Reactivate</Button>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </CardContent>
+      </Card>
 
-      {/* Filters */}
-      <div className="bg-white p-4 rounded-lg shadow">
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-          <div className="relative">
-            <MagnifyingGlassIcon className="h-5 w-5 absolute left-3 top-3 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search commitments..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="pl-10 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>New Commitment</DialogTitle>
+        <DialogContent>
+          <Box sx={{ display: 'grid', gap: 2, mt: 1 }}>
+            {formError && <Alert severity="error">{formError}</Alert>}
+            <TextField select label="Fund" required value={form.fundId} onChange={(e) => setForm({ ...form, fundId: e.target.value, investorClassId: '' })}>
+              {funds.length === 0 && <MenuItem value="" disabled>No funds available</MenuItem>}
+              {funds.map((f) => <MenuItem key={f.id} value={String(f.id)}>{f.name}</MenuItem>)}
+            </TextField>
+            <TextField select label="Investor" required value={form.investorEntityId} onChange={(e) => setForm({ ...form, investorEntityId: e.target.value })}>
+              {investors.length === 0 && <MenuItem value="" disabled>No investors available</MenuItem>}
+              {investors.map((i) => <MenuItem key={i.id} value={String(i.id)}>{i.name}</MenuItem>)}
+            </TextField>
+            <TextField
+              select
+              label="Investor Class"
+              required
+              disabled={!form.fundId || classesLoading}
+              value={form.investorClassId}
+              onChange={(e) => setForm({ ...form, investorClassId: e.target.value })}
+              helperText={
+                !form.fundId ? 'Choose a fund first'
+                  : classesLoading ? 'Loading classes…'
+                  : classes.length === 0 ? 'This fund has no investor classes. Add one in fund configuration.'
+                  : ' '
+              }
+            >
+              {classes.map((cls) => (
+                <MenuItem key={cls.id} value={String(cls.id)}>{cls.name || cls.className || `Class #${cls.id}`}</MenuItem>
+              ))}
+            </TextField>
+            <TextField
+              label="Commitment Amount"
+              type="number"
+              required
+              value={form.commitmentAmount}
+              onChange={(e) => setForm({ ...form, commitmentAmount: e.target.value })}
+              InputProps={{ startAdornment: <InputAdornment position="start">{formCurrency}</InputAdornment> }}
+              error={form.commitmentAmount !== '' && amount <= 0}
+              helperText={form.commitmentAmount !== '' && amount <= 0 ? 'Amount must be greater than 0' : ' '}
             />
-          </div>
-          <select
-            value={filterFund}
-            onChange={(e) => setFilterFund(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
-            <option value="">All Funds</option>
-            {uniqueFunds.map(fund => (
-              <option key={fund} value={fund}>{fund}</option>
-            ))}
-          </select>
-          <select
-            value={filterInvestorType}
-            onChange={(e) => setFilterInvestorType(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
-            <option value="">All Investor Types</option>
-            <option value="individual">Individual</option>
-            <option value="institution">Institution</option>
-            <option value="fund">Fund</option>
-            <option value="trust">Trust</option>
-          </select>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
-            <option value="">All Status</option>
-            <option value="active">Active</option>
-            <option value="fulfilled">Fulfilled</option>
-            <option value="cancelled">Cancelled</option>
-          </select>
-          <div className="flex items-center text-sm text-gray-500">
-            <FunnelIcon className="h-4 w-4 mr-1" />
-            {filteredCommitments.length} of {commitments.length} commitments
-          </div>
-        </div>
-      </div>
-
-      {/* Commitments Table */}
-      <div className="bg-white shadow rounded-lg overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-gray-200">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Investor
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Fund
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Total Commitment
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Called
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Distributed
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Remaining
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Date
-                </th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
-              {filteredCommitments.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="px-6 py-4 text-center text-gray-500">
-                    No commitments found
-                  </td>
-                </tr>
-              ) : (
-                filteredCommitments.map((commitment) => (
-                  <tr key={commitment.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        {getInvestorTypeIcon('institution')}
-                        <div className="ml-3">
-                          <div className="text-sm font-medium text-gray-900">Investor #{commitment.investorEntityId}</div>
-                          <div className="text-sm text-gray-500">Institution</div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      Fund #{commitment.fundId}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {formatCurrency(parseFloat(commitment.commitmentAmount) || 0)}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{formatCurrency(parseFloat(commitment.capitalCalled) || 0)}</div>
-                      <div className="w-full bg-gray-200 rounded-full h-1.5">
-                        <div 
-                          className="bg-blue-600 h-1.5 rounded-full" 
-                          style={{ width: `${getCallPercentage(parseFloat(commitment.capitalCalled) || 0, parseFloat(commitment.commitmentAmount) || 0)}%` }}
-                        ></div>
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        {getCallPercentage(parseFloat(commitment.capitalCalled) || 0, parseFloat(commitment.commitmentAmount) || 0).toFixed(1)}%
-                      </div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {formatCurrency(parseFloat(commitment.capitalReturned) || 0)}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {formatCurrency(parseFloat(commitment.unfundedCommitment) || 0)}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(commitment.status)}`}>
-                        {commitment.status === 'active' && <CheckCircleIcon className="h-3 w-3 mr-1" />}
-                        {commitment.status === 'active' && <CheckCircleIcon className="h-3 w-3 mr-1" />}
-                        {commitment.status === 'terminated' && <ExclamationTriangleIcon className="h-3 w-3 mr-1" />}
-                        {commitment.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
-                      {new Date(commitment.commitmentDate).toLocaleDateString()}
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
-                      <div className="flex justify-end space-x-2">
-                        <Link
-                          to={`/commitments/${commitment.id}`}
-                          className="text-indigo-600 hover:text-indigo-900"
-                        >
-                          <EyeIcon className="h-4 w-4" />
-                        </Link>
-                        <Link
-                          to={`/commitments/${commitment.id}/edit`}
-                          className="text-green-600 hover:text-green-900"
-                        >
-                          <PencilIcon className="h-4 w-4" />
-                        </Link>
-                        <button
-                          onClick={() => setShowDeleteModal(commitment.id)}
-                          className="text-red-600 hover:text-red-900"
-                        >
-                          <TrashIcon className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* Create Commitment Modal */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-            <div className="mt-3">
-              <h3 className="text-lg font-medium text-gray-900 mb-4">Add New Commitment</h3>
-              <form onSubmit={handleCreateCommitment} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Investor</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.investorEntityId}
-                    onChange={(e) => setFormData({ ...formData, investorEntityId: parseInt(e.target.value) })}
-                    className="mt-1 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Fund</label>
-                  <select
-                    required
-                    value={formData.fundId}
-                    onChange={(e) => setFormData({ ...formData, fundId: parseInt(e.target.value) })}
-                    className="mt-1 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                  >
-                    <option value="">Select Fund</option>
-                    <option value="1">Fund 1</option>
-                    <option value="2">Fund 2</option>
-                    <option value="3">Fund 3</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Total Commitment</label>
-                  <input
-                    type="number"
-                    required
-                    value={formData.commitmentAmount}
-                    onChange={(e) => setFormData({ ...formData, commitmentAmount: e.target.value })}
-                    className="mt-1 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Commitment Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.commitmentDate}
-                    onChange={(e) => setFormData({ ...formData, commitmentDate: e.target.value })}
-                    className="mt-1 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Terms</label>
-                  <textarea
-                    value={formData.notes || ''}
-                    onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                    rows={3}
-                    className="mt-1 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-                  />
-                </div>
-                <div className="flex justify-end space-x-3 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setShowCreateModal(false)}
-                    className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 border border-transparent rounded-md hover:bg-indigo-700"
-                  >
-                    Add Commitment
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteModal && (
-        <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-          <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-            <div className="mt-3 text-center">
-              <h3 className="text-lg font-medium text-gray-900">Delete Commitment</h3>
-              <div className="mt-2 px-7 py-3">
-                <p className="text-sm text-gray-500">
-                  Are you sure you want to delete this commitment? This action cannot be undone.
-                </p>
-              </div>
-              <div className="flex justify-center space-x-3 pt-4">
-                <button
-                  onClick={() => setShowDeleteModal(null)}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => showDeleteModal && handleDeleteCommitment(showDeleteModal)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-md hover:bg-red-700"
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+            <TextField
+              label="Commitment Date"
+              type="date"
+              required
+              InputLabelProps={{ shrink: true }}
+              value={form.commitmentDate}
+              onChange={(e) => setForm({ ...form, commitmentDate: e.target.value })}
+            />
+            <TextField label="Notes" multiline rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+          </Box>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving}>Cancel</Button>
+          <Button variant="contained" onClick={handleCreate} disabled={!canSave || saving}>
+            {saving ? 'Saving…' : 'Create Commitment'}
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </Box>
   );
 };
 

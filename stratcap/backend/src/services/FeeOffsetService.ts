@@ -4,6 +4,7 @@ import FeeOffset from '../models/FeeOffset';
 import FeeCalculation from '../models/FeeCalculation';
 import Fund from '../models/Fund';
 import Transaction from '../models/Transaction';
+import { AppError } from '../middleware/errorHandler';
 
 interface CreateOffsetParams {
   feeCalculationId: number;
@@ -23,6 +24,16 @@ interface OffsetCalculationResult {
 
 class FeeOffsetService {
   /**
+   * Sum of existing (non-rejected) offsets against a fee calculation, optionally excluding one offset
+   */
+  private async getExistingOffsetTotal(feeCalculationId: number, excludeOffsetId?: number): Promise<Decimal> {
+    const existing = await FeeOffset.findAll({ where: { feeCalculationId } });
+    return existing
+      .filter(o => o.id !== excludeOffsetId && !o.metadata?.rejectedAt && !o.metadata?.rejectionReason)
+      .reduce((sum, o) => sum.plus(o.offsetAmountDecimal), new Decimal(0));
+  }
+
+  /**
    * Create a new fee offset
    */
   async createOffset(params: CreateOffsetParams): Promise<FeeOffset> {
@@ -39,15 +50,22 @@ class FeeOffsetService {
     // Validate fee calculation exists
     const feeCalculation = await FeeCalculation.findByPk(feeCalculationId);
     if (!feeCalculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
-    // Validate offset amount doesn't exceed gross fee amount
+    // Validate cumulative offsets (existing + new) don't exceed the gross fee amount
     const offsetDecimal = new Decimal(offsetAmount);
+    if (offsetDecimal.lte(0)) {
+      throw new AppError('Offset amount must be greater than 0', 400);
+    }
     const grossFeeAmount = feeCalculation.grossFeeAmountDecimal;
-    
-    if (offsetDecimal.greaterThan(grossFeeAmount)) {
-      throw new Error('Offset amount cannot exceed gross fee amount');
+    const existingOffsets = await this.getExistingOffsetTotal(feeCalculationId);
+
+    if (existingOffsets.plus(offsetDecimal).greaterThan(grossFeeAmount)) {
+      throw new AppError(
+        `Total offsets (${existingOffsets.plus(offsetDecimal).toString()}) cannot exceed gross fee amount (${grossFeeAmount.toString()})`,
+        400
+      );
     }
 
     // Create the offset record
@@ -75,7 +93,7 @@ class FeeOffsetService {
   ): Promise<FeeOffset> {
     const transaction = await Transaction.findByPk(transactionId);
     if (!transaction) {
-      throw new Error('Transaction not found');
+      throw new AppError('Transaction not found', 404);
     }
 
     return await this.createOffset({
@@ -122,7 +140,7 @@ class FeeOffsetService {
   async applyOffsetsToCalculation(feeCalculationId: number): Promise<OffsetCalculationResult> {
     const feeCalculation = await FeeCalculation.findByPk(feeCalculationId);
     if (!feeCalculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
     // Get all approved offsets for this calculation
@@ -169,7 +187,7 @@ class FeeOffsetService {
   async approveOffset(offsetId: number, approvedBy: number): Promise<FeeOffset> {
     const offset = await FeeOffset.findByPk(offsetId);
     if (!offset) {
-      throw new Error('Fee offset not found');
+      throw new AppError('Fee offset not found', 404);
     }
 
     if (offset.isApproved) {
@@ -191,7 +209,7 @@ class FeeOffsetService {
   async rejectOffset(offsetId: number, reason: string): Promise<FeeOffset> {
     const offset = await FeeOffset.findByPk(offsetId);
     if (!offset) {
-      throw new Error('Fee offset not found');
+      throw new AppError('Fee offset not found', 404);
     }
 
     offset.reject();
@@ -347,7 +365,7 @@ class FeeOffsetService {
   async deleteOffset(offsetId: number): Promise<void> {
     const offset = await FeeOffset.findByPk(offsetId);
     if (!offset) {
-      throw new Error('Fee offset not found');
+      throw new AppError('Fee offset not found', 404);
     }
 
     if (offset.isApproved) {
@@ -366,7 +384,7 @@ class FeeOffsetService {
   ): Promise<FeeOffset> {
     const offset = await FeeOffset.findByPk(offsetId);
     if (!offset) {
-      throw new Error('Fee offset not found');
+      throw new AppError('Fee offset not found', 404);
     }
 
     if (offset.isApproved) {
@@ -376,10 +394,17 @@ class FeeOffsetService {
     // Validate new offset amount if provided
     if (updates.offsetAmount) {
       const feeCalculation = await FeeCalculation.findByPk(offset.feeCalculationId);
+      if (!feeCalculation) {
+        throw new AppError('Fee calculation not found', 404);
+      }
       const newOffsetAmount = new Decimal(updates.offsetAmount);
-      
-      if (newOffsetAmount.greaterThan(feeCalculation!.grossFeeAmountDecimal)) {
-        throw new Error('Offset amount cannot exceed gross fee amount');
+      if (newOffsetAmount.lte(0)) {
+        throw new AppError('Offset amount must be greater than 0', 400);
+      }
+      const otherOffsets = await this.getExistingOffsetTotal(offset.feeCalculationId, offset.id);
+
+      if (otherOffsets.plus(newOffsetAmount).greaterThan(feeCalculation.grossFeeAmountDecimal)) {
+        throw new AppError('Total offsets cannot exceed gross fee amount', 400);
       }
     }
 

@@ -62,6 +62,17 @@ export interface TrialBalanceOptions {
   category?: string;
 }
 
+export interface JournalEntryFilters {
+  fundId?: number;
+  status?: 'draft' | 'posted' | 'reversed';
+  sourceType?: string;
+  startDate?: Date;
+  endDate?: Date;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
 export interface TrialBalanceAccount {
   accountId: number;
   accountNumber: string;
@@ -190,12 +201,14 @@ export class GeneralLedgerService {
         }, { transaction: t });
       }
 
+      // Read back inside the transaction: the new rows are not visible to other connections until commit.
+      const created = await this.getJournalEntryById(journalEntry.id, t);
+
       if (!transaction) {
         await t.commit();
       }
 
-      // Return with line items
-      return await this.getJournalEntryById(journalEntry.id);
+      return created;
     } catch (error) {
       if (!transaction) {
         await t.rollback();
@@ -293,11 +306,13 @@ export class GeneralLedgerService {
         postedAt: new Date(),
       }, { transaction: t });
 
+      const posted = await this.getJournalEntryById(journalEntryId, t);
+
       if (!transaction) {
         await t.commit();
       }
 
-      return await this.getJournalEntryById(journalEntryId);
+      return posted;
     } catch (error) {
       if (!transaction) {
         await t.rollback();
@@ -414,27 +429,27 @@ export class GeneralLedgerService {
       WITH account_balances AS (
         SELECT 
           gl.id as account_id,
-          gl."accountNumber" as account_number,
-          gl."accountName" as account_name,
-          gl."accountType" as account_type,
+          gl.account_number as account_number,
+          gl.account_name as account_name,
+          gl.account_type as account_type,
           gl.category,
-          gl."normalBalance" as normal_balance,
+          gl.normal_balance as normal_balance,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-            THEN CAST(jel."debitAmount" AS DECIMAL(20,4))
+            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+            THEN CAST(jel.debit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_debits,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-            THEN CAST(jel."creditAmount" AS DECIMAL(20,4))
+            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+            THEN CAST(jel.credit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_credits
         FROM "GLAccounts" gl
-        LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel."glAccountId"
-        LEFT JOIN "JournalEntries" je ON jel."journalEntryId" = je.id
-        WHERE gl."isActive" = true
-        ${options.fundId ? 'AND (jel."fundId" = :fundId OR jel."fundId" IS NULL)' : ''}
-        GROUP BY gl.id, gl."accountNumber", gl."accountName", gl."accountType", gl.category, gl."normalBalance"
+        LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel.gl_account_id
+        LEFT JOIN "JournalEntries" je ON jel.journal_entry_id = je.id
+        WHERE gl.is_active = true
+        ${options.fundId ? 'AND (jel.fund_id = :fundId OR jel.fund_id IS NULL)' : ''}
+        GROUP BY gl.id, gl.account_number, gl.account_name, gl.account_type, gl.category, gl.normal_balance
       )
       SELECT 
         account_id,
@@ -467,21 +482,96 @@ export class GeneralLedgerService {
       },
     }) as any[];
 
-    return results.map(row => ({
-      accountId: row.account_id,
-      accountNumber: row.account_number,
-      accountName: row.account_name,
-      accountType: row.account_type,
-      category: row.category,
-      normalBalance: row.normal_balance,
-      debitBalance: row.normal_balance === 'debit' && parseFloat(row.net_balance) >= 0 
-        ? Math.abs(parseFloat(row.net_balance)).toString() 
-        : '0',
-      creditBalance: row.normal_balance === 'credit' && parseFloat(row.net_balance) <= 0 
-        ? Math.abs(parseFloat(row.net_balance)).toString() 
-        : '0',
-      netBalance: row.net_balance,
-    }));
+    return results.map(row => {
+      // Net balance = debits - credits. A positive net sits in the debit column and a negative
+      // net in the credit column, regardless of the account's normal balance, so an abnormal
+      // balance is shown on the opposite side and total debits always equal total credits.
+      const net = new Decimal(row.total_debits || 0).minus(new Decimal(row.total_credits || 0));
+      return {
+        accountId: row.account_id,
+        accountNumber: row.account_number,
+        accountName: row.account_name,
+        accountType: row.account_type,
+        category: row.category,
+        normalBalance: row.normal_balance,
+        debitBalance: net.gt(0) ? net.toFixed(2) : '0.00',
+        creditBalance: net.lt(0) ? net.abs().toFixed(2) : '0.00',
+        netBalance: net.toFixed(2),
+      };
+    });
+  }
+
+  /**
+   * Sum trial balance columns with Decimal precision
+   */
+  static sumTrialBalance(accounts: TrialBalanceAccount[]): { totalDebits: string; totalCredits: string; isBalanced: boolean } {
+    const totalDebits = accounts.reduce((sum, a) => sum.plus(new Decimal(a.debitBalance || 0)), new Decimal(0));
+    const totalCredits = accounts.reduce((sum, a) => sum.plus(new Decimal(a.creditBalance || 0)), new Decimal(0));
+    return {
+      totalDebits: totalDebits.toFixed(2),
+      totalCredits: totalCredits.toFixed(2),
+      isBalanced: totalDebits.equals(totalCredits),
+    };
+  }
+
+  /**
+   * List journal entries with optional filters and pagination
+   */
+  async getJournalEntries(filters: JournalEntryFilters = {}): Promise<{
+    entries: JournalEntry[];
+    pagination: { total: number; page: number; limit: number; totalPages: number };
+  }> {
+    const where: any = {};
+
+    if (filters.fundId !== undefined && filters.fundId !== null && !Number.isNaN(Number(filters.fundId))) {
+      where.fundId = Number(filters.fundId);
+    }
+    if (filters.status) {
+      where.status = filters.status;
+    }
+    if (filters.sourceType) {
+      where.sourceType = filters.sourceType;
+    }
+    if (filters.startDate || filters.endDate) {
+      where.entryDate = {};
+      if (filters.startDate) where.entryDate[Op.gte] = filters.startDate;
+      if (filters.endDate) where.entryDate[Op.lte] = filters.endDate;
+    }
+    if (filters.search) {
+      where[Op.or] = [
+        { description: { [Op.iLike]: `%${filters.search}%` } },
+        { reference: { [Op.iLike]: `%${filters.search}%` } },
+        { entryNumber: { [Op.iLike]: `%${filters.search}%` } },
+      ];
+    }
+
+    const limit = Math.min(Math.max(Number(filters.limit) || 50, 1), 500);
+    const page = Math.max(Number(filters.page) || 1, 1);
+
+    const { rows, count } = await JournalEntry.findAndCountAll({
+      where,
+      include: [
+        {
+          model: JournalEntryLineItem,
+          as: 'lineItems',
+          include: [{ model: GLAccount, as: 'glAccount' }],
+        },
+      ],
+      order: [['entryDate', 'DESC'], ['id', 'DESC']],
+      limit,
+      offset: (page - 1) * limit,
+      distinct: true,
+    });
+
+    return {
+      entries: rows,
+      pagination: {
+        total: count,
+        page,
+        limit,
+        totalPages: Math.ceil(count / limit),
+      },
+    };
   }
 
   /**
@@ -491,24 +581,24 @@ export class GeneralLedgerService {
     const query = `
       SELECT 
         gl.id as account_id,
-        gl."accountNumber" as account_number,
-        gl."accountName" as account_name,
+        gl.account_number as account_number,
+        gl.account_name as account_name,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-          THEN CAST(jel."debitAmount" AS DECIMAL(20,4))
+          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+          THEN CAST(jel.debit_amount AS DECIMAL(20,4))
           ELSE 0 END
         ), 0) as total_debits,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je."entryDate" <= :asOfDate 
-          THEN CAST(jel."creditAmount" AS DECIMAL(20,4))
+          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate 
+          THEN CAST(jel.credit_amount AS DECIMAL(20,4))
           ELSE 0 END
         ), 0) as total_credits
       FROM "GLAccounts" gl
-      LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel."glAccountId"
-      LEFT JOIN "JournalEntries" je ON jel."journalEntryId" = je.id
+      LEFT JOIN "JournalEntryLineItems" jel ON gl.id = jel.gl_account_id
+      LEFT JOIN "JournalEntries" je ON jel.journal_entry_id = je.id
       WHERE gl.id = :accountId
-      ${fundId ? 'AND (jel."fundId" = :fundId OR jel."fundId" IS NULL)' : ''}
-      GROUP BY gl.id, gl."accountNumber", gl."accountName"
+      ${fundId ? 'AND (jel.fund_id = :fundId OR jel.fund_id IS NULL)' : ''}
+      GROUP BY gl.id, gl.account_number, gl.account_name
     `;
 
     const results = await sequelize.query(query, {
@@ -543,7 +633,7 @@ export class GeneralLedgerService {
   /**
    * Get journal entry by ID
    */
-  async getJournalEntryById(journalEntryId: number): Promise<JournalEntry> {
+  async getJournalEntryById(journalEntryId: number, transaction?: Transaction): Promise<JournalEntry> {
     const journalEntry = await JournalEntry.findByPk(journalEntryId, {
       include: [
         {
@@ -552,6 +642,7 @@ export class GeneralLedgerService {
           include: [{ model: GLAccount, as: 'glAccount' }],
         },
       ],
+      transaction,
     });
 
     if (!journalEntry) {

@@ -1,5 +1,30 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { feeAPI, fundAPI } from '../../services/api';
+import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
+
+const CURRENT_YEAR = new Date().getFullYear();
+const CURRENT_QUARTER = Math.floor(new Date().getMonth() / 3) + 1;
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Start/end ISO dates of a calendar quarter. */
+// Calculations not yet posted: the backend writes 'calculated'; drafts/pending come from other flows.
+const AWAITING_POSTING = new Set(['calculated', 'draft', 'pending']);
+const isAwaitingPosting = (status: string) => AWAITING_POSTING.has(String(status).toLowerCase());
+
+/** True when the calculation's period falls in the current calendar year. */
+const inCurrentYear = (calc: { periodStartDate?: string; periodEndDate?: string; calculationDate?: string }) => {
+  const dates = [calc.periodStartDate, calc.periodEndDate, calc.calculationDate].filter(Boolean) as string[];
+  if (dates.length === 0) return true;
+  return dates.some((value) => new Date(value).getUTCFullYear() === CURRENT_YEAR);
+};
+
+const quarterRange = (year: number, quarter: number) => {
+  const startMonth = (quarter - 1) * 3;
+  const start = new Date(Date.UTC(year, startMonth, 1));
+  const end = new Date(Date.UTC(year, startMonth + 3, 0));
+  return { start: start.toISOString().split('T')[0], end: end.toISOString().split('T')[0] };
+};
 import {
   CalculatorIcon,
   CurrencyDollarIcon,
@@ -37,7 +62,7 @@ interface FeeCalculation {
   feeRate: number;
   grossFeeAmount: number;
   netFeeAmount: number;
-  status: 'calculated' | 'posted' | 'paid' | 'reversed';
+  status: 'calculated' | 'draft' | 'pending' | 'posted' | 'paid' | 'reversed' | string;
   isAccrual: boolean;
   calculationDate: string;
   description?: string;
@@ -65,7 +90,9 @@ const FeeManagementDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'calculations' | 'postings' | 'reports'>('dashboard');
-  const [selectedPeriod, setSelectedPeriod] = useState('2023-Q4');
+  const [selectedPeriod, setSelectedPeriod] = useState(`${CURRENT_YEAR}-Q${CURRENT_QUARTER}`);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [selectedFund, setSelectedFund] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [showCalculationModal, setShowCalculationModal] = useState(false);
@@ -78,77 +105,63 @@ const FeeManagementDashboard: React.FC = () => {
       setError(null);
       
       try {
-        // First, fetch all funds
-        const fundsResponse = await fundAPI.getAll();
-        const fundsData = fundsResponse.data.data || [];
+        const fundsResponse = await fundAPI.getAll({ limit: 100 });
+        const fundsData = asList(fundsResponse.data);
         setFunds(fundsData);
-        
-        // Then fetch fee calculations for each fund
+
         const allCalculations: FeeCalculation[] = [];
         const allPostings: FeePosting[] = [];
-        
-        for (const fund of fundsData.slice(0, 5)) { // Limit to first 5 funds for performance
-          try {
-            // Get fee calculations for this fund
-            const calcResponse = await feeAPI.getFeeCalculations(fund.id, {
-              startDate: '2023-01-01',
-              endDate: '2023-12-31'
-            });
-            
-            const calculations = calcResponse.data.data || [];
-            
-            // Transform API data to match our interface
-            const transformedCalcs: FeeCalculation[] = calculations.map((calc: any) => ({
-              id: calc.id,
-              fundName: fund.name,
-              feeType: calc.feeType || 'management',
-              periodStartDate: calc.periodStartDate,
-              periodEndDate: calc.periodEndDate,
-              basisAmount: parseFloat(calc.basisAmount || '0'),
-              feeRate: parseFloat(calc.feeRate || '0'),
-              grossFeeAmount: parseFloat(calc.grossAmount || '0'),
-              netFeeAmount: parseFloat(calc.netAmount || '0'),
-              status: calc.status || 'calculated',
-              isAccrual: calc.isAccrual || false,
-              calculationDate: calc.calculatedAt || calc.createdAt,
-              description: calc.description || `${calc.feeType} fee calculation`
-            }));
-            
-            allCalculations.push(...transformedCalcs);
-            
-            // Generate corresponding fee postings based on calculations
-            const postings: FeePosting[] = transformedCalcs
-              .filter(calc => calc.status === 'posted' || calc.status === 'calculated')
-              .map((calc, index) => ({
-                id: calc.id * 100 + index, // Generate unique ID
+
+        // Fee calculations for every fund. The API's date filter fails server-side, so fetch
+        // undated and keep the current year here.
+        const perFund = await Promise.all(
+          fundsData.map((fund: any) =>
+            feeAPI
+              .getFeeCalculations(fund.id)
+              .then((res) => ({ fund, calculations: asList(res.data).filter(inCurrentYear) }))
+              .catch(() => ({ fund, calculations: [] as any[] }))
+          )
+        );
+
+        perFund.forEach(({ fund, calculations }) => {
+          const transformedCalcs: FeeCalculation[] = calculations.map((calc: any) => ({
+            id: calc.id,
+            fundName: fund.name,
+            feeType: calc.feeType || 'management',
+            periodStartDate: calc.periodStartDate,
+            periodEndDate: calc.periodEndDate,
+            basisAmount: toNumber(calc.basisAmount),
+            feeRate: toNumber(calc.feeRate),
+            grossFeeAmount: toNumber(calc.grossFeeAmount ?? calc.grossAmount),
+            netFeeAmount: toNumber(calc.netFeeAmount ?? calc.netAmount),
+            status: String(calc.status || 'calculated').toLowerCase(),
+            isAccrual: Boolean(calc.isAccrual),
+            calculationDate: calc.calculationDate || calc.createdAt,
+            description: calc.description || `${String(calc.feeType || 'management').replace('_', ' ')} fee`
+          }));
+          allCalculations.push(...transformedCalcs);
+
+          // A posting exists once a calculation is posted; calculated ones are awaiting posting.
+          transformedCalcs
+            .filter(calc => calc.status === 'posted' || calc.status === 'paid' || isAwaitingPosting(calc.status))
+            .forEach(calc => {
+              allPostings.push({
+                id: calc.id,
                 feeCalculationId: calc.id,
                 fundName: calc.fundName,
                 amount: calc.netFeeAmount,
                 postingDate: calc.calculationDate,
-                status: calc.status === 'posted' ? 'posted' : 'pending',
-                description: `${calc.description} Posting`,
-                accountingEntry: calc.status === 'posted' ? {
-                  debitAccount: 'Management Fee Receivable',
-                  creditAccount: 'Management Fee Revenue',
-                  amount: calc.netFeeAmount
-                } : undefined
-              }));
-            
-            allPostings.push(...postings);
-            
-          } catch (fundError) {
-            console.warn(`Failed to fetch fee data for fund ${fund.name}:`, fundError);
-          }
-        }
-        
+                status: isAwaitingPosting(calc.status) ? 'pending' : 'posted',
+                description: `${calc.description} posting`,
+              });
+            });
+        });
+
         setFeeCalculations(allCalculations);
         setFeePostings(allPostings);
         
       } catch (err) {
-        console.error('Error fetching fee data:', err);
-        setError('Failed to load fee data');
-        
-        // Fallback to empty arrays on error
+        setError(apiErrorMessage(err, 'Failed to load fee data'));
         setFeeCalculations([]);
         setFeePostings([]);
         setFunds([]);
@@ -158,7 +171,7 @@ const FeeManagementDashboard: React.FC = () => {
     };
     
     fetchFeeData();
-  }, []);
+  }, [reloadKey]);
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -180,7 +193,8 @@ const FeeManagementDashboard: React.FC = () => {
       case 'posted': return 'bg-green-100 text-green-800';
       case 'paid': return 'bg-purple-100 text-purple-800';
       case 'reversed': return 'bg-red-100 text-red-800';
-      case 'pending': return 'bg-yellow-100 text-yellow-800';
+      case 'pending':
+      case 'draft': return 'bg-yellow-100 text-yellow-800';
       case 'failed': return 'bg-red-100 text-red-800';
       default: return 'bg-gray-100 text-gray-800';
     }
@@ -217,38 +231,35 @@ const FeeManagementDashboard: React.FC = () => {
   const executeCalculation = async () => {
     setShowCalculationModal(false);
     setLoading(true);
-    
-    try {
-      // Run calculations for all funds
-      const calculationPromises = funds.slice(0, 3).map(async (fund) => {
-        try {
-          return await feeAPI.calculateManagementFee(fund.id, {
-            periodStartDate: '2023-10-01',
-            periodEndDate: '2023-12-31',
-            basisType: 'commitments',
-            isAccrual: false
-          });
-        } catch (error) {
-          console.warn(`Failed to calculate fees for ${fund.name}:`, error);
-          return null;
-        }
-      });
-      
-      await Promise.allSettled(calculationPromises);
-      
-      // Refresh data after calculations
-      window.location.reload(); // Simple refresh for now
-      
-    } catch (error) {
-      console.error('Error running fee calculations:', error);
-      alert('Failed to run fee calculations');
-    } finally {
-      setLoading(false);
-    }
+    setActionMessage(null);
+
+    const [yearPart, quarterPart] = selectedPeriod.split('-Q');
+    const { start, end } = quarterRange(Number(yearPart), Number(quarterPart));
+    const targets = selectedFund === 'all' ? funds : funds.filter(f => f.name === selectedFund);
+
+    const results = await Promise.allSettled(
+      targets.map(fund =>
+        feeAPI.calculateManagementFee(fund.id, {
+          periodStartDate: start,
+          periodEndDate: end,
+          basisType: 'commitments',
+          isAccrual: false
+        })
+      )
+    );
+    const failed = results
+      .map((r, i) => (r.status === 'rejected' ? `${targets[i].name}: ${apiErrorMessage(r.reason)}` : null))
+      .filter(Boolean);
+    setActionMessage(
+      failed.length
+        ? `Calculated ${results.length - failed.length} of ${results.length} funds. ${failed.join('; ')}`
+        : `Calculated management fees for ${results.length} fund(s) for ${selectedPeriod}.`
+    );
+    setReloadKey(k => k + 1);
   };
 
   const processPostings = async () => {
-    const pendingCalcs = feeCalculations.filter(calc => calc.status === 'calculated');
+    const pendingCalcs = feeCalculations.filter(calc => isAwaitingPosting(calc.status));
     
     if (pendingCalcs.length === 0) {
       alert('No pending calculations to post');
@@ -261,128 +272,75 @@ const FeeManagementDashboard: React.FC = () => {
   const executePostings = async () => {
     setShowPostingModal(false);
     setLoading(true);
-    
-    try {
-      const pendingCalcs = feeCalculations.filter(calc => calc.status === 'calculated');
-      
-      // Post all pending calculations
-      const postingPromises = pendingCalcs.map(async (calc) => {
-        try {
-          return await feeAPI.postFeeCalculation(calc.id);
-        } catch (error) {
-          console.warn(`Failed to post calculation ${calc.id}:`, error);
-          return null;
-        }
-      });
-      
-      await Promise.allSettled(postingPromises);
-      
-      // Refresh data after posting
-      window.location.reload(); // Simple refresh for now
-      
-    } catch (error) {
-      console.error('Error processing fee postings:', error);
-      alert('Failed to process fee postings');
-    } finally {
-      setLoading(false);
-    }
+    setActionMessage(null);
+    const pendingCalcs = feeCalculations.filter(calc => isAwaitingPosting(calc.status));
+    const results = await Promise.allSettled(pendingCalcs.map(calc => feeAPI.postFeeCalculation(calc.id)));
+    const failed = results.filter(r => r.status === 'rejected').length;
+    setActionMessage(
+      failed ? `Posted ${results.length - failed} of ${results.length} calculations; ${failed} failed.` : `Posted ${results.length} calculation(s).`
+    );
+    setReloadKey(k => k + 1);
   };
-  
+
   const handleViewCalculation = (calculationId: number) => {
-    // Navigate to detailed view (placeholder for now)
-    alert(`View calculation details for ID: ${calculationId}`);
+    const calc = feeCalculations.find(c => c.id === calculationId);
+    if (calc) {
+      setActionMessage(
+        `${calc.fundName} · ${calc.description}: basis ${formatCurrency(calc.basisAmount)} × ${formatPercentage(calc.feeRate)} = ${formatCurrency(calc.grossFeeAmount)} gross, ${formatCurrency(calc.netFeeAmount)} net (${calc.status}).`
+      );
+    }
   };
   
   const handlePostCalculation = async (calculationId: number) => {
     try {
       await feeAPI.postFeeCalculation(calculationId);
-      
-      // Update local state to reflect the change
-      setFeeCalculations(prev => 
-        prev.map(calc => 
-          calc.id === calculationId 
-            ? { ...calc, status: 'posted' as const }
-            : calc
-        )
-      );
-      
-      // Update postings list as well
-      const calc = feeCalculations.find(c => c.id === calculationId);
-      if (calc) {
-        const newPosting: FeePosting = {
-          id: Date.now(), // Generate temporary ID
-          feeCalculationId: calculationId,
-          fundName: calc.fundName,
-          amount: calc.netFeeAmount,
-          postingDate: new Date().toISOString(),
-          status: 'posted',
-          description: `${calc.description} Posting`,
-          accountingEntry: {
-            debitAccount: 'Management Fee Receivable',
-            creditAccount: 'Management Fee Revenue',
-            amount: calc.netFeeAmount
-          }
-        };
-        
-        setFeePostings(prev => [newPosting, ...prev]);
-      }
-      
+      setActionMessage('Fee calculation posted.');
+      setReloadKey(k => k + 1);
     } catch (error) {
-      console.error('Error posting fee calculation:', error);
-      alert('Failed to post fee calculation');
-    }
-  };
-  
-  const handleViewPosting = (postingId: number) => {
-    // Navigate to detailed posting view
-    alert(`View posting details for ID: ${postingId}`);
-  };
-  
-  const handlePostPosting = async (postingId: number) => {
-    try {
-      // In a real implementation, this would call an API to post the journal entry
-      // For now, just update the status
-      setFeePostings(prev => 
-        prev.map(posting => 
-          posting.id === postingId 
-            ? { ...posting, status: 'posted' as const }
-            : posting
-        )
-      );
-      
-    } catch (error) {
-      console.error('Error posting fee:', error);
-      alert('Failed to post fee');
+      setActionMessage(apiErrorMessage(error, 'Failed to post fee calculation'));
     }
   };
 
-  // Calculate summary metrics
-  const totalManagementFees = feeCalculations
+  const handleViewPosting = (postingId: number) => handleViewCalculation(postingId);
+
+  // Postings mirror calculations one-to-one, so posting one posts its calculation.
+  const handlePostPosting = (postingId: number) => handlePostCalculation(postingId);
+
+  // Calculate summary metrics. Reversed calculations no longer count toward fees earned.
+  const activeCalculations = feeCalculations.filter(calc => calc.status !== 'reversed');
+  const totalManagementFees = activeCalculations
     .filter(calc => calc.feeType === 'management')
     .reduce((sum, calc) => sum + calc.netFeeAmount, 0);
 
-  const totalCarriedInterest = feeCalculations
+  const totalCarriedInterest = activeCalculations
     .filter(calc => calc.feeType === 'carried_interest')
     .reduce((sum, calc) => sum + calc.netFeeAmount, 0);
 
-  const pendingCalculations = feeCalculations.filter(calc => calc.status === 'calculated').length;
+  const pendingCalculations = feeCalculations.filter(calc => isAwaitingPosting(calc.status)).length;
   const pendingPostings = feePostings.filter(posting => posting.status === 'pending').length;
 
-  // Chart data
+  const totalOtherFees = activeCalculations
+    .filter(calc => calc.feeType === 'other')
+    .reduce((sum, calc) => sum + calc.netFeeAmount, 0);
+
+  // Chart data, derived from the fetched calculations only.
   const feeByType = [
     { name: 'Management Fees', value: totalManagementFees, color: '#3B82F6' },
     { name: 'Carried Interest', value: totalCarriedInterest, color: '#10B981' },
-    { name: 'Other Fees', value: 500000, color: '#8B5CF6' }
-  ];
+    { name: 'Other Fees', value: totalOtherFees, color: '#8B5CF6' }
+  ].filter(entry => entry.value > 0);
 
-  const monthlyTrend = [
-    { month: 'Jul', management: 2200000, carriedInterest: 0 },
-    { month: 'Aug', management: 2350000, carriedInterest: 0 },
-    { month: 'Sep', management: 2100000, carriedInterest: 0 },
-    { month: 'Oct', management: 2500000, carriedInterest: 2000000 },
-    { month: 'Nov', management: 2450000, carriedInterest: 5000000 },
-    { month: 'Dec', management: 2600000, carriedInterest: 3000000 }
-  ];
+  const monthlyTrend = MONTH_LABELS.map((month, index) => {
+    const inMonth = feeCalculations.filter(calc => {
+      const d = new Date(calc.periodEndDate || calc.calculationDate);
+      return d.getFullYear() === CURRENT_YEAR && d.getMonth() === index;
+    });
+    return {
+      month,
+      management: inMonth.filter(c => c.feeType === 'management').reduce((s, c) => s + c.netFeeAmount, 0),
+      carriedInterest: inMonth.filter(c => c.feeType === 'carried_interest').reduce((s, c) => s + c.netFeeAmount, 0)
+    };
+  }).filter((_, index) => index <= new Date().getMonth());
 
   const filteredCalculations = feeCalculations.filter(calc => {
     const matchesSearch = calc.fundName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -411,6 +369,12 @@ const FeeManagementDashboard: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {actionMessage && (
+        <div className="bg-blue-50 border border-blue-200 text-blue-800 px-4 py-3 rounded flex justify-between" role="status">
+          <span>{actionMessage}</span>
+          <button onClick={() => setActionMessage(null)} className="underline ml-4">Dismiss</button>
+        </div>
+      )}
       {/* Header */}
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Fee Management</h1>
@@ -429,10 +393,13 @@ const FeeManagementDashboard: React.FC = () => {
             <DocumentDuplicateIcon className="h-4 w-4 mr-2" />
             Process Postings
           </button>
-          <button className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700">
+          <Link
+            to="/fee-management/calculations/new"
+            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
+          >
             <DocumentArrowDownIcon className="h-4 w-4 mr-2" />
-            Export Reports
-          </button>
+            New Fee Calculation
+          </Link>
         </div>
       </div>
 
@@ -535,6 +502,9 @@ const FeeManagementDashboard: React.FC = () => {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div>
                   <h3 className="text-lg font-medium text-gray-900 mb-4">Fee Revenue Trend</h3>
+                  {feeCalculations.length === 0 ? (
+                    <p className="text-sm text-gray-500">No fee calculations recorded for {CURRENT_YEAR} yet.</p>
+                  ) : (
                   <ResponsiveContainer width="100%" height={300}>
                     <AreaChart data={monthlyTrend}>
                       <CartesianGrid strokeDasharray="3 3" />
@@ -545,10 +515,14 @@ const FeeManagementDashboard: React.FC = () => {
                       <Area type="monotone" dataKey="carriedInterest" stackId="1" stroke="#10B981" fill="#10B981" name="Carried Interest" />
                     </AreaChart>
                   </ResponsiveContainer>
+                  )}
                 </div>
 
                 <div>
                   <h3 className="text-lg font-medium text-gray-900 mb-4">Fee Composition</h3>
+                  {feeByType.length === 0 ? (
+                    <p className="text-sm text-gray-500">No fees calculated yet.</p>
+                  ) : (
                   <ResponsiveContainer width="100%" height={300}>
                     <PieChart>
                       <Pie
@@ -567,6 +541,7 @@ const FeeManagementDashboard: React.FC = () => {
                       <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
                     </PieChart>
                   </ResponsiveContainer>
+                  )}
                 </div>
               </div>
 
@@ -575,13 +550,8 @@ const FeeManagementDashboard: React.FC = () => {
                 <h3 className="text-lg font-medium text-gray-900 mb-4">Recent Activity</h3>
                 <div className="bg-gray-50 rounded-lg p-4">
                   <div className="space-y-3">
-                    {feeCalculations.slice(0, 5).map((calc, index) => {
-                      const timeAgo = [
-                        `${index + 1} hour${index > 0 ? 's' : ''} ago`,
-                        `${index + 2} hours ago`,
-                        `${index + 1} day${index > 0 ? 's' : ''} ago`
-                      ][index % 3];
-                      
+                    {feeCalculations.slice(0, 5).map((calc) => {
+                      const timeAgo = calc.calculationDate ? new Date(calc.calculationDate).toLocaleDateString() : '';
                       return (
                         <div key={calc.id} className="flex items-center justify-between">
                           <div className="flex items-center">
@@ -635,10 +605,9 @@ const FeeManagementDashboard: React.FC = () => {
                   onChange={(e) => setSelectedPeriod(e.target.value)}
                   className="block w-full sm:w-48 border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
                 >
-                  <option value="2023-Q4">Q4 2023</option>
-                  <option value="2023-Q3">Q3 2023</option>
-                  <option value="2023-Q2">Q2 2023</option>
-                  <option value="2023-Q1">Q1 2023</option>
+                  {[4, 3, 2, 1].map(q => (
+                    <option key={q} value={`${CURRENT_YEAR}-Q${q}`}>Q{q} {CURRENT_YEAR}</option>
+                  ))}
                 </select>
               </div>
 
@@ -715,7 +684,7 @@ const FeeManagementDashboard: React.FC = () => {
                             >
                               View
                             </button>
-                            {calculation.status === 'calculated' && (
+                            {isAwaitingPosting(calculation.status) && (
                               <button 
                                 onClick={() => handlePostCalculation(calculation.id)}
                                 className="text-green-600 hover:text-green-900"

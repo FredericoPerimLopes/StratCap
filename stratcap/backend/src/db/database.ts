@@ -56,6 +56,18 @@ export const connectDatabase = async (): Promise<void> => {
       console.log('🔄 Syncing database schema with INTEGER models...');
       await sequelize.sync({ force: true, alter: false });
       console.log(`✅ Database synchronized: ${Object.keys(sequelize.models).length} tables created`);
+
+      // Development sign-in account. The User model's beforeCreate hook bcrypt-hashes the password.
+      await models.default.User.create({
+        email: 'verify@example.com',
+        password: 'verify-password-1',
+        firstName: 'Verify',
+        lastName: 'Admin',
+        role: 'admin',
+        isActive: true,
+        mfaEnabled: false,
+      });
+      console.log('👤 Seeded development admin user verify@example.com');
       
       // Log created tables for verification
       const tableNames = Object.keys(sequelize.models);

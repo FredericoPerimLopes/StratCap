@@ -39,6 +39,7 @@ import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
+import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
 import { formatCurrency } from '../../utils/formatters';
 
 interface JournalEntryLineItem {
@@ -66,6 +67,11 @@ const validationSchema = Yup.object({
   sourceType: Yup.string().required('Source type is required'),
   lineItems: Yup.array()
     .min(2, 'At least two line items are required')
+    .test('accounts', 'Every line needs a GL account', (lineItems) =>
+      Boolean(lineItems && lineItems.every((item: any) => item.glAccountId)))
+    .test('amounts', 'Every line needs a debit or a credit amount', (lineItems) =>
+      Boolean(lineItems && lineItems.every((item: any) =>
+        parseFloat(item.debitAmount || '0') > 0 || parseFloat(item.creditAmount || '0') > 0)))
     .test('balanced', 'Journal entry must be balanced', function(lineItems) {
       if (!lineItems || lineItems.length < 2) return false;
       
@@ -90,7 +96,11 @@ const JournalEntryForm: React.FC = () => {
   const [funds, setFunds] = useState<any[]>([]);
   const [validationResult, setValidationResult] = useState<any>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [entryStatus, setEntryStatus] = useState<string | null>(null);
   const isEdit = !!id;
+  // The API has no update endpoint: saved entries are read-only and drafts can only be posted.
+  const readOnly = isEdit;
 
   useEffect(() => {
     fetchGLAccounts();
@@ -103,19 +113,20 @@ const JournalEntryForm: React.FC = () => {
   const fetchGLAccounts = async () => {
     try {
       const response = await api.get('/general-ledger/accounts');
-      setGLAccounts(response.data.data || []);
+      setGLAccounts(asList(response.data));
+      setAccountsError(null);
     } catch (error) {
-      console.error('Error fetching GL accounts:', error);
-      enqueueSnackbar('Failed to load GL accounts', { variant: 'error' });
+      setGLAccounts([]);
+      setAccountsError(apiErrorMessage(error, 'Failed to load GL accounts'));
     }
   };
 
   const fetchFunds = async () => {
     try {
-      const response = await api.get('/funds');
-      setFunds(response.data.data || []);
-    } catch (error) {
-      console.error('Error fetching funds:', error);
+      const response = await api.get('/funds', { params: { limit: 100 } });
+      setFunds(asList(response.data));
+    } catch {
+      setFunds([]);
     }
   };
 
@@ -123,17 +134,18 @@ const JournalEntryForm: React.FC = () => {
     try {
       setLoading(true);
       const response = await api.get(`/general-ledger/journal-entries/${id}`);
-      const entry = response.data.data;
-      
+      const entry: any = asRecord(response.data) || {};
+      setEntryStatus(entry.status || null);
+
       formik.setValues({
-        entryDate: new Date(entry.entryDate),
-        description: entry.description,
-        reference: entry.reference,
-        sourceType: entry.sourceType,
-        fundId: entry.fundId,
-        lineItems: entry.lineItems.map((item: any) => ({
-          id: item.id,
-          glAccountId: item.glAccountId.toString(), // Ensure it's string for form
+        entryDate: entry.entryDate ? new Date(entry.entryDate) : new Date(),
+        description: entry.description || '',
+        reference: entry.reference || '',
+        sourceType: entry.sourceType || 'manual',
+        fundId: entry.fundId ? String(entry.fundId) : '',
+        lineItems: (entry.lineItems || []).map((item: any) => ({
+          id: String(item.id),
+          glAccountId: String(item.glAccountId ?? ''),
           glAccountName: item.glAccount?.accountName,
           debitAmount: item.debitAmount,
           creditAmount: item.creditAmount,
@@ -142,8 +154,7 @@ const JournalEntryForm: React.FC = () => {
         })),
       });
     } catch (error) {
-      console.error('Error fetching journal entry:', error);
-      enqueueSnackbar('Failed to load journal entry', { variant: 'error' });
+      enqueueSnackbar(apiErrorMessage(error, 'Failed to load journal entry'), { variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -167,35 +178,27 @@ const JournalEntryForm: React.FC = () => {
         setLoading(true);
         
         const payload = {
-          entryDate: values.entryDate?.toISOString(),
-          description: values.description,
-          reference: values.reference,
+          entryDate: values.entryDate?.toISOString().split('T')[0],
+          description: values.description.trim(),
+          reference: values.reference?.trim() || undefined,
           sourceType: values.sourceType,
-          fundId: values.fundId ? parseInt(values.fundId) : undefined,
+          fundId: values.fundId ? parseInt(values.fundId, 10) : undefined,
           lineItems: values.lineItems.map(item => ({
-            glAccountId: parseInt(item.glAccountId), // Convert string to number
+            glAccountId: parseInt(item.glAccountId, 10),
             debitAmount: item.debitAmount || '0',
             creditAmount: item.creditAmount || '0',
-            description: item.description,
-            reference: item.reference,
+            description: item.description || undefined,
+            reference: item.reference || undefined,
           })),
         };
 
-        if (isEdit) {
-          await api.put(`/general-ledger/journal-entries/${id}`, payload);
-          enqueueSnackbar('Journal entry updated successfully', { variant: 'success' });
-        } else {
-          await api.post('/general-ledger/journal-entries', payload);
-          enqueueSnackbar('Journal entry created successfully', { variant: 'success' });
-        }
-        
-        navigate('/general-ledger/journal-entries');
+        const response = await api.post('/general-ledger/journal-entries', payload);
+        const created: any = asRecord(response.data);
+        enqueueSnackbar('Journal entry saved as draft', { variant: 'success' });
+        // Open the saved draft so it can be reviewed and posted.
+        navigate(created?.id ? `/general-ledger/journal-entries/${created.id}/edit` : '/general-ledger/journal-entries');
       } catch (error: any) {
-        console.error('Error saving journal entry:', error);
-        enqueueSnackbar(
-          error.response?.data?.message || 'Failed to save journal entry',
-          { variant: 'error' }
-        );
+        enqueueSnackbar(apiErrorMessage(error, 'Failed to save journal entry'), { variant: 'error' });
       } finally {
         setLoading(false);
       }
@@ -221,7 +224,7 @@ const JournalEntryForm: React.FC = () => {
     const updatedLineItems = [...formik.values.lineItems];
     
     if (field === 'glAccountId') {
-      const account = glAccounts.find(acc => acc.id === value);
+      const account = glAccounts.find(acc => String(acc.id) === value);
       updatedLineItems[index] = {
         ...updatedLineItems[index],
         glAccountId: value,
@@ -252,13 +255,15 @@ const JournalEntryForm: React.FC = () => {
   const validateEntry = async () => {
     try {
       const response = await api.post('/general-ledger/journal-entries/validate', {
-        lineItems: formik.values.lineItems,
+        lineItems: formik.values.lineItems.map((item) => ({
+          ...item,
+          glAccountId: item.glAccountId ? parseInt(item.glAccountId, 10) : undefined,
+        })),
       });
       setValidationResult(response.data.data);
       setPreviewOpen(true);
     } catch (error: any) {
-      console.error('Error validating entry:', error);
-      enqueueSnackbar('Validation failed', { variant: 'error' });
+      enqueueSnackbar(apiErrorMessage(error, 'Validation failed'), { variant: 'error' });
     }
   };
 
@@ -269,11 +274,7 @@ const JournalEntryForm: React.FC = () => {
       enqueueSnackbar('Journal entry posted successfully', { variant: 'success' });
       navigate('/general-ledger/journal-entries');
     } catch (error: any) {
-      console.error('Error posting entry:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to post journal entry',
-        { variant: 'error' }
-      );
+      enqueueSnackbar(apiErrorMessage(error, 'Failed to post journal entry'), { variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -298,8 +299,27 @@ const JournalEntryForm: React.FC = () => {
     <LocalizationProvider dateAdapter={AdapterDateFns}>
       <Box>
         <Typography variant="h4" gutterBottom>
-          {isEdit ? 'Edit Journal Entry' : 'New Journal Entry'}
+          {isEdit ? 'Journal Entry' : 'New Journal Entry'}
+          {entryStatus && <Chip label={entryStatus.toUpperCase()} size="small" sx={{ ml: 2, verticalAlign: 'middle' }} />}
         </Typography>
+
+        {accountsError && (
+          <Alert severity="error" sx={{ mb: 2 }}>{accountsError}</Alert>
+        )}
+        {!accountsError && glAccounts.length === 0 && !readOnly && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            No GL accounts exist yet. Create the chart of accounts before entering journal entries.
+          </Alert>
+        )}
+        {readOnly && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Saved journal entries can't be edited.{' '}
+            {entryStatus === 'draft' ? 'Review the entry and post it to the ledger.' : 'Reverse it and create a new entry to correct it.'}
+          </Alert>
+        )}
+        {formik.submitCount > 0 && typeof formik.errors.lineItems === 'string' && (
+          <Alert severity="error" sx={{ mb: 2 }}>{formik.errors.lineItems}</Alert>
+        )}
 
         <form onSubmit={formik.handleSubmit}>
           <Grid container spacing={3}>
@@ -435,7 +455,7 @@ const JournalEntryForm: React.FC = () => {
                                 error={!lineItem.glAccountId && formik.submitCount > 0}
                               >
                                 {glAccounts.map((account) => (
-                                  <MenuItem key={account.id} value={account.id}>
+                                  <MenuItem key={account.id} value={String(account.id)}>
                                     {account.accountNumber} - {account.accountName}
                                   </MenuItem>
                                 ))}
@@ -536,31 +556,33 @@ const JournalEntryForm: React.FC = () => {
               <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
                 <Button
                   variant="outlined"
-                  onClick={() => navigate('/general-ledger/journal-entries')}
+                  onClick={() => navigate(isEdit ? '/general-ledger/journal-entries' : '/general-ledger/trial-balance')}
                   disabled={loading}
                 >
-                  Cancel
+                  {isEdit ? 'New Entry' : 'Cancel'}
                 </Button>
                 
                 <Button
                   variant="outlined"
                   startIcon={<PreviewIcon />}
                   onClick={validateEntry}
-                  disabled={loading || !isBalanced}
+                  disabled={loading || !isBalanced || formik.values.lineItems.some((item) => !item.glAccountId)}
                 >
                   Validate
                 </Button>
 
-                <Button
-                  type="submit"
-                  variant="contained"
-                  startIcon={<SaveIcon />}
-                  disabled={loading || !isBalanced}
-                >
-                  {loading ? 'Saving...' : isEdit ? 'Update Entry' : 'Save as Draft'}
-                </Button>
+                {!readOnly && (
+                  <Button
+                    type="submit"
+                    variant="contained"
+                    startIcon={<SaveIcon />}
+                    disabled={loading || !isBalanced || glAccounts.length === 0}
+                  >
+                    {loading ? 'Saving...' : 'Save as Draft'}
+                  </Button>
+                )}
 
-                {isEdit && (
+                {isEdit && entryStatus === 'draft' && (
                   <Button
                     variant="contained"
                     color="success"

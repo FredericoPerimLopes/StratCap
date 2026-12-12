@@ -276,7 +276,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         },
       },
       calculatedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -284,7 +284,7 @@ export function initBorrowingBase(sequelize: Sequelize): typeof BorrowingBase {
         },
       },
       approvedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',

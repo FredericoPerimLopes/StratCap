@@ -7,6 +7,16 @@ import { PaydownService, PaydownRequest } from '../services/PaydownService';
 import { BorrowingBaseService, BorrowingBaseRequest } from '../services/BorrowingBaseService';
 import { CreditFacilityFeeService } from '../services/CreditFacilityFeeService';
 import sequelize from '../db/database';
+import { CreditFacility } from '../models/CreditFacility';
+
+/**
+ * Parse a fund id (CreditFacility.fundId is an INTEGER). Returns null when absent/invalid.
+ */
+const parseFundId = (raw: unknown): number | null => {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
 
 export class CreditFacilityController {
   private creditFacilityService: CreditFacilityService;
@@ -24,14 +34,57 @@ export class CreditFacilityController {
   }
 
   /**
+   * List all credit facilities (GET /api/credit-facilities), optionally filtered by ?fundId=
+   */
+  getAllFacilities = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const where: any = {};
+      if (req.query.fundId !== undefined && req.query.fundId !== '') {
+        const fundId = parseFundId(req.query.fundId);
+        if (fundId === null) {
+          res.status(400).json({ success: false, message: 'Invalid fundId' });
+          return;
+        }
+        where.fundId = fundId;
+      }
+      if (req.query.status) {
+        where.facilityStatus = req.query.status;
+      }
+
+      const facilities = await CreditFacility.findAll({
+        where,
+        order: [['createdAt', 'DESC']],
+      });
+
+      res.json({
+        success: true,
+        data: facilities,
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: error instanceof Error ? error.message : 'An error occurred',
+      });
+    }
+  };
+
+  /**
    * Create a new credit facility
    */
   createFacility = async (req: AuthRequest, res: Response): Promise<void> => {
     const transaction: Transaction = await sequelize.transaction();
     
     try {
+      const parsedFundId = parseFundId(req.body.fundId);
+      if (parsedFundId === null) {
+        await transaction.rollback();
+        res.status(400).json({ success: false, message: 'A valid integer fundId is required' });
+        return;
+      }
+
       const request: CreditFacilityCreateRequest = {
-        fundId: req.body.fundId,
+        // CreditFacility.fundId is an INTEGER column
+        fundId: parsedFundId as any,
         facilityName: req.body.facilityName,
         lender: req.body.lender,
         facilityType: req.body.facilityType,
@@ -124,8 +177,12 @@ export class CreditFacilityController {
    */
   getFacilitiesByFund = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.params.fundId;
-      const facilities = await this.creditFacilityService.getFacilitiesByFund(fundId);
+      const fundId = parseFundId(req.params.fundId);
+      if (fundId === null) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
+      const facilities = await this.creditFacilityService.getFacilitiesByFund(fundId as any);
       
       res.json({
         success: true,
@@ -164,8 +221,12 @@ export class CreditFacilityController {
    */
   getCreditMetrics = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.params.fundId;
-      const metrics = await this.creditFacilityService.getCreditMetrics(fundId);
+      const fundId = parseFundId(req.params.fundId);
+      if (fundId === null) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
+      const metrics = await this.creditFacilityService.getCreditMetrics(fundId as any);
       
       res.json({
         success: true,
@@ -637,8 +698,15 @@ export class CreditFacilityController {
    */
   getFacilitiesRequiringAttention = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const fundId = req.query.fundId as string;
-      const attention = await this.creditFacilityService.getFacilitiesRequiringAttention(fundId);
+      const hasFundId = req.query.fundId !== undefined && req.query.fundId !== '';
+      const fundId = parseFundId(req.query.fundId);
+      if (hasFundId && fundId === null) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
+      const attention = await this.creditFacilityService.getFacilitiesRequiringAttention(
+        fundId === null ? undefined : (fundId as any)
+      );
       
       res.json({
         success: true,

@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { fundFamilyAPI } from '../../services/api';
+import { apiErrorMessage, asList } from '../../utils/apiData';
 
 export interface FundFamily {
   id: number;
@@ -67,24 +68,36 @@ export const fetchFundFamilyById = createAsyncThunk(
 export const createFundFamily = createAsyncThunk(
   'fundFamily/createFundFamily',
   async (data: Partial<FundFamily>) => {
-    const response = await fundFamilyAPI.create(data);
-    return response.data;
+    try {
+      const response = await fundFamilyAPI.create(data);
+      return response.data;
+    } catch (error) {
+      throw new Error(apiErrorMessage(error, 'Failed to create fund family'));
+    }
   }
 );
 
 export const updateFundFamily = createAsyncThunk(
   'fundFamily/updateFundFamily',
   async ({ id, data }: { id: number; data: Partial<FundFamily> }) => {
-    const response = await fundFamilyAPI.update(id, data);
-    return response.data;
+    try {
+      const response = await fundFamilyAPI.update(id, data);
+      return response.data;
+    } catch (error) {
+      throw new Error(apiErrorMessage(error, 'Failed to update fund family'));
+    }
   }
 );
 
 export const deleteFundFamily = createAsyncThunk(
   'fundFamily/deleteFundFamily',
   async (id: number) => {
-    await fundFamilyAPI.delete(id);
-    return id;
+    try {
+      await fundFamilyAPI.delete(id);
+      return id;
+    } catch (error) {
+      throw new Error(apiErrorMessage(error, 'Failed to delete fund family'));
+    }
   }
 );
 
@@ -116,7 +129,7 @@ const fundFamilySlice = createSlice({
       })
       .addCase(fetchFundFamilies.fulfilled, (state, action) => {
         state.isLoading = false;
-        state.fundFamilies = action.payload.data;
+        state.fundFamilies = asList(action.payload);
         state.pagination = action.payload.pagination || null;
       })
       .addCase(fetchFundFamilies.rejected, (state, action) => {

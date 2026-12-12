@@ -1,11 +1,14 @@
 import express from 'express';
 import ClosingController from '../controllers/ClosingController';
-import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
+import { protect } from '../middleware/auth';
+import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
 const router = express.Router();
 const closingController = new ClosingController();
+
+// Every closing route requires a signed-in user.
+router.use(protect);
 
 // Validation rules
 const initializeClosingValidation = [
@@ -41,9 +44,8 @@ const equalizationValidation = [
  */
 router.post(
   '/fund/:fundId/initialize',
-  auth,
   initializeClosingValidation,
-  validate,
+  handleExpressValidator,
   closingController.initializeClosing
 );
 
@@ -54,9 +56,8 @@ router.post(
  */
 router.get(
   '/:closingId/steps',
-  auth,
   [param('closingId').isInt({ min: 1 })],
-  validate,
+  handleExpressValidator,
   closingController.getClosingSteps
 );
 
@@ -67,9 +68,8 @@ router.get(
  */
 router.put(
   '/:closingId/steps/:stepNumber',
-  auth,
   updateStepValidation,
-  validate,
+  handleExpressValidator,
   closingController.updateClosingStep
 );
 
@@ -80,9 +80,8 @@ router.put(
  */
 router.get(
   '/:closingId/summary',
-  auth,
   [param('closingId').isInt({ min: 1 })],
-  validate,
+  handleExpressValidator,
   closingController.getClosingSummary
 );
 
@@ -93,9 +92,8 @@ router.get(
  */
 router.get(
   '/:closingId/validate',
-  auth,
   [param('closingId').isInt({ min: 1 })],
-  validate,
+  handleExpressValidator,
   closingController.validateClosing
 );
 
@@ -106,9 +104,8 @@ router.get(
  */
 router.post(
   '/:closingId/clone',
-  auth,
   [param('closingId').isInt({ min: 1 })],
-  validate,
+  handleExpressValidator,
   closingController.cloneClosing
 );
 
@@ -119,7 +116,6 @@ router.post(
  */
 router.get(
   '/fund/:fundId',
-  auth,
   [
     param('fundId').isInt({ min: 1 }),
     query('status').optional().isIn(['draft', 'pending', 'completed', 'cancelled']),
@@ -127,7 +123,7 @@ router.get(
     query('dateFrom').optional().isISO8601(),
     query('dateTo').optional().isISO8601(),
   ],
-  validate,
+  handleExpressValidator,
   closingController.getClosingsForFund
 );
 
@@ -138,9 +134,8 @@ router.get(
  */
 router.post(
   '/fund/:fundId/equalization/calculate',
-  auth,
   equalizationValidation,
-  validate,
+  handleExpressValidator,
   closingController.calculateEqualization
 );
 
@@ -151,12 +146,11 @@ router.post(
  */
 router.post(
   '/fund/:fundId/equalization/apply',
-  auth,
   [
     param('fundId').isInt({ min: 1 }),
     body('equalizationSummary').isObject().withMessage('Equalization summary is required'),
   ],
-  validate,
+  handleExpressValidator,
   closingController.applyEqualizationAdjustments
 );
 
@@ -167,9 +161,8 @@ router.post(
  */
 router.get(
   '/equalization/interest-rate/recommended',
-  auth,
   [query('effectiveDate').optional().isISO8601()],
-  validate,
+  handleExpressValidator,
   closingController.getRecommendedInterestRate
 );
 
@@ -180,14 +173,13 @@ router.get(
  */
 router.post(
   '/equalization/interest/calculate',
-  auth,
   [
     body('principal').isFloat({ min: 0 }).withMessage('Principal amount is required'),
     body('interestRate').isFloat({ min: 0, max: 1 }).withMessage('Valid interest rate is required'),
     body('startDate').isISO8601().withMessage('Valid start date is required'),
     body('endDate').isISO8601().withMessage('Valid end date is required'),
   ],
-  validate,
+  handleExpressValidator,
   closingController.calculateEqualizationInterest
 );
 

@@ -38,7 +38,9 @@ import {
   BusinessCenter as FundFamiliesIcon,
   AccountBalanceWallet as FundConfigIcon,
   AdminPanelSettings as SystemSettingsIcon,
-  Person as UserPreferencesIcon
+  Person as UserPreferencesIcon,
+  Handshake as CommitmentsIcon,
+  ReceiptLong as TransactionsIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -65,6 +67,8 @@ const navigation: NavigationItem[] = [
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
+  { name: 'Commitments', href: '/commitments', icon: CommitmentsIcon },
+  { name: 'Transactions', href: '/transactions', icon: TransactionsIcon },
   { name: 'Capital Activities', href: '/capital-activities', icon: CapitalActivitiesIcon },
   { name: 'Fee Management', href: '/fee-management', icon: FeeManagementIcon },
   { name: 'Waterfall', href: '/waterfall', icon: WaterfallIcon },

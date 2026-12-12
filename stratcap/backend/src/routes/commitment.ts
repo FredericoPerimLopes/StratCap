@@ -5,6 +5,10 @@ import Joi from 'joi';
 
 const router = Router();
 
+// Static paths come before '/:id' so they are not captured as an ID.
+router.get('/attention', commitmentController.getCommitmentsRequiringAttention);
+router.get('/workflow/steps', commitmentController.getCommitmentWorkflowSteps);
+
 // Commitment CRUD operations
 router.post('/', validate(schemas.createCommitment), commitmentController.createCommitment);
 router.get('/', validateQuery(schemas.pagination), commitmentController.getCommitments);
@@ -21,7 +25,5 @@ router.post('/:id/recalculate', validateParams(schemas.id), commitmentController
 router.get('/:id/analytics', validateParams(schemas.id), commitmentController.generateCommitmentAnalytics);
 router.put('/:id/side-letter-terms', validateParams(schemas.id), commitmentController.updateSideLetterTerms);
 router.post('/fund/:fundId/bulk-recalculate', validateParams(Joi.object({ fundId: Joi.number().integer().positive().required() })), commitmentController.bulkRecalculateCommitments);
-router.get('/attention', commitmentController.getCommitmentsRequiringAttention);
-router.get('/workflow/steps', commitmentController.getCommitmentWorkflowSteps);
 
 export default router;

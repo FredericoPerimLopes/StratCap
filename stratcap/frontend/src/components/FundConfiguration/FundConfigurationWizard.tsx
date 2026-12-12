@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { fundAPI } from '../../services/api';
+import { fundAPI, fundFamilyAPI } from '../../services/api';
+import { SUPPORTED_CURRENCIES, apiErrorMessage, asList, asRecord, toNumber } from '../../utils/apiData';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -17,6 +18,8 @@ import {
 interface FundConfigurationData {
   // Basic Information
   basicInfo: {
+    fundFamilyId: number;
+    structure: 'master' | 'feeder' | 'parallel' | 'subsidiary';
     fundName: string;
     fundCode: string;
     vintage: number;
@@ -86,6 +89,7 @@ interface StepProps {
   updateData: (section: keyof FundConfigurationData, updates: any) => void;
   errors: Record<string, string>;
   setErrors: (errors: Record<string, string>) => void;
+  fundFamilies?: any[];
 }
 
 const FundConfigurationWizard: React.FC = () => {
@@ -97,9 +101,14 @@ const FundConfigurationWizard: React.FC = () => {
   const [isCompleting, setIsCompleting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [fundFamilies, setFundFamilies] = useState<any[]>([]);
+  // Settings already stored on the fund; kept so editing never drops keys this wizard does not own.
+  const [existingSettings, setExistingSettings] = useState<Record<string, any>>({});
 
   const [formData, setFormData] = useState<FundConfigurationData>({
     basicInfo: {
+      fundFamilyId: 0,
+      structure: 'master',
       fundName: '',
       fundCode: '',
       vintage: new Date().getFullYear(),
@@ -193,34 +202,64 @@ const FundConfigurationWizard: React.FC = () => {
   ];
 
   useEffect(() => {
+    fundFamilyAPI
+      .getAll({ limit: 100 })
+      .then((res) => {
+        const families = asList(res.data);
+        setFundFamilies(families);
+        if (families.length === 1) {
+          setFormData((prev) =>
+            prev.basicInfo.fundFamilyId ? prev : { ...prev, basicInfo: { ...prev.basicInfo, fundFamilyId: Number(families[0].id) } }
+          );
+        }
+      })
+      .catch(() => setFundFamilies([]));
+  }, []);
+
+  useEffect(() => {
     if (isEdit && id) {
       loadFundConfiguration();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isEdit, id]);
 
   const loadFundConfiguration = async () => {
     setLoading(true);
     try {
       const response = await fundAPI.getById(Number(id));
-      const fund = response.data.data;
-      
-      // Map fund data to form structure
+      const fund: any = asRecord(response.data) || {};
+      const settings = fund.settings && typeof fund.settings === 'object' ? fund.settings : {};
+      const configuration = settings.configuration || {};
+      setExistingSettings(settings);
+
+      // Map the stored fund (decimal rates, structure type, settings) back onto the wizard.
       setFormData(prev => ({
-        ...prev,
         basicInfo: {
+          fundFamilyId: Number(fund.fundFamilyId) || 0,
+          structure: fund.type || 'master',
           fundName: fund.name || '',
           fundCode: fund.code || '',
           vintage: fund.vintage || new Date().getFullYear(),
-          targetSize: fund.targetSize || 0,
+          targetSize: toNumber(fund.targetSize),
           currency: fund.currency || 'USD',
-          fiscalYearEnd: fund.fiscalYearEnd || '12-31',
-          jurisdiction: fund.jurisdiction || 'Delaware',
-          fundType: fund.fundType || 'private_equity',
-          investmentStrategy: fund.investmentStrategy || ''
-        }
+          fiscalYearEnd: settings.fiscalYearEnd || '12-31',
+          jurisdiction: settings.jurisdiction || 'Delaware',
+          fundType: settings.assetClass || 'private_equity',
+          investmentStrategy: settings.investmentStrategy || ''
+        },
+        feeStructure: {
+          ...prev.feeStructure,
+          ...(configuration.feeStructure || {}),
+          managementFeeRate: toNumber(fund.managementFeeRate),
+          carriedInterestRate: toNumber(fund.carriedInterestRate),
+          preferredReturnRate: toNumber(fund.preferredReturnRate)
+        },
+        investorSettings: { ...prev.investorSettings, ...(configuration.investorSettings || {}) },
+        operationalSettings: { ...prev.operationalSettings, ...(configuration.operationalSettings || {}) },
+        compliance: { ...prev.compliance, ...(configuration.compliance || {}) }
       }));
     } catch (error) {
-      console.error('Failed to load fund configuration:', error);
+      setErrors({ general: apiErrorMessage(error, 'Failed to load fund configuration') });
     } finally {
       setLoading(false);
     }
@@ -246,6 +285,8 @@ const FundConfigurationWizard: React.FC = () => {
 
     switch (currentStepData.id) {
       case 'basic':
+        if (!formData.basicInfo.fundFamilyId) newErrors['basicInfo.fundFamilyId'] = 'Fund family is required';
+        if (!/^\d{2}-\d{2}$/.test(formData.basicInfo.fiscalYearEnd)) newErrors['basicInfo.fiscalYearEnd'] = 'Use MM-DD format, e.g. 12-31';
         if (!formData.basicInfo.fundName) newErrors['basicInfo.fundName'] = 'Fund name is required';
         if (!formData.basicInfo.fundCode) newErrors['basicInfo.fundCode'] = 'Fund code is required';
         if (formData.basicInfo.targetSize <= 0) newErrors['basicInfo.targetSize'] = 'Target size must be greater than 0';
@@ -309,13 +350,32 @@ const FundConfigurationWizard: React.FC = () => {
 
     setIsCompleting(true);
     try {
+      const { basicInfo, feeStructure } = formData;
+      // Map the wizard onto the /api/funds contract: core columns at the top level,
+      // decimal rate strings, and everything else under `settings`.
       const submitData = {
-        ...formData.basicInfo,
-        configuration: {
-          feeStructure: formData.feeStructure,
-          investorSettings: formData.investorSettings,
-          operationalSettings: formData.operationalSettings,
-          compliance: formData.compliance
+        fundFamilyId: Number(basicInfo.fundFamilyId),
+        name: basicInfo.fundName.trim(),
+        code: basicInfo.fundCode.trim(),
+        type: basicInfo.structure,
+        vintage: Number(basicInfo.vintage),
+        targetSize: String(basicInfo.targetSize),
+        currency: basicInfo.currency,
+        managementFeeRate: String(parseFloat(feeStructure.managementFeeRate.toFixed(8))),
+        carriedInterestRate: String(parseFloat(feeStructure.carriedInterestRate.toFixed(8))),
+        preferredReturnRate: String(parseFloat(feeStructure.preferredReturnRate.toFixed(8))),
+        settings: {
+          ...existingSettings,
+          assetClass: basicInfo.fundType,
+          jurisdiction: basicInfo.jurisdiction,
+          fiscalYearEnd: basicInfo.fiscalYearEnd,
+          investmentStrategy: basicInfo.investmentStrategy,
+          configuration: {
+            feeStructure: formData.feeStructure,
+            investorSettings: formData.investorSettings,
+            operationalSettings: formData.operationalSettings,
+            compliance: formData.compliance
+          }
         }
       };
 
@@ -329,8 +389,7 @@ const FundConfigurationWizard: React.FC = () => {
         state: { message: `Fund configuration ${isEdit ? 'updated' : 'created'} successfully` }
       });
     } catch (error) {
-      console.error('Failed to save configuration:', error);
-      setErrors({ general: 'Failed to save configuration. Please try again.' });
+      setErrors({ general: apiErrorMessage(error, 'Failed to save configuration') });
     } finally {
       setIsCompleting(false);
     }
@@ -339,7 +398,7 @@ const FundConfigurationWizard: React.FC = () => {
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: 'USD',
+      currency: formData.basicInfo.currency || 'USD',
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
       notation: amount >= 1e6 ? 'compact' : 'standard'
@@ -442,6 +501,7 @@ const FundConfigurationWizard: React.FC = () => {
               updateData={updateData}
               errors={errors}
               setErrors={setErrors}
+              fundFamilies={fundFamilies}
             />
           </div>
 
@@ -530,12 +590,51 @@ const FundConfigurationWizard: React.FC = () => {
 };
 
 // Step Components
-const BasicInfoStep: React.FC<StepProps> = ({ data, updateData, errors }) => {
+const BasicInfoStep: React.FC<StepProps> = ({ data, updateData, errors, fundFamilies = [] }) => {
   const getError = (field: string) => errors[`basicInfo.${field}`];
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
+            Fund Family *
+          </label>
+          <select
+            value={data.basicInfo.fundFamilyId || ''}
+            onChange={(e) => updateData('basicInfo', { fundFamilyId: Number(e.target.value) || 0 })}
+            className={`block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500 ${
+              getError('fundFamilyId') ? 'border-red-300' : ''
+            }`}
+          >
+            <option value="">Select a fund family…</option>
+            {fundFamilies.map((family: any) => (
+              <option key={family.id} value={family.id}>
+                {family.name}{family.code ? ` (${family.code})` : ''}
+              </option>
+            ))}
+          </select>
+          {getError('fundFamilyId') && (
+            <p className="mt-1 text-sm text-red-600">{getError('fundFamilyId')}</p>
+          )}
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-2">
+            Fund Structure *
+          </label>
+          <select
+            value={data.basicInfo.structure}
+            onChange={(e) => updateData('basicInfo', { structure: e.target.value as any })}
+            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
+          >
+            <option value="master">Master</option>
+            <option value="feeder">Feeder</option>
+            <option value="parallel">Parallel</option>
+            <option value="subsidiary">Subsidiary</option>
+          </select>
+        </div>
+
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Fund Name *
@@ -588,7 +687,7 @@ const BasicInfoStep: React.FC<StepProps> = ({ data, updateData, errors }) => {
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            Target Size ($) *
+            Target Size ({data.basicInfo.currency}) *
           </label>
           <input
             type="number"
@@ -614,16 +713,15 @@ const BasicInfoStep: React.FC<StepProps> = ({ data, updateData, errors }) => {
             onChange={(e) => updateData('basicInfo', { currency: e.target.value })}
             className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
           >
-            <option value="USD">USD</option>
-            <option value="EUR">EUR</option>
-            <option value="GBP">GBP</option>
-            <option value="JPY">JPY</option>
+            {SUPPORTED_CURRENCIES.map((code) => (
+              <option key={code} value={code}>{code}</option>
+            ))}
           </select>
         </div>
 
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-2">
-            Fund Type
+            Asset Class
           </label>
           <select
             value={data.basicInfo.fundType}
@@ -665,7 +763,11 @@ const BasicInfoStep: React.FC<StepProps> = ({ data, updateData, errors }) => {
             onChange={(e) => updateData('basicInfo', { fiscalYearEnd: e.target.value })}
             className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
             placeholder="MM-DD (e.g., 12-31)"
+            pattern="^\d{2}-\d{2}$"
           />
+          {getError('fiscalYearEnd') && (
+            <p className="mt-1 text-sm text-red-600">{getError('fiscalYearEnd')}</p>
+          )}
         </div>
       </div>
 

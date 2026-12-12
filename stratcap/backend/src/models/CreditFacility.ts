@@ -4,7 +4,8 @@ import { Decimal } from 'decimal.js';
 
 export interface CreditFacilityAttributes {
   id: string;
-  fundId: string;
+  // Funds.id is an INTEGER; numeric strings from older callers are coerced by Postgres.
+  fundId: number | string;
   facilityName: string;
   lender: string;
   facilityType: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -35,7 +36,7 @@ export interface CreditFacilityCreationAttributes extends Omit<CreditFacilityAtt
 
 export class CreditFacility extends Model<CreditFacilityAttributes, CreditFacilityCreationAttributes> implements CreditFacilityAttributes {
   public id!: string;
-  public fundId!: string;
+  public fundId!: number | string;
   public facilityName!: string;
   public lender!: string;
   public facilityType!: 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
@@ -164,7 +165,7 @@ export function initCreditFacility(sequelize: Sequelize): typeof CreditFacility 
         primaryKey: true,
       },
       fundId: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Funds',

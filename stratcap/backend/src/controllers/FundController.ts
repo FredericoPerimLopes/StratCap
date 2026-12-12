@@ -1,19 +1,40 @@
 import { Request, Response, NextFunction } from 'express';
 import { Op } from 'sequelize';
-import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass } from '../models';
+import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass, sequelize } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 
 export class FundController {
   async createFund(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const fund = await Fund.create(req.body);
-      
+      // Every fund starts with a default investor class so commitments can be taken right away.
+      const fund = await sequelize.transaction(async (transaction) => {
+        const created = await Fund.create(req.body, { transaction });
+        await InvestorClass.create(
+          {
+            fundId: created.id,
+            name: 'Class A (Default)',
+            code: 'CLASS_A',
+            managementFeeRate: created.managementFeeRate,
+            carriedInterestRate: created.carriedInterestRate,
+            preferredReturnRate: created.preferredReturnRate,
+            isDefault: true,
+            priority: 0,
+          },
+          { transaction }
+        );
+        return created;
+      });
+
       const createdFund = await Fund.findByPk(fund.id, {
         include: [
           {
             model: FundFamily,
             as: 'fundFamily'
+          },
+          {
+            model: InvestorClass,
+            as: 'investorClasses'
           }
         ]
       });
@@ -99,6 +120,10 @@ export class FundController {
           {
             model: FundFamily,
             as: 'fundFamily'
+          },
+          {
+            model: InvestorClass,
+            as: 'investorClasses'
           },
           {
             model: Commitment,

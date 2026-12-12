@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { Transaction } from 'sequelize';
-import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions } from '../services/GeneralLedgerService';
+import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
 
 export class GeneralLedgerController {
@@ -204,6 +204,55 @@ export class GeneralLedgerController {
   };
 
   /**
+   * List journal entries (GET /api/general-ledger/journal-entries)
+   */
+  getJournalEntries = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const parseDate = (value: unknown): Date | undefined => {
+        if (!value) return undefined;
+        const d = new Date(value as string);
+        return isNaN(d.getTime()) ? undefined : d;
+      };
+      const validStatuses = ['draft', 'posted', 'reversed'];
+      const status = req.query.status as string | undefined;
+      if (status && !validStatuses.includes(status)) {
+        res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        return;
+      }
+
+      const filters: JournalEntryFilters = {
+        fundId: req.query.fundId !== undefined && req.query.fundId !== '' ? Number(req.query.fundId) : undefined,
+        status: status as JournalEntryFilters['status'],
+        sourceType: req.query.sourceType as string | undefined,
+        startDate: parseDate(req.query.startDate),
+        endDate: parseDate(req.query.endDate),
+        search: req.query.search as string | undefined,
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      };
+
+      if (filters.fundId !== undefined && !Number.isInteger(filters.fundId)) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
+
+      const result = await this.generalLedgerService.getJournalEntries(filters);
+
+      res.json({
+        success: true,
+        data: result.entries,
+        pagination: result.pagination,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'An error occurred';
+      res.status(500).json({
+        success: false,
+        message,
+      });
+    }
+  };
+
+  /**
    * Get journal entry by ID
    */
   getJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -229,8 +278,13 @@ export class GeneralLedgerController {
    */
   getTrialBalance = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
+      const asOfDate = req.query.asOfDate ? new Date(req.query.asOfDate as string) : new Date();
+      if (isNaN(asOfDate.getTime())) {
+        res.status(400).json({ success: false, message: 'Invalid asOfDate' });
+        return;
+      }
       const options: TrialBalanceOptions = {
-        asOfDate: new Date(req.query.asOfDate as string),
+        asOfDate,
         fundId: req.query.fundId ? parseInt(req.query.fundId as string) : undefined,
         includeInactive: req.query.includeInactive === 'true',
         accountType: req.query.accountType as string,
@@ -238,18 +292,16 @@ export class GeneralLedgerController {
       };
 
       const trialBalance = await this.generalLedgerService.getTrialBalance(options);
+      const totals = GeneralLedgerService.sumTrialBalance(trialBalance);
       
       res.json({
         success: true,
         data: {
           asOfDate: options.asOfDate,
           accounts: trialBalance,
-          totalDebits: trialBalance.reduce((sum, account) => 
-            sum + parseFloat(account.debitBalance), 0
-          ).toString(),
-          totalCredits: trialBalance.reduce((sum, account) => 
-            sum + parseFloat(account.creditBalance), 0
-          ).toString(),
+          totalDebits: totals.totalDebits,
+          totalCredits: totals.totalCredits,
+          isBalanced: totals.isBalanced,
         },
       });
     } catch (error) {
@@ -414,26 +466,16 @@ export class GeneralLedgerController {
         includeInactive: false,
       });
 
-      // Calculate key metrics
-      const assets = trialBalance
-        .filter(account => account.accountType === 'asset')
-        .reduce((sum, account) => sum + parseFloat(account.debitBalance || '0'), 0);
+      // Calculate key metrics from signed net balances (debit-normal: net, credit-normal: -net)
+      const sumNet = (type: string, sign: 1 | -1) => trialBalance
+        .filter(account => account.accountType === type)
+        .reduce((sum, account) => sum + sign * parseFloat(account.netBalance || '0'), 0);
 
-      const liabilities = trialBalance
-        .filter(account => account.accountType === 'liability')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const equity = trialBalance
-        .filter(account => account.accountType === 'equity')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const revenue = trialBalance
-        .filter(account => account.accountType === 'revenue')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const expenses = trialBalance
-        .filter(account => account.accountType === 'expense')
-        .reduce((sum, account) => sum + parseFloat(account.debitBalance || '0'), 0);
+      const assets = sumNet('asset', 1);
+      const liabilities = sumNet('liability', -1);
+      const equity = sumNet('equity', -1);
+      const revenue = sumNet('revenue', -1);
+      const expenses = sumNet('expense', 1);
 
       const netIncome = revenue - expenses;
 

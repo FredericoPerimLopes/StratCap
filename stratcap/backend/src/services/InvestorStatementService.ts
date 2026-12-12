@@ -6,8 +6,10 @@ import {
   InvestorEntity,
   CapitalActivity,
   FeeCalculation,
-  InvestorClass
+  InvestorClass,
+  FundFamily
 } from '../models';
+import { AppError } from '../middleware/errorHandler';
 import PerformanceAnalyticsService from './PerformanceAnalyticsService';
 
 interface InvestorStatement {
@@ -221,11 +223,11 @@ export class InvestorStatementService {
     // Get investor and fund information
     const investor = await InvestorEntity.findByPk(investorId);
     const fund = await Fund.findByPk(fundId, {
-      include: [{ model: Fund, as: 'fundFamily' }]
+      include: [{ model: FundFamily, as: 'fundFamily' }]
     });
 
     if (!investor || !fund) {
-      throw new Error('Investor or Fund not found');
+      throw new AppError('Investor or Fund not found', 404);
     }
 
     // Get commitment information
@@ -235,7 +237,7 @@ export class InvestorStatementService {
     });
 
     if (!commitment) {
-      throw new Error('No active commitment found for investor in this fund');
+      throw new AppError('No active commitment found for investor in this fund', 404);
     }
 
     // Get transactions for the period
@@ -356,7 +358,7 @@ export class InvestorStatementService {
     });
 
     if (!investor || !fund || !commitment) {
-      throw new Error('Required entities not found');
+      throw new AppError('Required entities not found', 404);
     }
 
     const transactions = await Transaction.findAll({

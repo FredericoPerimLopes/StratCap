@@ -6,6 +6,8 @@ import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import Fund from '../models/Fund';
 import Commitment from '../models/Commitment';
+import { toDecimalRate } from './PreferredReturnService';
+import { AppError } from '../middleware/errorHandler';
 
 interface ManagementFeeCalculationParams {
   fundId: number;
@@ -42,7 +44,7 @@ class ManagementFeeService {
     // Get fund information
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
+      throw new AppError(`Fund with ID ${fundId} not found`, 404);
     }
 
     // Determine the basis amount
@@ -50,8 +52,8 @@ class ManagementFeeService {
       ? new Decimal(customBasisAmount)
       : await this.getBasisAmount(fundId, basisType, periodEndDate);
 
-    // Calculate gross management fee
-    const feeRate = new Decimal(fund.managementFeeRate);
+    // Calculate gross management fee (rate normalized: 2 or 0.02 both mean 2%)
+    const feeRate = toDecimalRate(fund.managementFeeRate);
     const periodDays = this.calculatePeriodDays(periodStartDate, periodEndDate);
     const annualizedRate = this.calculateAnnualizedRate(feeRate, periodDays);
     const grossFeeAmount = basisAmount.times(annualizedRate);
@@ -143,12 +145,12 @@ class ManagementFeeService {
   ): Promise<FeeCalculation> {
     const originalCalculation = await FeeCalculation.findByPk(originalCalculationId);
     if (!originalCalculation) {
-      throw new Error('Original calculation not found');
+      throw new AppError('Original calculation not found', 404);
     }
 
     const originalBasis = originalCalculation.basisAmountDecimal;
     const actualBasis = new Decimal(actualBasisAmount);
-    const feeRate = originalCalculation.feeRateDecimal;
+    const feeRate = toDecimalRate(originalCalculation.feeRateDecimal);
 
     const basisDifference = actualBasis.minus(originalBasis);
     const periodDays = this.calculatePeriodDays(
@@ -192,11 +194,12 @@ class ManagementFeeService {
     let basisAmount: Decimal;
 
     if (basisType === 'commitments') {
-      // Calculate total commitments as of date
+      // Calculate total active commitments made on or before the period end date
       const commitments = await Commitment.findAll({
         where: {
           fundId,
-          createdAt: { [Op.lte]: asOfDate },
+          status: 'active',
+          commitmentDate: { [Op.lte]: asOfDate },
         },
       });
 
@@ -292,7 +295,7 @@ class ManagementFeeService {
    * Calculate annualized rate for period
    */
   private calculateAnnualizedRate(annualRate: Decimal, periodDays: number): Decimal {
-    return annualRate.times(periodDays).dividedBy(365);
+    return toDecimalRate(annualRate).times(periodDays).dividedBy(365);
   }
 
   /**
@@ -330,7 +333,7 @@ class ManagementFeeService {
   async postFeeCalculation(calculationId: number): Promise<FeeCalculation> {
     const calculation = await FeeCalculation.findByPk(calculationId);
     if (!calculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
     if (calculation.status !== 'calculated') {
@@ -350,7 +353,7 @@ class ManagementFeeService {
   ): Promise<FeeCalculation> {
     const calculation = await FeeCalculation.findByPk(calculationId);
     if (!calculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
     await calculation.update({

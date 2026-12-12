@@ -1,58 +1,152 @@
 import { Request, Response, NextFunction } from 'express';
 import Joi from 'joi';
+import { validationResult } from 'express-validator';
 import { AppError } from './errorHandler';
+
+const formatJoiError = (error: Joi.ValidationError): string =>
+  error.details.map((detail) => detail.message).join(', ');
+
+// Express 4 lets req.query be reassigned; fall back to mutating it in place
+// in case it is ever exposed through a getter.
+const replaceQuery = (req: Request, value: Record<string, any>): void => {
+  try {
+    (req as any).query = value;
+  } catch {
+    // ignore and mutate below
+  }
+  if ((req as any).query !== value) {
+    const current = (req as any).query as Record<string, any>;
+    Object.keys(current).forEach((key) => delete current[key]);
+    Object.assign(current, value);
+  }
+};
 
 export const validate = (schema: Joi.ObjectSchema) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const { error } = schema.validate(req.body, {
+    const { error, value } = schema.validate(req.body ?? {}, {
       abortEarly: false,
       stripUnknown: true,
     });
 
     if (error) {
-      const errorMessage = error.details
-        .map((detail) => detail.message)
-        .join(', ');
-      return next(new AppError(errorMessage, 400));
+      return next(new AppError(formatJoiError(error), 400));
     }
 
+    req.body = value;
     next();
   };
 };
 
 export const validateParams = (schema: Joi.ObjectSchema) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const { error } = schema.validate(req.params, {
+    const { error, value } = schema.validate(req.params, {
       abortEarly: false,
     });
 
     if (error) {
-      const errorMessage = error.details
-        .map((detail) => detail.message)
-        .join(', ');
-      return next(new AppError(errorMessage, 400));
+      return next(new AppError(formatJoiError(error), 400));
     }
 
+    req.params = value;
     next();
   };
 };
 
 export const validateQuery = (schema: Joi.ObjectSchema) => {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    const { error } = schema.validate(req.query, {
+    const { error, value } = schema.validate(req.query, {
       abortEarly: false,
     });
 
     if (error) {
-      const errorMessage = error.details
-        .map((detail) => detail.message)
-        .join(', ');
-      return next(new AppError(errorMessage, 400));
+      return next(new AppError(formatJoiError(error), 400));
     }
 
+    replaceQuery(req, value);
     next();
   };
 };
+
+// Finishes an express-validator chain: turns collected errors into a 400.
+export const handleExpressValidator = (req: Request, _res: Response, next: NextFunction): void => {
+  const result = validationResult(req);
+  if (!result.isEmpty()) {
+    const message = result
+      .array()
+      .map((e: any) => e.msg)
+      .join(', ');
+    return next(new AppError(message, 400));
+  }
+  next();
+};
+
+// ---- Field helpers -------------------------------------------------------
+
+/**
+ * Wraps a custom rule so a thrown Error reads as '"field" <reason>' instead of
+ * Joi's default '"field" failed custom validation because <reason>'.
+ */
+const rule = (fn: (value: any) => any): Joi.CustomValidator => (value, helpers) => {
+  try {
+    return fn(value);
+  } catch (err) {
+    return helpers.message({ custom: `{{#label}} ${(err as Error).message}` });
+  }
+};
+
+const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+
+const toDecimalString = (value: unknown): string | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'string' && DECIMAL_RE.test(value.trim())) return value.trim();
+  return null;
+};
+
+/** A decimal given as a number or numeric string, normalized to a string. */
+const decimal = (opts: { min?: number; max?: number; positive?: boolean } = {}) =>
+  Joi.any().custom(rule((value) => {
+    const str = toDecimalString(value);
+    if (str === null) throw new Error('must be a number');
+    const n = Number(str);
+    if (opts.positive && n <= 0) throw new Error('must be greater than 0');
+    if (opts.min !== undefined && n < opts.min) throw new Error(`must be at least ${opts.min}`);
+    if (opts.max !== undefined && n > opts.max) throw new Error(`must be at most ${opts.max}`);
+    return str;
+  }));
+
+/** A rate expressed as a decimal fraction, e.g. 0.02 for 2%. */
+const rate = () => decimal({ min: 0, max: 1 });
+
+/** Optional field where '' or null mean "no value" and are stored as null. */
+const nullable = (schema: Joi.Schema) =>
+  Joi.any().custom(rule((value) => {
+    if (value === null || (typeof value === 'string' && value.trim() === '')) return null;
+    const { error, value: validated } = schema.validate(value);
+    if (error) throw new Error(error.details[0].message.replace(/^"value" /, ''));
+    return validated;
+  }));
+
+const optionalText = () => nullable(Joi.string().trim());
+
+const currency = () => Joi.string().trim().uppercase().pattern(/^[A-Z]{3}$/).messages({
+  'string.pattern.base': '{{#label}} must be a 3-letter currency code such as USD',
+});
+
+/** Fiscal year end as MM-DD; a full YYYY-MM-DD date is reduced to MM-DD. */
+const fiscalYearEnd = () =>
+  Joi.string().trim().custom(rule((value: string) => {
+    const match = /^(?:\d{4}-)?(\d{2})-(\d{2})$/.exec(value);
+    if (!match) throw new Error('must be MM-DD or YYYY-MM-DD');
+    const month = Number(match[1]);
+    const day = Number(match[2]);
+    const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    if (month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]) {
+      throw new Error('is not a valid month and day');
+    }
+    return `${match[1]}-${match[2]}`;
+  }));
+
+const id = () => Joi.number().integer().positive();
 
 // Common validation schemas
 export const schemas = {
@@ -62,12 +156,14 @@ export const schemas = {
     password: Joi.string().min(8).required(),
     firstName: Joi.string().required(),
     lastName: Joi.string().required(),
-    role: Joi.string().valid('admin', 'manager', 'analyst', 'viewer'),
+    // Admins cannot be self-registered.
+    role: Joi.string().valid('manager', 'analyst', 'viewer').default('viewer'),
   }),
 
   login: Joi.object({
     email: Joi.string().email().required(),
     password: Joi.string().required(),
+    mfaToken: Joi.string().trim(),
   }),
 
   changePassword: Joi.object({
@@ -89,61 +185,124 @@ export const schemas = {
     page: Joi.number().integer().min(1).default(1),
     limit: Joi.number().integer().min(1).max(100).default(20),
     sort: Joi.string(),
-    order: Joi.string().valid('asc', 'desc').default('asc'),
-  }),
+    order: Joi.string().lowercase().valid('asc', 'desc'),
+    search: Joi.string().allow(''),
+    fundFamilyId: id(),
+    fundId: id(),
+    investorEntityId: id(),
+    investorClassId: id(),
+    status: Joi.string().allow(''),
+    vintage: Joi.number().integer().min(1900).max(2100),
+    type: Joi.string().allow(''),
+    domicile: Joi.string().allow(''),
+    kycStatus: Joi.string().allow(''),
+    amlStatus: Joi.string().allow(''),
+  }).unknown(true),
 
   // Fund schemas
   createFundFamily: Joi.object({
-    name: Joi.string().required(),
-    code: Joi.string().required(),
-    description: Joi.string(),
-    managementCompany: Joi.string().required(),
-    primaryCurrency: Joi.string().length(3).default('USD'),
-    fiscalYearEnd: Joi.string().pattern(/^\d{2}-\d{2}$/).default('12-31'),
+    name: Joi.string().trim().required(),
+    code: Joi.string().trim().required(),
+    description: optionalText(),
+    managementCompany: Joi.string().trim().required(),
+    primaryCurrency: currency().default('USD'),
+    fiscalYearEnd: fiscalYearEnd().default('12-31'),
+    status: Joi.string().valid('active', 'inactive', 'archived'),
+    settings: Joi.object(),
+  }),
+
+  updateFundFamily: Joi.object({
+    name: Joi.string().trim(),
+    code: Joi.string().trim(),
+    description: optionalText(),
+    managementCompany: Joi.string().trim(),
+    primaryCurrency: currency(),
+    fiscalYearEnd: fiscalYearEnd(),
+    status: Joi.string().valid('active', 'inactive', 'archived'),
     settings: Joi.object(),
   }),
 
   createFund: Joi.object({
-    fundFamilyId: Joi.number().integer().positive().required(),
-    name: Joi.string().required(),
-    code: Joi.string().required(),
+    fundFamilyId: id().required(),
+    name: Joi.string().trim().required(),
+    code: Joi.string().trim().required(),
     type: Joi.string().valid('master', 'feeder', 'parallel', 'subsidiary').required(),
     vintage: Joi.number().integer().min(1900).max(2100).required(),
-    targetSize: Joi.string().required(),
-    hardCap: Joi.string(),
-    managementFeeRate: Joi.string().required(),
-    carriedInterestRate: Joi.string().required(),
-    preferredReturnRate: Joi.string().required(),
-    investmentPeriodEnd: Joi.date(),
-    termEnd: Joi.date(),
-    extensionPeriods: Joi.number().integer().min(0),
-    extensionLength: Joi.number().integer().min(0),
-    currency: Joi.string().length(3).default('USD'),
+    targetSize: decimal({ positive: true }).required(),
+    hardCap: nullable(decimal({ positive: true })),
+    managementFeeRate: rate().required(),
+    carriedInterestRate: rate().required(),
+    preferredReturnRate: rate().required(),
+    investmentPeriodEnd: nullable(Joi.date()),
+    termEnd: nullable(Joi.date()),
+    extensionPeriods: nullable(Joi.number().integer().min(0)),
+    extensionLength: nullable(Joi.number().integer().min(0)),
+    currency: currency().default('USD'),
+    status: Joi.string().valid('fundraising', 'investing', 'harvesting', 'closed'),
     settings: Joi.object(),
   }),
 
   // Investor schemas
   createInvestor: Joi.object({
-    name: Joi.string().required(),
-    legalName: Joi.string().required(),
+    name: Joi.string().trim().required(),
+    legalName: Joi.string().trim().required(),
     type: Joi.string().valid('individual', 'institution', 'fund', 'trust', 'other').required(),
-    entityType: Joi.string(),
-    taxId: Joi.string(),
-    registrationNumber: Joi.string(),
-    domicile: Joi.string().length(2).required(),
-    taxResidence: Joi.string().length(2),
+    domicile: Joi.string().trim().uppercase().length(2).required(),
     accreditedInvestor: Joi.boolean().default(false),
     qualifiedPurchaser: Joi.boolean().default(false),
-    address: Joi.string(),
-    city: Joi.string(),
-    state: Joi.string(),
-    postalCode: Joi.string(),
-    country: Joi.string(),
-    primaryContact: Joi.string(),
-    primaryEmail: Joi.string().email(),
-    primaryPhone: Joi.string(),
-    notes: Joi.string(),
+    entityType: optionalText(),
+    taxId: optionalText(),
+    registrationNumber: optionalText(),
+    taxResidence: nullable(Joi.string().trim().uppercase().length(2)),
+    address: optionalText(),
+    city: optionalText(),
+    state: optionalText(),
+    postalCode: optionalText(),
+    country: optionalText(),
+    primaryContact: optionalText(),
+    primaryEmail: nullable(Joi.string().trim().email()),
+    primaryPhone: optionalText(),
+    notes: optionalText(),
+    // KYC/AML status is deliberately absent: new investors start pending and
+    // are approved only through the kyc-status and aml-status endpoints.
     metadata: Joi.object(),
+  }),
+
+  // Investor class schemas
+  createInvestorClass: Joi.object({
+    // Optional here because nested routes take the fund from the URL.
+    fundId: id(),
+    name: Joi.string().trim().required(),
+    code: Joi.string().trim().uppercase().pattern(/^[A-Z0-9_-]+$/).required(),
+    description: optionalText(),
+    managementFeeRate: rate(),
+    carriedInterestRate: rate(),
+    preferredReturnRate: rate(),
+    catchUpRate: nullable(rate()),
+    feeSchedule: Joi.object().allow(null),
+    waterfallStructure: Joi.object().allow(null),
+    minCommitment: nullable(decimal({ min: 0 })),
+    maxCommitment: nullable(decimal({ min: 0 })),
+    isDefault: Joi.boolean(),
+    priority: Joi.number().integer().min(0),
+    settings: Joi.object(),
+  }),
+
+  updateInvestorClass: Joi.object({
+    name: Joi.string().trim(),
+    code: Joi.string().trim().uppercase().pattern(/^[A-Z0-9_-]+$/),
+    description: optionalText(),
+    managementFeeRate: rate(),
+    carriedInterestRate: rate(),
+    preferredReturnRate: rate(),
+    catchUpRate: nullable(rate()),
+    feeSchedule: Joi.object().allow(null),
+    waterfallStructure: Joi.object().allow(null),
+    minCommitment: nullable(decimal({ min: 0 })),
+    maxCommitment: nullable(decimal({ min: 0 })),
+    isDefault: Joi.boolean(),
+    priority: Joi.number().integer().min(0),
+    settings: Joi.object(),
   }),
 
   // Commitment schemas
@@ -182,44 +341,46 @@ export const schemas = {
 
   // Update schemas
   updateFund: Joi.object({
-    name: Joi.string(),
-    code: Joi.string(),
+    fundFamilyId: id(),
+    name: Joi.string().trim(),
+    code: Joi.string().trim(),
     type: Joi.string().valid('master', 'feeder', 'parallel', 'subsidiary'),
     vintage: Joi.number().integer().min(1900).max(2100),
-    targetSize: Joi.string(),
-    hardCap: Joi.string(),
-    managementFeeRate: Joi.string(),
-    carriedInterestRate: Joi.string(),
-    preferredReturnRate: Joi.string(),
-    investmentPeriodEnd: Joi.date(),
-    termEnd: Joi.date(),
-    extensionPeriods: Joi.number().integer().min(0),
-    extensionLength: Joi.number().integer().min(0),
-    currency: Joi.string().length(3),
+    targetSize: decimal({ positive: true }),
+    hardCap: nullable(decimal({ positive: true })),
+    managementFeeRate: rate(),
+    carriedInterestRate: rate(),
+    preferredReturnRate: rate(),
+    investmentPeriodEnd: nullable(Joi.date()),
+    termEnd: nullable(Joi.date()),
+    extensionPeriods: nullable(Joi.number().integer().min(0)),
+    extensionLength: nullable(Joi.number().integer().min(0)),
+    currency: currency(),
     status: Joi.string().valid('fundraising', 'investing', 'harvesting', 'closed'),
     settings: Joi.object(),
   }),
 
   updateInvestor: Joi.object({
-    name: Joi.string(),
-    legalName: Joi.string(),
+    name: Joi.string().trim(),
+    legalName: Joi.string().trim(),
     type: Joi.string().valid('individual', 'institution', 'fund', 'trust', 'other'),
-    entityType: Joi.string(),
-    taxId: Joi.string(),
-    registrationNumber: Joi.string(),
-    domicile: Joi.string().length(2),
-    taxResidence: Joi.string().length(2),
+    domicile: Joi.string().trim().uppercase().length(2),
     accreditedInvestor: Joi.boolean(),
     qualifiedPurchaser: Joi.boolean(),
-    address: Joi.string(),
-    city: Joi.string(),
-    state: Joi.string(),
-    postalCode: Joi.string(),
-    country: Joi.string(),
-    primaryContact: Joi.string(),
-    primaryEmail: Joi.string().email(),
-    primaryPhone: Joi.string(),
-    notes: Joi.string(),
+    entityType: optionalText(),
+    taxId: optionalText(),
+    registrationNumber: optionalText(),
+    taxResidence: nullable(Joi.string().trim().uppercase().length(2)),
+    address: optionalText(),
+    city: optionalText(),
+    state: optionalText(),
+    postalCode: optionalText(),
+    country: optionalText(),
+    primaryContact: optionalText(),
+    primaryEmail: nullable(Joi.string().trim().email()),
+    primaryPhone: optionalText(),
+    notes: optionalText(),
+    // KYC/AML status changes go through the kyc-status and aml-status endpoints.
     metadata: Joi.object(),
   }),
 

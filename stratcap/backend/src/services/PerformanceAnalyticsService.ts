@@ -2,8 +2,11 @@ import { Op } from 'sequelize';
 import { 
   Fund,
   Commitment,
-  Transaction
+  Transaction,
+  Investment,
+  InvestorEntity
 } from '../models';
+import { AppError } from '../middleware/errorHandler';
 
 interface IRRData {
   date: Date;
@@ -41,7 +44,7 @@ export class PerformanceAnalyticsService {
   ): Promise<PerformanceMetrics> {
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
     }
 
     const commitments = await Commitment.findAll({
@@ -62,16 +65,16 @@ export class PerformanceAnalyticsService {
       sum + parseFloat(c.commitmentAmount), 0
     );
 
-    // Calculate cash flows for IRR
-    const cashFlows = this.prepareCashFlowsForIRR(transactions, asOfDate);
-    
-    // Calculate basic metrics
-    const { totalCalled, totalDistributed, nav } = this.calculateBasicMetrics(
+    // Calculate basic metrics (NAV = actual investment valuations, unless explicitly excluded)
+    const { totalCalled, totalDistributed, nav } = await this.calculateBasicMetrics(
       transactions, 
-      includeUnrealized || false,
+      includeUnrealized !== false,
       fundId,
       asOfDate
     );
+
+    // Calculate cash flows for IRR (NAV as terminal value)
+    const cashFlows = this.prepareCashFlowsForIRR(transactions, asOfDate, nav);
 
     const metrics: PerformanceMetrics = {
       irr: this.calculateIRR(cashFlows),
@@ -96,6 +99,14 @@ export class PerformanceAnalyticsService {
     fundId?: string,
     asOfDate?: Date
   ): Promise<PerformanceMetrics> {
+    const investor = await InvestorEntity.findByPk(investorId);
+    if (!investor) {
+      throw new AppError('Investor not found', 404);
+    }
+    if (fundId && !(await Fund.findByPk(fundId))) {
+      throw new AppError('Fund not found', 404);
+    }
+
     const whereClause: any = { investorEntityId: investorId, status: 'active' };
     if (fundId) {
       whereClause.fundId = fundId;
@@ -106,7 +117,7 @@ export class PerformanceAnalyticsService {
     });
 
     if (commitments.length === 0) {
-      throw new Error('No active commitments found for investor');
+      throw new AppError('No active commitments found for investor', 404);
     }
 
     const commitmentIds = commitments.map(c => c.id);
@@ -124,13 +135,15 @@ export class PerformanceAnalyticsService {
       sum + parseFloat(c.commitmentAmount), 0
     );
 
-    const cashFlows = this.prepareCashFlowsForIRR(transactions, asOfDate);
-    const { totalCalled, totalDistributed, nav } = this.calculateBasicMetrics(
-      transactions, 
-      true, // Include unrealized for investor view
+    const { totalCalled, totalDistributed } = await this.calculateBasicMetrics(
+      transactions,
+      false,
       null,
       asOfDate
     );
+    // Investor NAV = share of each fund's actual NAV, pro-rata to the investor's called capital
+    const nav = await this.calculateInvestorNav(commitments);
+    const cashFlows = this.prepareCashFlowsForIRR(transactions, asOfDate, nav);
 
     return {
       irr: this.calculateIRR(cashFlows),
@@ -256,7 +269,8 @@ export class PerformanceAnalyticsService {
    */
   private prepareCashFlowsForIRR(
     transactions: any[],
-    asOfDate?: Date
+    asOfDate?: Date,
+    terminalNav: number = 0
   ): IRRData[] {
     const cashFlows: IRRData[] = [];
     
@@ -281,28 +295,26 @@ export class PerformanceAnalyticsService {
       }
     });
 
-    // Add current NAV as final cash flow if calculating to a specific date
-    if (asOfDate && cashFlows.length > 0) {
-      // This would need to be calculated based on current valuations
-      // For now, we'll use a placeholder
+    // Add current NAV as the terminal (unrealized) cash flow
+    if (cashFlows.length > 0 && terminalNav > 0) {
       cashFlows.push({
-        date: asOfDate,
-        cashFlow: 0 // NAV would be added here
+        date: asOfDate || new Date(),
+        cashFlow: terminalNav
       });
     }
 
-    return cashFlows;
+    return cashFlows.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }
 
   /**
    * Calculate basic financial metrics
    */
-  private calculateBasicMetrics(
+  private async calculateBasicMetrics(
     transactions: any[],
     includeUnrealized: boolean,
     fundId?: string | null,
     _asOfDate?: Date
-  ) {
+  ): Promise<{ totalCalled: number; totalDistributed: number; nav: number }> {
     const metrics = transactions.reduce((acc, transaction) => {
       const amount = parseFloat(transaction.amount);
       
@@ -321,17 +333,65 @@ export class PerformanceAnalyticsService {
       totalDistributed: 0
     });
 
-    // Calculate NAV (this would integrate with valuation system)
+    // NAV = sum of actual investment valuations (0 when there are no investments)
     let nav = 0;
     if (includeUnrealized && fundId) {
-      // Placeholder - in production this would pull from valuation models
-      nav = metrics.totalCalled * 0.3; // Assume 30% unrealized value
+      const navByFund = await this.getFundNavs([fundId]);
+      nav = navByFund.get(String(fundId)) || 0;
     }
 
     return {
       ...metrics,
       nav
     };
+  }
+
+  /**
+   * Sum Investment.currentValue per fund for active / partially exited investments
+   */
+  private async getFundNavs(fundIds: Array<string | number>): Promise<Map<string, number>> {
+    const navs = new Map<string, number>();
+    if (fundIds.length === 0) return navs;
+    const investments = await Investment.findAll({
+      where: {
+        fundId: { [Op.in]: fundIds as any[] },
+        status: { [Op.in]: ['active', 'partially_exited'] },
+      },
+      attributes: ['fundId', 'currentValue'],
+    });
+    investments.forEach(inv => {
+      const key = String(inv.fundId);
+      navs.set(key, (navs.get(key) || 0) + (parseFloat(inv.currentValue) || 0));
+    });
+    return navs;
+  }
+
+  /**
+   * Investor NAV: each fund's NAV times the investor's share of that fund's called capital
+   */
+  private async calculateInvestorNav(commitments: Commitment[]): Promise<number> {
+    const fundIds = Array.from(new Set(commitments.map(c => c.fundId)));
+    if (fundIds.length === 0) return 0;
+
+    const [navs, fundCommitments] = await Promise.all([
+      this.getFundNavs(fundIds),
+      Commitment.findAll({
+        where: { fundId: { [Op.in]: fundIds }, status: 'active' },
+        attributes: ['fundId', 'capitalCalled'],
+      }),
+    ]);
+
+    const calledByFund = new Map<number, number>();
+    fundCommitments.forEach(c => {
+      calledByFund.set(c.fundId, (calledByFund.get(c.fundId) || 0) + (parseFloat(c.capitalCalled) || 0));
+    });
+
+    return commitments.reduce((sum, c) => {
+      const fundCalled = calledByFund.get(c.fundId) || 0;
+      const fundNav = navs.get(String(c.fundId)) || 0;
+      if (fundCalled <= 0 || fundNav <= 0) return sum;
+      return sum + fundNav * ((parseFloat(c.capitalCalled) || 0) / fundCalled);
+    }, 0);
   }
 
   /**
@@ -407,17 +467,23 @@ export class PerformanceAnalyticsService {
     transactions: any[],
     frequency: 'daily' | 'monthly' | 'quarterly'
   ): Map<Date, any[]> {
-    const groups = new Map<Date, any[]>();
+    // Key by timestamp: distinct Date objects for the same period would never match as Map keys
+    const byKey = new Map<number, { date: Date; items: any[] }>();
 
     transactions.forEach(transaction => {
-      const periodDate = this.getPeriodDate(transaction.transactionDate, frequency);
-      
-      if (!groups.has(periodDate)) {
-        groups.set(periodDate, []);
+      const periodDate = this.getPeriodDate(new Date(transaction.transactionDate), frequency);
+      const key = periodDate.getTime();
+      if (!byKey.has(key)) {
+        byKey.set(key, { date: periodDate, items: [] });
       }
-      groups.get(periodDate)!.push(transaction);
+      byKey.get(key)!.items.push(transaction);
     });
 
+    const groups = new Map<Date, any[]>();
+    Array.from(byKey.keys()).sort((a, b) => a - b).forEach(key => {
+      const group = byKey.get(key)!;
+      groups.set(group.date, group.items);
+    });
     return groups;
   }
 
@@ -466,7 +532,8 @@ export class PerformanceAnalyticsService {
    * Helper method to calculate periods between dates
    */
   private calculatePeriodsBetween(startDate: Date, endDate: Date): number {
-    const diffTime = Math.abs(endDate.getTime() - startDate.getTime());
+    // Signed: a cash flow before the first date must discount with a negative period
+    const diffTime = new Date(endDate).getTime() - new Date(startDate).getTime();
     return diffTime / (1000 * 60 * 60 * 24 * 365.25); // Years
   }
 
@@ -474,7 +541,7 @@ export class PerformanceAnalyticsService {
    * Helper method to calculate years between dates
    */
   private calculateYearsBetween(startDate: Date, endDate: Date): number {
-    return (endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
+    return (new Date(endDate).getTime() - new Date(startDate).getTime()) / (1000 * 60 * 60 * 24 * 365.25);
   }
 
   /**

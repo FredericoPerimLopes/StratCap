@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { Op } from 'sequelize';
 import { Decimal } from 'decimal.js';
 import ManagementFeeService from '../services/ManagementFeeService';
 import CarriedInterestFeeService from '../services/CarriedInterestFeeService';
@@ -182,8 +183,8 @@ class FeeController {
 
       if (startDate || endDate) {
         whereClause.periodStartDate = {};
-        if (startDate) whereClause.periodStartDate.gte = new Date(startDate as string);
-        if (endDate) whereClause.periodStartDate.lte = new Date(endDate as string);
+        if (startDate) whereClause.periodStartDate[Op.gte] = new Date(startDate as string);
+        if (endDate) whereClause.periodStartDate[Op.lte] = new Date(endDate as string);
       }
 
       const calculations = await FeeCalculation.findAll({

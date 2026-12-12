@@ -1,6 +1,9 @@
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import CapitalActivityController from '../controllers/CapitalActivityController';
+import { protect } from '../middleware/auth';
+// Mounted at /api: a router-level protect would also catch /api/auth/*, so each
+// route lists protect itself.
 const router = Router();
 const capitalActivityController = new CapitalActivityController();
 
@@ -58,6 +61,7 @@ const updatePaymentValidation = [
  */
 router.get(
   '/funds/:fundId/capital-activities',
+  protect,
   [
     param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
     query('eventType').optional().isIn(['capital_call', 'distribution', 'equalization', 'reallocation']),
@@ -75,6 +79,7 @@ router.get(
  */
 router.get(
   '/capital-activities',
+  protect,
   [
     query('page').optional().isInt({ min: 1 }).withMessage('Page must be a positive integer'),
     query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('Limit must be between 1 and 100'),
@@ -91,6 +96,7 @@ router.get(
  */
 router.get(
   '/capital-activities/:id',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getCapitalActivity.bind(capitalActivityController)
 );
@@ -102,6 +108,7 @@ router.get(
  */
 router.post(
   '/capital-activities/capital-calls',
+  protect,
   createCapitalCallValidation,
   capitalActivityController.createCapitalCall.bind(capitalActivityController)
 );
@@ -113,6 +120,7 @@ router.post(
  */
 router.post(
   '/capital-activities/distributions',
+  protect,
   createDistributionValidation,
   capitalActivityController.createDistribution.bind(capitalActivityController)
 );
@@ -124,6 +132,7 @@ router.post(
  */
 router.put(
   '/capital-activities/:id/approve',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -135,6 +144,7 @@ router.put(
  */
 router.put(
   '/capital-activities/:id/cancel',
+  protect,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('reason').optional().isString(),
@@ -149,6 +159,7 @@ router.put(
  */
 router.put(
   '/capital-activities/:id',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.updateCapitalActivity.bind(capitalActivityController)
 );
@@ -160,6 +171,7 @@ router.put(
  */
 router.put(
   '/capital-allocations/:allocationId/payment',
+  protect,
   [
     param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
     ...updatePaymentValidation,
@@ -174,6 +186,7 @@ router.put(
  */
 router.put(
   '/distribution-allocations/:allocationId/payment',
+  protect,
   [
     param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
     ...updatePaymentValidation,
@@ -188,6 +201,7 @@ router.put(
  */
 router.get(
   '/capital-activities/:id/capital-call-summary',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getCapitalCallSummary.bind(capitalActivityController)
 );
@@ -199,6 +213,7 @@ router.get(
  */
 router.get(
   '/capital-activities/:id/distribution-summary',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getDistributionSummary.bind(capitalActivityController)
 );
@@ -210,6 +225,7 @@ router.get(
  */
 router.post(
   '/capital-activities/:id/process-distribution-payments',
+  protect,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('paymentDate').isISO8601().withMessage('Valid payment date is required'),
@@ -224,6 +240,7 @@ router.post(
  */
 router.get(
   '/investors/:investorId/allocation-history',
+  protect,
   [
     param('investorId').isInt({ min: 1 }).withMessage('Valid investor ID is required'),
     query('fundId').optional().isInt({ min: 1 }),
@@ -238,6 +255,7 @@ router.get(
  */
 router.get(
   '/funds/:fundId/allocation-metrics',
+  protect,
   [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getFundAllocationMetrics.bind(capitalActivityController)
 );
@@ -249,6 +267,7 @@ router.get(
  */
 router.post(
   '/capital-allocations/:allocationId/send-reminder',
+  protect,
   [param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required')],
   capitalActivityController.sendCapitalCallReminder.bind(capitalActivityController)
 );
@@ -260,6 +279,7 @@ router.post(
  */
 router.get(
   '/allocations/:allocationId/notifications/:type',
+  protect,
   [
     param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
     param('type').isIn(['capital', 'distribution']).withMessage('Valid allocation type is required'),
@@ -274,6 +294,7 @@ router.get(
  */
 router.post(
   '/allocations/validate',
+  protect,
   [
     body('allocations').isArray().withMessage('Allocations array is required'),
     body('allocations.*.commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
@@ -289,6 +310,7 @@ router.post(
  */
 router.get(
   '/capital-activities/capital-calls/template/:fundId',
+  protect,
   [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getCapitalCallTemplate.bind(capitalActivityController)
 );
@@ -300,6 +322,7 @@ router.get(
  */
 router.get(
   '/capital-activities/distributions/template/:fundId',
+  protect,
   [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getDistributionTemplate.bind(capitalActivityController)
 );
@@ -311,6 +334,7 @@ router.get(
  */
 router.post(
   '/capital-activities/:id/notifications',
+  protect,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('recipients').isArray().withMessage('Recipients array is required'),
@@ -327,6 +351,7 @@ router.post(
  */
 router.post(
   '/capital-activities/:id/complete',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -338,6 +363,7 @@ router.post(
  */
 router.post(
   '/capital-activities/:id/approve',
+  protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );

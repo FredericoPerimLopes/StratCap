@@ -11,8 +11,49 @@ import WaterfallTier from '../models/WaterfallTier';
 import DistributionEvent from '../models/DistributionEvent';
 import TierAudit from '../models/TierAudit';
 import Fund from '../models/Fund';
+import { AppError } from '../middleware/errorHandler';
+
+/**
+ * Send an error response, honoring AppError status codes (404, 401, 400...) instead of always 500.
+ */
+const sendError = (res: Response, error: unknown, fallbackMessage = 'Internal server error'): void => {
+  if (error instanceof AppError) {
+    res.status(error.statusCode).json({ error: error.message });
+    return;
+  }
+  res.status(500).json({
+    error: fallbackMessage,
+    details: error instanceof Error ? error.message : 'Unknown error',
+  });
+};
+
+/**
+ * Resolve the authenticated user's id; never silently fall back to a hard-coded user.
+ */
+const requireUserId = (req: AuthRequest): number => {
+  const id = Number(req.user?.id);
+  if (!req.user || !Number.isFinite(id) || id <= 0) {
+    throw new AppError('Authentication required', 401);
+  }
+  return id;
+};
 
 class WaterfallController {
+  /**
+   * Parse a calculation id and make sure the calculation exists (404 otherwise)
+   */
+  private async ensureCalculationExists(rawId: string): Promise<number> {
+    const id = Number(rawId);
+    if (!Number.isInteger(id) || id <= 0) {
+      throw new AppError('Waterfall calculation not found', 404);
+    }
+    const calculation = await WaterfallCalculation.findByPk(id);
+    if (!calculation) {
+      throw new AppError('Waterfall calculation not found', 404);
+    }
+    return id;
+  }
+
   private waterfallService: WaterfallCalculationService;
   private preferredReturnService: PreferredReturnService;
   private carriedInterestService: CarriedInterestService;
@@ -49,6 +90,8 @@ class WaterfallController {
         return;
       }
 
+      const userId = requireUserId(req);
+
       // Validate fund exists
       const fund = await Fund.findByPk(fundId);
       if (!fund) {
@@ -74,7 +117,7 @@ class WaterfallController {
         distributionDate: new Date(distributionDate),
         calculationType,
         capitalActivityId,
-        userId: req.user?.id || 1, // Get from authenticated user
+        userId,
         customTiers,
       });
 
@@ -103,10 +146,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Waterfall calculation error:', error);
-      res.status(500).json({
-        error: 'Internal server error during waterfall calculation',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error, 'Internal server error during waterfall calculation');
     }
   };
 
@@ -151,10 +191,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error fetching waterfall calculation:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -203,10 +240,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error fetching fund waterfall calculations:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -234,6 +268,8 @@ class WaterfallController {
         }
       }
 
+      const userId = requireUserId(req);
+
       // Convert scenarios to proper format
       const formattedScenarios = scenarios.map(scenario => ({
         distributionAmount: new Decimal(scenario.distributionAmount),
@@ -243,7 +279,7 @@ class WaterfallController {
       const results = await this.waterfallService.createHypotheticalScenario(
         parseInt(fundId),
         formattedScenarios,
-        req.user?.id || 1
+        userId
       );
 
       const formattedResults = results.map(result => ({
@@ -271,10 +307,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error creating hypothetical scenarios:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -283,17 +316,17 @@ class WaterfallController {
    */
   getAuditTrail = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const { calculationId } = req.params;
       const { format = 'summary' } = req.query;
+      const calculationId = await this.ensureCalculationExists(req.params.calculationId);
 
       if (format === 'detailed') {
-        const auditTrail = await this.tierAuditService.exportAuditTrail(parseInt(calculationId));
+        const auditTrail = await this.tierAuditService.exportAuditTrail(calculationId);
         res.json({
           success: true,
           data: auditTrail,
         });
       } else {
-        const summary = await this.tierAuditService.generateAuditSummary(parseInt(calculationId));
+        const summary = await this.tierAuditService.generateAuditSummary(calculationId);
         res.json({
           success: true,
           data: summary,
@@ -301,10 +334,7 @@ class WaterfallController {
       }
     } catch (error) {
       console.error('Error fetching audit trail:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -313,11 +343,9 @@ class WaterfallController {
    */
   validateCalculation = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const { calculationId } = req.params;
+      const calculationId = await this.ensureCalculationExists(req.params.calculationId);
 
-      const validation = await this.tierAuditService.validateWaterfallCalculation(
-        parseInt(calculationId)
-      );
+      const validation = await this.tierAuditService.validateWaterfallCalculation(calculationId);
 
       res.json({
         success: true,
@@ -325,10 +353,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error validating calculation:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -337,10 +362,10 @@ class WaterfallController {
    */
   getDistributionEvents = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const { calculationId } = req.params;
+      const calculationId = await this.ensureCalculationExists(req.params.calculationId);
       const { investorId, eventType, status } = req.query;
 
-      const whereClause: any = { waterfallCalculationId: parseInt(calculationId) };
+      const whereClause: any = { waterfallCalculationId: calculationId };
       
       if (investorId) {
         whereClause.investorEntityId = parseInt(investorId as string);
@@ -369,10 +394,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error fetching distribution events:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -423,10 +445,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error updating distribution event status:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -437,6 +456,7 @@ class WaterfallController {
     try {
       const { calculationId } = req.params;
       const { approvalNotes } = req.body;
+      const userId = requireUserId(req);
 
       const calculation = await WaterfallCalculation.findByPk(calculationId);
       if (!calculation) {
@@ -468,7 +488,7 @@ class WaterfallController {
 
       await calculation.update({
         status: 'approved',
-        approvedBy: req.user?.id || 1,
+        approvedBy: userId,
         approvedAt: new Date(),
         metadata: {
           ...calculation.metadata,
@@ -484,10 +504,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error approving calculation:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -496,11 +513,9 @@ class WaterfallController {
    */
   getAllocationSummary = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const { calculationId } = req.params;
+      const calculationId = await this.ensureCalculationExists(req.params.calculationId);
 
-      const summary = await this.distributionAllocationService.createAllocationSummary(
-        parseInt(calculationId)
-      );
+      const summary = await this.distributionAllocationService.createAllocationSummary(calculationId);
 
       const formattedSummary = {
         totalDistributed: summary.totalDistributed.toString(),
@@ -529,10 +544,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error fetching allocation summary:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -575,10 +587,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error calculating preferred return:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 
@@ -624,10 +633,7 @@ class WaterfallController {
       });
     } catch (error) {
       console.error('Error calculating carried interest:', error);
-      res.status(500).json({
-        error: 'Internal server error',
-        details: error instanceof Error ? error.message : 'Unknown error',
-      });
+      sendError(res, error);
     }
   };
 }

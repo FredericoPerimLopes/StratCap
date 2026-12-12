@@ -1,11 +1,14 @@
 import express from 'express';
 import InvestorTransferController from '../controllers/InvestorTransferController';
-import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
+import { protect } from '../middleware/auth';
+import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
 const router = express.Router();
 const investorTransferController = new InvestorTransferController();
+
+// Every transfer route requires a signed-in user.
+router.use(protect);
 
 // Validation rules
 const initializeTransferValidation = [
@@ -44,6 +47,7 @@ const bulkApprovalValidation = [
 ];
 
 // Routes
+// Static paths come before '/:transferId' so they are not captured as an ID.
 
 /**
  * @route   POST /api/investor-transfers/commitment/:commitmentId/transferor/:transferorId/initialize
@@ -52,91 +56,9 @@ const bulkApprovalValidation = [
  */
 router.post(
   '/commitment/:commitmentId/transferor/:transferorId/initialize',
-  auth,
   initializeTransferValidation,
-  validate,
+  handleExpressValidator,
   investorTransferController.initializeTransfer
-);
-
-/**
- * @route   PUT /api/investor-transfers/:transferId/steps/:stepNumber
- * @desc    Update transfer step
- * @access  Private
- */
-router.put(
-  '/:transferId/steps/:stepNumber',
-  auth,
-  updateStepValidation,
-  validate,
-  investorTransferController.updateTransferStep
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId/summary
- * @desc    Get transfer summary
- * @access  Private
- */
-router.get(
-  '/:transferId/summary',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.getTransferSummary
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId
- * @desc    Get transfer by ID
- * @access  Private
- */
-router.get(
-  '/:transferId',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.getTransfer
-);
-
-/**
- * @route   POST /api/investor-transfers/:transferId/submit
- * @desc    Submit transfer for review
- * @access  Private
- */
-router.post(
-  '/:transferId/submit',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.submitTransfer
-);
-
-/**
- * @route   POST /api/investor-transfers/:transferId/cancel
- * @desc    Cancel transfer
- * @access  Private
- */
-router.post(
-  '/:transferId/cancel',
-  auth,
-  [
-    param('transferId').isInt({ min: 1 }),
-    body('reason').isLength({ min: 1, max: 500 }).withMessage('Cancellation reason is required'),
-  ],
-  validate,
-  investorTransferController.cancelTransfer
-);
-
-/**
- * @route   GET /api/investor-transfers/:transferId/validate
- * @desc    Validate transfer for completion
- * @access  Private
- */
-router.get(
-  '/:transferId/validate',
-  auth,
-  [param('transferId').isInt({ min: 1 })],
-  validate,
-  investorTransferController.validateTransfer
 );
 
 /**
@@ -146,7 +68,6 @@ router.get(
  */
 router.get(
   '/fund/:fundId',
-  auth,
   [
     param('fundId').isInt({ min: 1 }),
     query('status').optional().isIn([
@@ -160,7 +81,7 @@ router.get(
     query('page').optional().isInt({ min: 1 }),
     query('limit').optional().isInt({ min: 1, max: 100 }),
   ],
-  validate,
+  handleExpressValidator,
   investorTransferController.getTransfersForFund
 );
 
@@ -171,7 +92,6 @@ router.get(
  */
 router.get(
   '/investor/:investorId',
-  auth,
   [
     param('investorId').isInt({ min: 1 }),
     query('status').optional().isIn([
@@ -181,7 +101,7 @@ router.get(
     query('dateFrom').optional().isISO8601(),
     query('dateTo').optional().isISO8601(),
   ],
-  validate,
+  handleExpressValidator,
   investorTransferController.getTransfersByInvestor
 );
 
@@ -192,13 +112,12 @@ router.get(
  */
 router.get(
   '/fund/:fundId/statistics',
-  auth,
   [
     param('fundId').isInt({ min: 1 }),
     query('dateFrom').optional().isISO8601(),
     query('dateTo').optional().isISO8601(),
   ],
-  validate,
+  handleExpressValidator,
   investorTransferController.getTransferStatistics
 );
 
@@ -209,9 +128,8 @@ router.get(
  */
 router.get(
   '/approvals/pending',
-  auth,
   [query('fundId').optional().isInt({ min: 1 })],
-  validate,
+  handleExpressValidator,
   investorTransferController.getPendingApprovals
 );
 
@@ -222,10 +140,84 @@ router.get(
  */
 router.post(
   '/approvals/bulk',
-  auth,
   bulkApprovalValidation,
-  validate,
+  handleExpressValidator,
   investorTransferController.bulkApproveTransfers
+);
+
+/**
+ * @route   PUT /api/investor-transfers/:transferId/steps/:stepNumber
+ * @desc    Update transfer step
+ * @access  Private
+ */
+router.put(
+  '/:transferId/steps/:stepNumber',
+  updateStepValidation,
+  handleExpressValidator,
+  investorTransferController.updateTransferStep
+);
+
+/**
+ * @route   GET /api/investor-transfers/:transferId/summary
+ * @desc    Get transfer summary
+ * @access  Private
+ */
+router.get(
+  '/:transferId/summary',
+  [param('transferId').isInt({ min: 1 })],
+  handleExpressValidator,
+  investorTransferController.getTransferSummary
+);
+
+/**
+ * @route   GET /api/investor-transfers/:transferId
+ * @desc    Get transfer by ID
+ * @access  Private
+ */
+router.get(
+  '/:transferId',
+  [param('transferId').isInt({ min: 1 })],
+  handleExpressValidator,
+  investorTransferController.getTransfer
+);
+
+/**
+ * @route   POST /api/investor-transfers/:transferId/submit
+ * @desc    Submit transfer for review
+ * @access  Private
+ */
+router.post(
+  '/:transferId/submit',
+  [param('transferId').isInt({ min: 1 })],
+  handleExpressValidator,
+  investorTransferController.submitTransfer
+);
+
+/**
+ * @route   POST /api/investor-transfers/:transferId/cancel
+ * @desc    Cancel transfer
+ * @access  Private
+ */
+router.post(
+  '/:transferId/cancel',
+  [
+    param('transferId').isInt({ min: 1 }),
+    body('reason').isLength({ min: 1, max: 500 }).withMessage('Cancellation reason is required'),
+  ],
+  handleExpressValidator,
+  investorTransferController.cancelTransfer
+);
+
+/**
+ * @route   GET /api/investor-transfers/:transferId/validate
+ * @desc    Validate transfer for completion
+ * @access  Private
+ */
+router.get(
+  '/:transferId/validate',
+  [param('transferId').isInt({ min: 1 })],
+  handleExpressValidator,
+  investorTransferController.validateTransfer
 );
 
 export default router;

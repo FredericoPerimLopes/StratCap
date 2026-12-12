@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CogIcon,
@@ -10,269 +10,168 @@ import {
   MagnifyingGlassIcon,
   CheckCircleIcon,
   ExclamationTriangleIcon,
-  ClockIcon,
-  DocumentDuplicateIcon,
-  ChartBarIcon
+  ChartBarIcon,
 } from '@heroicons/react/24/outline';
+import { commitmentAPI, fundAPI } from '../../services/api';
+import { apiErrorMessage, asList, formatMoney, formatRate, toNumber } from '../../utils/apiData';
 
-interface FundConfiguration {
-  id: string;
-  fundName: string;
-  fundCode: string;
-  fundType: 'private_equity' | 'venture_capital' | 'real_estate' | 'hedge_fund' | 'other';
-  status: 'draft' | 'configured' | 'active' | 'archived';
+interface FundRow {
+  id: number;
+  name: string;
+  code: string;
+  type: 'master' | 'feeder' | 'parallel' | 'subsidiary';
+  status: 'fundraising' | 'investing' | 'harvesting' | 'closed';
   targetSize: number;
   currency: string;
   vintage: number;
-  managementFeeRate: number;
-  carriedInterestRate: number;
-  lastModified: string;
-  configurationScore: number; // Percentage of completion
-  activeInvestors: number;
+  managementFeeRate: string;
+  carriedInterestRate: string;
+  preferredReturnRate: string;
+  updatedAt?: string;
+  configurationScore: number;
+  investorCount: number;
   totalCommitments: number;
 }
 
+// Fields a fully configured fund should have; the score is the share that are filled in.
+const CONFIG_FIELDS = ['hardCap', 'investmentPeriodEnd', 'termEnd', 'managementFeeRate', 'carriedInterestRate', 'preferredReturnRate'];
+
+const configurationScore = (fund: any): number => {
+  const filled = CONFIG_FIELDS.filter((k) => fund[k] !== null && fund[k] !== undefined && fund[k] !== '').length;
+  const hasSettings = fund.settings && Object.keys(fund.settings).length > 0 ? 1 : 0;
+  return Math.round(((filled + hasSettings) / (CONFIG_FIELDS.length + 1)) * 100);
+};
+
+const STATUS_STYLES: Record<string, string> = {
+  fundraising: 'bg-blue-100 text-blue-800',
+  investing: 'bg-green-100 text-green-800',
+  harvesting: 'bg-yellow-100 text-yellow-800',
+  closed: 'bg-gray-100 text-gray-800',
+};
+
+const scoreColor = (score: number) => (score >= 90 ? 'text-green-600' : score >= 70 ? 'text-yellow-600' : 'text-red-600');
+
 const FundConfigurationList: React.FC = () => {
-  const [configurations, setConfigurations] = useState<FundConfiguration[]>([]);
+  const [funds, setFunds] = useState<FundRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterType, setFilterType] = useState('');
-  const [showDeleteModal, setShowDeleteModal] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  useEffect(() => {
-    // Mock data - in real app, this would come from API
-    setConfigurations([
-      {
-        id: '1',
-        fundName: 'Growth Fund IV',
-        fundCode: 'GF4',
-        fundType: 'private_equity',
-        status: 'active',
-        targetSize: 1000000000,
-        currency: 'USD',
-        vintage: 2024,
-        managementFeeRate: 0.02,
-        carriedInterestRate: 0.20,
-        lastModified: '2023-12-15',
-        configurationScore: 100,
-        activeInvestors: 45,
-        totalCommitments: 750000000
-      },
-      {
-        id: '2',
-        fundName: 'Venture Fund V',
-        fundCode: 'VF5',
-        fundType: 'venture_capital',
-        status: 'configured',
-        targetSize: 500000000,
-        currency: 'USD',
-        vintage: 2024,
-        managementFeeRate: 0.025,
-        carriedInterestRate: 0.20,
-        lastModified: '2023-12-10',
-        configurationScore: 95,
-        activeInvestors: 28,
-        totalCommitments: 320000000
-      },
-      {
-        id: '3',
-        fundName: 'Real Estate Fund II',
-        fundCode: 'REF2',
-        fundType: 'real_estate',
-        status: 'draft',
-        targetSize: 750000000,
-        currency: 'USD',
-        vintage: 2024,
-        managementFeeRate: 0.015,
-        carriedInterestRate: 0.15,
-        lastModified: '2023-12-08',
-        configurationScore: 65,
-        activeInvestors: 0,
-        totalCommitments: 0
-      },
-      {
-        id: '4',
-        fundName: 'Growth Fund III',
-        fundCode: 'GF3',
-        fundType: 'private_equity',
-        status: 'archived',
-        targetSize: 800000000,
-        currency: 'USD',
-        vintage: 2021,
-        managementFeeRate: 0.02,
-        carriedInterestRate: 0.20,
-        lastModified: '2023-11-20',
-        configurationScore: 100,
-        activeInvestors: 52,
-        totalCommitments: 800000000
-      }
-    ]);
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [fundsRes, commitmentsRes] = await Promise.all([
+        fundAPI.getAll({ limit: 100 }),
+        commitmentAPI.getAll({ limit: 100 }).catch(() => null),
+      ]);
+      const commitments = commitmentsRes ? asList(commitmentsRes.data) : [];
+      setFunds(
+        asList(fundsRes.data).map((fund: any) => {
+          const fundCommitments = commitments.filter(
+            (c: any) => Number(c.fundId) === Number(fund.id) && c.status !== 'terminated'
+          );
+          return {
+            id: fund.id,
+            name: fund.name,
+            code: fund.code,
+            type: fund.type,
+            status: fund.status,
+            targetSize: toNumber(fund.targetSize),
+            currency: fund.currency || 'USD',
+            vintage: fund.vintage,
+            managementFeeRate: fund.managementFeeRate,
+            carriedInterestRate: fund.carriedInterestRate,
+            preferredReturnRate: fund.preferredReturnRate,
+            updatedAt: fund.updatedAt,
+            configurationScore: configurationScore(fund),
+            investorCount: new Set(fundCommitments.map((c: any) => c.investorEntityId)).size,
+            totalCommitments: fundCommitments.reduce((sum: number, c: any) => sum + toNumber(c.commitmentAmount), 0),
+          };
+        })
+      );
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to load funds'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-      notation: amount >= 1e6 ? 'compact' : 'standard'
-    }).format(amount);
-  };
+  useEffect(() => {
+    load();
+  }, [load]);
 
-  const formatPercentage = (value: number) => {
-    return `${(value * 100).toFixed(2)}%`;
-  };
-
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'draft': return 'bg-gray-100 text-gray-800';
-      case 'configured': return 'bg-blue-100 text-blue-800';
-      case 'active': return 'bg-green-100 text-green-800';
-      case 'archived': return 'bg-yellow-100 text-yellow-800';
-      default: return 'bg-gray-100 text-gray-800';
+  const handleDelete = async (id: number) => {
+    setDeleting(true);
+    try {
+      await fundAPI.delete(id);
+      setFunds((prev) => prev.filter((f) => f.id !== id));
+      setDeleteId(null);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to delete fund'));
+      setDeleteId(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'draft': return <PencilIcon className="h-4 w-4" />;
-      case 'configured': return <CheckCircleIcon className="h-4 w-4" />;
-      case 'active': return <CheckCircleIcon className="h-4 w-4" />;
-      case 'archived': return <ClockIcon className="h-4 w-4" />;
-      default: return null;
-    }
-  };
+  const filtered = useMemo(
+    () =>
+      funds.filter((f) => {
+        const q = searchTerm.toLowerCase();
+        const matchesSearch = !q || f.name.toLowerCase().includes(q) || (f.code || '').toLowerCase().includes(q);
+        return matchesSearch && (!filterStatus || f.status === filterStatus) && (!filterType || f.type === filterType);
+      }),
+    [funds, searchTerm, filterStatus, filterType]
+  );
 
-  const getFundTypeColor = (type: string) => {
-    switch (type) {
-      case 'private_equity': return 'bg-blue-100 text-blue-800';
-      case 'venture_capital': return 'bg-green-100 text-green-800';
-      case 'real_estate': return 'bg-purple-100 text-purple-800';
-      case 'hedge_fund': return 'bg-orange-100 text-orange-800';
-      case 'other': return 'bg-gray-100 text-gray-800';
-      default: return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const getFundTypeDisplayName = (type: string) => {
-    switch (type) {
-      case 'private_equity': return 'Private Equity';
-      case 'venture_capital': return 'Venture Capital';
-      case 'real_estate': return 'Real Estate';
-      case 'hedge_fund': return 'Hedge Fund';
-      case 'other': return 'Other';
-      default: return type;
-    }
-  };
-
-  const getConfigurationScoreColor = (score: number) => {
-    if (score >= 90) return 'text-green-600';
-    if (score >= 70) return 'text-yellow-600';
-    return 'text-red-600';
-  };
-
-  const getConfigurationScoreIcon = (score: number) => {
-    if (score >= 90) return <CheckCircleIcon className="h-4 w-4 text-green-500" />;
-    if (score >= 70) return <ExclamationTriangleIcon className="h-4 w-4 text-yellow-500" />;
-    return <ExclamationTriangleIcon className="h-4 w-4 text-red-500" />;
-  };
-
-  const handleDelete = (id: string) => {
-    setConfigurations(configurations.filter(config => config.id !== id));
-    setShowDeleteModal(null);
-  };
-
-  const duplicateConfiguration = (id: string) => {
-    const originalConfig = configurations.find(config => config.id === id);
-    if (originalConfig) {
-      const duplicatedConfig: FundConfiguration = {
-        ...originalConfig,
-        id: Date.now().toString(),
-        fundName: `${originalConfig.fundName} (Copy)`,
-        fundCode: `${originalConfig.fundCode}_COPY`,
-        status: 'draft',
-        lastModified: new Date().toISOString().split('T')[0],
-        activeInvestors: 0,
-        totalCommitments: 0,
-        configurationScore: originalConfig.configurationScore
-      };
-      setConfigurations([duplicatedConfig, ...configurations]);
-    }
-  };
-
-  const filteredConfigurations = configurations.filter(config => {
-    const matchesSearch = config.fundName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         config.fundCode.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = !filterStatus || config.status === filterStatus;
-    const matchesType = !filterType || config.fundType === filterType;
-    return matchesSearch && matchesStatus && matchesType;
-  });
-
-  // Calculate summary metrics
-  const totalFunds = configurations.length;
-  const activeFunds = configurations.filter(config => config.status === 'active').length;
-  const draftFunds = configurations.filter(config => config.status === 'draft').length;
-  const totalAUM = configurations
-    .filter(config => config.status === 'active')
-    .reduce((sum, config) => sum + config.totalCommitments, 0);
+  const activeFunds = funds.filter((f) => f.status !== 'closed').length;
+  const incomplete = funds.filter((f) => f.configurationScore < 100).length;
+  const totalTarget = funds.reduce((sum, f) => sum + f.targetSize, 0);
+  const avgScore = funds.length ? Math.round(funds.reduce((s, f) => s + f.configurationScore, 0) / funds.length) : 0;
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold text-gray-900">Fund Configuration Management</h1>
-        <div className="flex space-x-3">
-          <Link
-            to="/fund-configuration/wizard"
-            className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
-          >
-            <PlusIcon className="h-4 w-4 mr-2" />
-            New Fund Configuration
-          </Link>
-        </div>
+        <Link
+          to="/fund-configuration/wizard"
+          className="inline-flex items-center px-4 py-2 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700"
+        >
+          <PlusIcon className="h-4 w-4 mr-2" />
+          New Fund Configuration
+        </Link>
       </div>
 
-      {/* Summary Cards */}
+      {error && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded" role="alert">
+          {error}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CogIcon className="h-8 w-8 text-blue-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Total Funds</p>
-              <p className="text-2xl font-semibold text-gray-900">{totalFunds}</p>
+        {[
+          { label: 'Total Funds', value: String(funds.length), icon: <CogIcon className="h-8 w-8 text-blue-500" /> },
+          { label: 'Active Funds', value: String(activeFunds), icon: <CheckCircleIcon className="h-8 w-8 text-green-500" /> },
+          { label: 'Incomplete Configurations', value: String(incomplete), icon: <ExclamationTriangleIcon className="h-8 w-8 text-orange-500" /> },
+          { label: 'Total Target Size', value: formatMoney(totalTarget, 'USD', { compact: true }), icon: <ChartBarIcon className="h-8 w-8 text-purple-500" /> },
+        ].map((card) => (
+          <div key={card.label} className="bg-white p-6 rounded-lg shadow">
+            <div className="flex items-center">
+              {card.icon}
+              <div className="ml-3">
+                <p className="text-sm font-medium text-gray-500">{card.label}</p>
+                <p className="text-2xl font-semibold text-gray-900">{loading ? '…' : card.value}</p>
+              </div>
             </div>
           </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <CheckCircleIcon className="h-8 w-8 text-green-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Active Funds</p>
-              <p className="text-2xl font-semibold text-gray-900">{activeFunds}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <PencilIcon className="h-8 w-8 text-orange-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Draft Configurations</p>
-              <p className="text-2xl font-semibold text-gray-900">{draftFunds}</p>
-            </div>
-          </div>
-        </div>
-        <div className="bg-white p-6 rounded-lg shadow">
-          <div className="flex items-center">
-            <ChartBarIcon className="h-8 w-8 text-purple-500" />
-            <div className="ml-3">
-              <p className="text-sm font-medium text-gray-500">Total AUM</p>
-              <p className="text-2xl font-semibold text-gray-900">{formatCurrency(totalAUM)}</p>
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* Filters */}
       <div className="bg-white p-4 rounded-lg shadow">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="relative">
@@ -285,155 +184,93 @@ const FundConfigurationList: React.FC = () => {
               className="pl-10 block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
             />
           </div>
-          <select
-            value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
+          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)} className="block w-full border-gray-300 rounded-md">
             <option value="">All Status</option>
-            <option value="draft">Draft</option>
-            <option value="configured">Configured</option>
-            <option value="active">Active</option>
-            <option value="archived">Archived</option>
+            <option value="fundraising">Fundraising</option>
+            <option value="investing">Investing</option>
+            <option value="harvesting">Harvesting</option>
+            <option value="closed">Closed</option>
           </select>
-          <select
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
-            className="block w-full border-gray-300 rounded-md focus:ring-indigo-500 focus:border-indigo-500"
-          >
-            <option value="">All Types</option>
-            <option value="private_equity">Private Equity</option>
-            <option value="venture_capital">Venture Capital</option>
-            <option value="real_estate">Real Estate</option>
-            <option value="hedge_fund">Hedge Fund</option>
-            <option value="other">Other</option>
+          <select value={filterType} onChange={(e) => setFilterType(e.target.value)} className="block w-full border-gray-300 rounded-md">
+            <option value="">All Structures</option>
+            <option value="master">Master</option>
+            <option value="feeder">Feeder</option>
+            <option value="parallel">Parallel</option>
+            <option value="subsidiary">Subsidiary</option>
           </select>
           <div className="flex items-center text-sm text-gray-500">
             <FunnelIcon className="h-4 w-4 mr-1" />
-            {filteredConfigurations.length} of {configurations.length} funds
+            {filtered.length} of {funds.length} funds · avg completeness {avgScore}%
           </div>
         </div>
       </div>
 
-      {/* Configuration List */}
       <div className="bg-white shadow rounded-lg overflow-hidden">
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Fund
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Type
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Target Size
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Fee Structure
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Configuration
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Status
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Investors
-                </th>
-                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Actions
-                </th>
+                {['Fund', 'Structure', 'Target Size', 'Fee Structure', 'Configuration', 'Status', 'Investors'].map((h) => (
+                  <th key={h} className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">{h}</th>
+                ))}
+                <th className="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {filteredConfigurations.length === 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan={8} className="px-6 py-4 text-center text-gray-500">Loading funds…</td>
+                </tr>
+              ) : filtered.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="px-6 py-4 text-center text-gray-500">
-                    No fund configurations found
+                    {funds.length === 0 ? 'No funds yet. Use "New Fund Configuration" to create one.' : 'No funds match these filters.'}
                   </td>
                 </tr>
               ) : (
-                filteredConfigurations.map((config) => (
-                  <tr key={config.id} className="hover:bg-gray-50">
+                filtered.map((fund) => (
+                  <tr key={fund.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div>
-                        <div className="text-sm font-medium text-gray-900">{config.fundName}</div>
-                        <div className="text-sm text-gray-500">{config.fundCode} • {config.vintage}</div>
-                      </div>
+                      <div className="text-sm font-medium text-gray-900">{fund.name}</div>
+                      <div className="text-sm text-gray-500">{fund.code} • {fund.vintage}</div>
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 capitalize">{fund.type}</td>
+                    <td className="px-6 py-4 whitespace-nowrap">
+                      <div className="text-sm text-gray-900">{formatMoney(fund.targetSize, fund.currency, { compact: true })}</div>
+                      <div className="text-sm text-gray-500">{fund.currency}</div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${getFundTypeColor(config.fundType)}`}>
-                        {getFundTypeDisplayName(config.fundType)}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{formatCurrency(config.targetSize)}</div>
-                      <div className="text-sm text-gray-500">{config.currency}</div>
-                    </td>
-                    <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">
-                        Mgmt: {formatPercentage(config.managementFeeRate)}
-                      </div>
+                      <div className="text-sm text-gray-900">Mgmt: {formatRate(fund.managementFeeRate)}</div>
                       <div className="text-sm text-gray-500">
-                        Carry: {formatPercentage(config.carriedInterestRate)}
+                        Carry: {formatRate(fund.carriedInterestRate)} · Pref: {formatRate(fund.preferredReturnRate)}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="flex items-center">
-                        {getConfigurationScoreIcon(config.configurationScore)}
-                        <span className={`ml-2 text-sm font-medium ${getConfigurationScoreColor(config.configurationScore)}`}>
-                          {config.configurationScore}%
-                        </span>
-                      </div>
+                      <span className={`text-sm font-medium ${scoreColor(fund.configurationScore)}`}>{fund.configurationScore}%</span>
                       <div className="w-full bg-gray-200 rounded-full h-1.5 mt-1">
-                        <div 
-                          className="bg-indigo-600 h-1.5 rounded-full" 
-                          style={{ width: `${config.configurationScore}%` }}
-                        ></div>
+                        <div className="bg-indigo-600 h-1.5 rounded-full" style={{ width: `${fund.configurationScore}%` }} />
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${getStatusColor(config.status)}`}>
-                        {getStatusIcon(config.status)}
-                        <span className="ml-1">{config.status}</span>
+                      <span className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[fund.status] || STATUS_STYLES.closed}`}>
+                        {fund.status}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{config.activeInvestors}</div>
+                      <div className="text-sm text-gray-900">{fund.investorCount}</div>
                       <div className="text-sm text-gray-500">
-                        {config.totalCommitments > 0 ? formatCurrency(config.totalCommitments) : 'No commitments'}
+                        {fund.totalCommitments > 0 ? formatMoney(fund.totalCommitments, fund.currency, { compact: true }) : 'No commitments'}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right text-sm font-medium">
                       <div className="flex justify-end space-x-2">
-                        <Link
-                          to={`/fund-configuration/${config.id}`}
-                          className="text-indigo-600 hover:text-indigo-900"
-                          title="View Configuration"
-                        >
+                        <Link to={`/funds/${fund.id}`} className="text-indigo-600 hover:text-indigo-900" title="View Fund">
                           <EyeIcon className="h-4 w-4" />
                         </Link>
-                        <Link
-                          to={`/fund-configuration/${config.id}/edit`}
-                          className="text-green-600 hover:text-green-900"
-                          title="Edit Configuration"
-                        >
+                        <Link to={`/fund-configuration/${fund.id}/edit`} className="text-green-600 hover:text-green-900" title="Edit Configuration">
                           <PencilIcon className="h-4 w-4" />
                         </Link>
-                        <button
-                          onClick={() => duplicateConfiguration(config.id)}
-                          className="text-blue-600 hover:text-blue-900"
-                          title="Duplicate Configuration"
-                        >
-                          <DocumentDuplicateIcon className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => setShowDeleteModal(config.id)}
-                          className="text-red-600 hover:text-red-900"
-                          title="Delete Configuration"
-                        >
+                        <button onClick={() => setDeleteId(fund.id)} className="text-red-600 hover:text-red-900" title="Delete Fund">
                           <TrashIcon className="h-4 w-4" />
                         </button>
                       </div>
@@ -446,69 +283,24 @@ const FundConfigurationList: React.FC = () => {
         </div>
       </div>
 
-      {/* Configuration Insights */}
-      <div className="bg-blue-50 border border-blue-200 rounded-lg p-6">
-        <h3 className="text-lg font-medium text-blue-900 mb-4">Configuration Insights</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Avg Configuration Score</p>
-                <p className="text-2xl font-semibold text-gray-900">
-                  {Math.round(configurations.reduce((sum, config) => sum + config.configurationScore, 0) / configurations.length)}%
-                </p>
-              </div>
-              <ChartBarIcon className="h-8 w-8 text-blue-500" />
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Incomplete Configs</p>
-                <p className="text-2xl font-semibold text-gray-900">
-                  {configurations.filter(config => config.configurationScore < 100).length}
-                </p>
-              </div>
-              <ExclamationTriangleIcon className="h-8 w-8 text-orange-500" />
-            </div>
-          </div>
-          <div className="bg-white p-4 rounded-lg">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-500">Most Recent Update</p>
-                <p className="text-sm font-semibold text-gray-900">
-                  {new Date(Math.max(...configurations.map(config => new Date(config.lastModified).getTime()))).toLocaleDateString()}
-                </p>
-              </div>
-              <ClockIcon className="h-8 w-8 text-green-500" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Delete Confirmation Modal */}
-      {showDeleteModal && (
+      {deleteId !== null && (
         <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
           <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
             <div className="mt-3 text-center">
-              <h3 className="text-lg font-medium text-gray-900">Delete Fund Configuration</h3>
-              <div className="mt-2 px-7 py-3">
-                <p className="text-sm text-gray-500">
-                  Are you sure you want to delete this fund configuration? This action cannot be undone.
-                </p>
-              </div>
+              <h3 className="text-lg font-medium text-gray-900">Delete Fund</h3>
+              <p className="mt-2 px-7 py-3 text-sm text-gray-500">
+                Are you sure you want to delete this fund? This cannot be undone.
+              </p>
               <div className="flex justify-center space-x-3 pt-4">
-                <button
-                  onClick={() => setShowDeleteModal(null)}
-                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
-                >
+                <button onClick={() => setDeleteId(null)} className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50">
                   Cancel
                 </button>
                 <button
-                  onClick={() => showDeleteModal && handleDelete(showDeleteModal)}
-                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-md hover:bg-red-700"
+                  onClick={() => handleDelete(deleteId)}
+                  disabled={deleting}
+                  className="px-4 py-2 text-sm font-medium text-white bg-red-600 border border-transparent rounded-md hover:bg-red-700 disabled:opacity-50"
                 >
-                  Delete
+                  {deleting ? 'Deleting…' : 'Delete'}
                 </button>
               </div>
             </div>

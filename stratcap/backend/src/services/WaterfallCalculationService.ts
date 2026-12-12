@@ -1,26 +1,43 @@
 import { Decimal } from 'decimal.js';
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
+import sequelize from '../db/database';
 import WaterfallCalculation from '../models/WaterfallCalculation';
 import WaterfallTier from '../models/WaterfallTier';
 import DistributionEvent from '../models/DistributionEvent';
 import TierAudit from '../models/TierAudit';
 import Fund from '../models/Fund';
 import Commitment from '../models/Commitment';
-import PreferredReturnService from './PreferredReturnService';
-import CarriedInterestService from './CarriedInterestService';
+import PreferredReturnService, { toDecimalRate } from './PreferredReturnService';
 import TierAuditService from './TierAuditService';
 import DistributionAllocationService from './DistributionAllocationService';
 
+export { toDecimalRate };
+
+type TierType = 'preferred_return' | 'catch_up' | 'carried_interest' | 'promote' | 'distribution';
+
+const VALID_TIER_TYPES: TierType[] = ['preferred_return', 'catch_up', 'carried_interest', 'promote', 'distribution'];
+
+interface TierConfig {
+  level: number;
+  name: string;
+  type: TierType;
+  /** Percentage of the tier that goes to LPs (0-100) */
+  lpAllocation: Decimal;
+  /** Percentage of the tier that goes to the GP (0-100) */
+  gpAllocation: Decimal;
+  threshold?: Decimal;
+  target?: Decimal;
+}
+
+/** Running totals for one waterfall run, shared across tiers */
+interface TierRunState {
+  returnOfCapitalPaid: Decimal;
+  preferredPaid: Decimal;
+  catchUpGpPaid: Decimal;
+}
+
 interface WaterfallConfig {
-  tiers: Array<{
-    level: number;
-    name: string;
-    type: 'preferred_return' | 'catch_up' | 'carried_interest' | 'promote' | 'distribution';
-    lpAllocation: Decimal;
-    gpAllocation: Decimal;
-    threshold?: Decimal;
-    target?: Decimal;
-  }>;
+  tiers: TierConfig[];
   preferredReturnRate: Decimal;
   carriedInterestRate: Decimal;
   catchUpPercentage: Decimal;
@@ -37,6 +54,8 @@ interface CalculationInputs {
   customTiers?: Array<any>;
   previousDistributions?: Decimal;
   totalContributions?: Decimal;
+  /** Caller-owned transaction; when absent the run opens and commits its own. */
+  transaction?: Transaction;
 }
 
 interface CalculationResult {
@@ -59,13 +78,11 @@ interface CalculationResult {
 
 class WaterfallCalculationService {
   private preferredReturnService: PreferredReturnService;
-  private carriedInterestService: CarriedInterestService;
   private tierAuditService: TierAuditService;
   private distributionAllocationService: DistributionAllocationService;
 
   constructor() {
     this.preferredReturnService = new PreferredReturnService();
-    this.carriedInterestService = new CarriedInterestService();
     this.tierAuditService = new TierAuditService();
     this.distributionAllocationService = new DistributionAllocationService();
   }
@@ -82,45 +99,48 @@ class WaterfallCalculationService {
       }
 
       // 2. Get waterfall configuration
-      const waterfallConfig = await this.getWaterfallConfig(fund);
+      const waterfallConfig = await this.getWaterfallConfig(fund, inputs.customTiers);
 
       // 3. Get fund historical data
       const fundData = await this.getFundHistoricalData(inputs.fundId, inputs.distributionDate);
 
-      // 4. Create waterfall calculation record
-      const calculation = await this.createCalculationRecord(inputs, fundData);
+      // 4-9. Persist every row in one transaction so a failure leaves no partial calculation behind
+      const persist = async (transaction: Transaction): Promise<CalculationResult> => {
+        const calculation = await this.createCalculationRecord(inputs, fundData, transaction);
 
-      // 5. Execute tier-by-tier calculations
-      const tierResults = await this.executeTierCalculations(
-        calculation,
-        waterfallConfig,
-        inputs.distributionAmount,
-        fundData
-      );
+        const tierResults = await this.executeTierCalculations(
+          calculation,
+          waterfallConfig,
+          inputs.distributionAmount,
+          fundData,
+          transaction
+        );
 
-      // 6. Allocate distributions to investors
-      const distributions = await this.allocateDistributionsToInvestors(
-        calculation,
-        tierResults,
-        fundData.commitments
-      );
+        const distributions = await this.distributionAllocationService.allocateToInvestors(
+          calculation,
+          tierResults,
+          fundData.commitments,
+          transaction
+        );
 
-      // 7. Generate audit trail
-      const auditTrail = await this.generateAuditTrail(calculation, tierResults);
+        const auditTrail = await this.tierAuditService.generateAuditTrail(calculation, tierResults, transaction);
 
-      // 8. Calculate summary metrics
-      const summary = this.calculateSummaryMetrics(tierResults, distributions, fundData);
+        const summary = this.calculateSummaryMetrics(tierResults, distributions, fundData);
 
-      // 9. Update calculation with final results
-      await this.updateCalculationResults(calculation, summary, tierResults);
+        await this.updateCalculationResults(calculation, summary, tierResults, transaction);
 
-      return {
-        calculation,
-        tiers: tierResults,
-        distributions,
-        auditTrail,
-        summary,
+        return {
+          calculation,
+          tiers: tierResults,
+          distributions,
+          auditTrail,
+          summary,
+        };
       };
+
+      return inputs.transaction
+        ? await persist(inputs.transaction)
+        : await sequelize.transaction(persist);
     } catch (error) {
       console.error('Waterfall calculation error:', error);
       throw new Error(`Waterfall calculation failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -134,14 +154,20 @@ class WaterfallCalculationService {
     calculation: WaterfallCalculation,
     config: WaterfallConfig,
     distributionAmount: Decimal,
-    fundData: any
+    fundData: any,
+    transaction: Transaction
   ): Promise<WaterfallTier[]> {
     const tiers: WaterfallTier[] = [];
     let remainingAmount = distributionAmount;
     let cumulativeDistributed = new Decimal(0);
+    const state: TierRunState = {
+      returnOfCapitalPaid: new Decimal(0),
+      preferredPaid: new Decimal(0),
+      catchUpGpPaid: new Decimal(0),
+    };
 
     // Sort tiers by priority/level
-    const sortedTiers = config.tiers.sort((a, b) => a.level - b.level);
+    const sortedTiers = [...config.tiers].sort((a, b) => a.level - b.level);
 
     for (const tierConfig of sortedTiers) {
       const tier = await this.calculateTier(
@@ -149,7 +175,10 @@ class WaterfallCalculationService {
         tierConfig,
         remainingAmount,
         cumulativeDistributed,
-        fundData
+        fundData,
+        config,
+        state,
+        transaction
       );
 
       tiers.push(tier);
@@ -170,72 +199,112 @@ class WaterfallCalculationService {
    */
   private async calculateTier(
     calculation: WaterfallCalculation,
-    tierConfig: any,
+    tierConfig: TierConfig,
     availableAmount: Decimal,
     cumulativeDistributed: Decimal,
-    fundData: any
+    fundData: any,
+    config: WaterfallConfig,
+    state: TierRunState,
+    transaction: Transaction
   ): Promise<WaterfallTier> {
     let distributedAmount = new Decimal(0);
     let calculations: Record<string, any> = {};
+    const carryDecimal = toDecimalRate(config.carriedInterestRate);
 
     switch (tierConfig.type) {
-      case 'preferred_return':
+      case 'distribution': {
+        // Return of capital: LPs get contributed capital back, capped at what is still unreturned
+        const unreturnedCapital = Decimal.max(
+          0,
+          new Decimal(fundData.totalContributions).minus(fundData.cumulativeCapitalReturned).minus(state.returnOfCapitalPaid)
+        );
+        const cap = tierConfig.threshold ? Decimal.min(tierConfig.threshold, unreturnedCapital) : unreturnedCapital;
+        distributedAmount = Decimal.max(0, Decimal.min(availableAmount, cap));
+        state.returnOfCapitalPaid = state.returnOfCapitalPaid.plus(distributedAmount);
+        calculations = {
+          type: 'return_of_capital',
+          totalContributions: new Decimal(fundData.totalContributions).toString(),
+          cumulativeCapitalReturned: new Decimal(fundData.cumulativeCapitalReturned).toString(),
+          unreturnedCapital: unreturnedCapital.toString(),
+          cap: cap.toString(),
+          distributedAmount: distributedAmount.toString(),
+          lpAmount: distributedAmount.mul(tierConfig.lpAllocation).div(100).toString(),
+          gpAmount: distributedAmount.mul(tierConfig.gpAllocation).div(100).toString(),
+          formula: 'min(available, max(0, totalContributions - cumulativeCapitalReturned))',
+        };
+        break;
+      }
+
+      case 'preferred_return': {
         const preferredResult = await this.preferredReturnService.calculatePreferredReturn(
-          fundData.totalContributions,
-          fundData.preferredReturnRate,
+          new Decimal(fundData.totalContributions),
+          config.preferredReturnRate,
           fundData.daysSinceFirstContribution,
-          fundData.previousPreferredPaid,
+          new Decimal(fundData.previousPreferredPaid).plus(state.preferredPaid),
           availableAmount
         );
-        distributedAmount = preferredResult.amountToDistribute;
+        distributedAmount = Decimal.max(0, preferredResult.amountToDistribute);
+        state.preferredPaid = state.preferredPaid.plus(distributedAmount);
         calculations = preferredResult.calculations;
         break;
+      }
 
-      case 'catch_up':
+      case 'catch_up': {
         const catchUpResult = this.calculateCatchUp(
-          cumulativeDistributed,
-          fundData.carriedInterestRate,
+          carryDecimal,
+          new Decimal(fundData.previousPreferredPaid).plus(state.preferredPaid),
+          new Decimal(fundData.previousCatchUpPaid || 0).plus(state.catchUpGpPaid),
           availableAmount,
           tierConfig
         );
         distributedAmount = catchUpResult.amountToDistribute;
-        calculations = catchUpResult.calculations;
+        state.catchUpGpPaid = state.catchUpGpPaid.plus(distributedAmount.mul(tierConfig.gpAllocation).div(100));
+        calculations = { ...catchUpResult.calculations, cumulativeDistributed: cumulativeDistributed.toString() };
         break;
+      }
 
-      case 'carried_interest':
-        const carriedResult = await this.carriedInterestService.calculateCarriedInterest(
-          availableAmount,
-          fundData.carriedInterestRate,
-          fundData.totalReturned,
-          fundData.totalContributions
-        );
-        distributedAmount = carriedResult.amountToDistribute;
-        calculations = carriedResult.calculations;
-        break;
-
-      case 'distribution':
-        // Standard pro-rata distribution
-        distributedAmount = availableAmount;
+      case 'carried_interest': {
+        // Remaining proceeds split (1 - carry) LP / carry GP (allocations set on the tier)
+        const cap = tierConfig.threshold ?? tierConfig.target;
+        distributedAmount = cap ? Decimal.max(0, Decimal.min(availableAmount, cap)) : availableAmount;
         calculations = {
-          type: 'pro_rata_distribution',
-          lpAllocation: availableAmount.mul(tierConfig.lpAllocation).div(100),
-          gpAllocation: availableAmount.mul(tierConfig.gpAllocation).div(100),
+          type: 'carried_interest_split',
+          carriedInterestRate: carryDecimal.toString(),
+          distributedAmount: distributedAmount.toString(),
+          lpAmount: distributedAmount.mul(tierConfig.lpAllocation).div(100).toString(),
+          gpAmount: distributedAmount.mul(tierConfig.gpAllocation).div(100).toString(),
+          formula: 'LP = amount * lpAllocation, GP = amount * gpAllocation',
         };
         break;
+      }
+
+      case 'promote': {
+        // Split proceeds up to the tier threshold/target (or all remaining proceeds if none)
+        const cap = tierConfig.threshold ?? tierConfig.target;
+        distributedAmount = cap ? Decimal.max(0, Decimal.min(availableAmount, cap)) : availableAmount;
+        calculations = {
+          type: 'promote',
+          cap: cap ? cap.toString() : null,
+          distributedAmount: distributedAmount.toString(),
+          lpAmount: distributedAmount.mul(tierConfig.lpAllocation).div(100).toString(),
+          gpAmount: distributedAmount.mul(tierConfig.gpAllocation).div(100).toString(),
+        };
+        break;
+      }
 
       default:
-        throw new Error(`Unknown tier type: ${tierConfig.type}`);
+        throw new Error(`Unknown tier type: ${(tierConfig as any).type}`);
     }
 
-    // Create tier record
+    // Create tier record (allocations persisted as percentages 0-100)
     const tier = await WaterfallTier.create({
       waterfallCalculationId: calculation.id,
       tierLevel: tierConfig.level,
       tierName: tierConfig.name,
       tierType: tierConfig.type,
       priority: tierConfig.level,
-      lpAllocation: tierConfig.lpAllocation.toString(),
-      gpAllocation: tierConfig.gpAllocation.toString(),
+      lpAllocation: tierConfig.lpAllocation.toFixed(4),
+      gpAllocation: tierConfig.gpAllocation.toFixed(4),
       thresholdAmount: tierConfig.threshold?.toString(),
       targetAmount: tierConfig.target?.toString(),
       actualAmount: availableAmount.toString(),
@@ -245,63 +314,65 @@ class WaterfallCalculationService {
       allocationMethod: 'waterfall',
       calculations,
       investorAllocations: {},
-    });
+    }, { transaction });
 
     return tier;
   }
 
   /**
-   * Calculate catch-up provision
+   * Calculate GP catch-up.
+   *
+   * With catch-up share c (GP's share of the catch-up tier) and carry rate k, the GP is
+   * caught up when its catch-up receipts equal k / (1 - k) of the preferred return paid
+   * (for c = 100%). In general the gross tier size X satisfies c*X = k*(P + X), i.e.
+   * X = k*P / (c - k), where P is the cumulative preferred return paid to LPs.
    */
   private calculateCatchUp(
-    cumulativeDistributed: Decimal,
-    carriedInterestRate: Decimal,
+    carryDecimal: Decimal,
+    cumulativePreferredPaid: Decimal,
+    previousCatchUpGpPaid: Decimal,
     availableAmount: Decimal,
-    tierConfig: any
+    tierConfig: TierConfig
   ): { amountToDistribute: Decimal; calculations: Record<string, any> } {
-    // Catch-up allows GP to receive distributions until they have their carried interest percentage
-    const targetGPAmount = cumulativeDistributed.mul(carriedInterestRate).div(100);
-    const currentGPAmount = cumulativeDistributed.mul(tierConfig.gpAllocation).div(100);
-    const catchUpNeeded = targetGPAmount.minus(currentGPAmount);
+    const catchUpShare = tierConfig.gpAllocation.div(100);
 
-    const amountToDistribute = Decimal.min(availableAmount, catchUpNeeded.gt(0) ? catchUpNeeded : new Decimal(0));
+    if (carryDecimal.lte(0) || catchUpShare.lte(carryDecimal)) {
+      return {
+        amountToDistribute: new Decimal(0),
+        calculations: {
+          type: 'catch_up',
+          reason: catchUpShare.lte(carryDecimal)
+            ? 'Catch-up share must exceed the carried interest rate'
+            : 'No carried interest configured',
+          carriedInterestRate: carryDecimal.toString(),
+          catchUpShare: catchUpShare.toString(),
+        },
+      };
+    }
+
+    // GP target based on preferred return (profit), NOT on cumulative distributions incl. return of capital
+    const targetGPAmount = carryDecimal.div(catchUpShare.minus(carryDecimal))
+      .times(cumulativePreferredPaid)
+      .times(catchUpShare);
+    const gpCatchUpNeeded = Decimal.max(0, targetGPAmount.minus(previousCatchUpGpPaid));
+    const grossTierNeeded = gpCatchUpNeeded.div(catchUpShare);
+    const amountToDistribute = Decimal.max(0, Decimal.min(availableAmount, grossTierNeeded));
 
     return {
       amountToDistribute,
       calculations: {
         type: 'catch_up',
+        carriedInterestRate: carryDecimal.toString(),
+        catchUpShare: catchUpShare.toString(),
+        cumulativePreferredPaid: cumulativePreferredPaid.toString(),
         targetGPAmount: targetGPAmount.toString(),
-        currentGPAmount: currentGPAmount.toString(),
-        catchUpNeeded: catchUpNeeded.toString(),
-        cumulativeDistributed: cumulativeDistributed.toString(),
-        carriedInterestRate: carriedInterestRate.toString(),
+        previousCatchUpGpPaid: previousCatchUpGpPaid.toString(),
+        gpCatchUpNeeded: gpCatchUpNeeded.toString(),
+        grossTierNeeded: grossTierNeeded.toString(),
+        amountToDistribute: amountToDistribute.toString(),
+        formula: 'GP target = carry / (1 - carry) * preferredReturnPaid (100% catch-up)',
       },
     };
-  }
-
-  /**
-   * Allocate tier distributions to individual investors
-   */
-  private async allocateDistributionsToInvestors(
-    calculation: WaterfallCalculation,
-    tiers: WaterfallTier[],
-    commitments: any[]
-  ): Promise<DistributionEvent[]> {
-    return await this.distributionAllocationService.allocateToInvestors(
-      calculation,
-      tiers,
-      commitments
-    );
-  }
-
-  /**
-   * Generate comprehensive audit trail
-   */
-  private async generateAuditTrail(
-    calculation: WaterfallCalculation,
-    tiers: WaterfallTier[]
-  ): Promise<TierAudit[]> {
-    return await this.tierAuditService.generateAuditTrail(calculation, tiers);
   }
 
   /**
@@ -309,8 +380,10 @@ class WaterfallCalculationService {
    */
   private async createCalculationRecord(
     inputs: CalculationInputs,
-    fundData: any
+    fundData: any,
+    transaction: Transaction
   ): Promise<WaterfallCalculation> {
+    const { transaction: _callerTransaction, ...recordedInputs } = inputs;
     return await WaterfallCalculation.create({
       fundId: inputs.fundId,
       capitalActivityId: inputs.capitalActivityId,
@@ -332,7 +405,7 @@ class WaterfallCalculationService {
       allocationResults: {},
       auditTrail: {
         calculationStart: new Date().toISOString(),
-        inputs: inputs,
+        inputs: recordedInputs,
         fundData: fundData,
         calculations: [],
         decisions: [],
@@ -345,84 +418,145 @@ class WaterfallCalculationService {
         fundId: inputs.fundId,
       },
       createdBy: inputs.userId,
+    }, { transaction });
+  }
+
+  /**
+   * Get waterfall configuration for fund.
+   * Precedence: request customTiers > fund.settings.waterfallStructure > default European waterfall.
+   */
+  private async getWaterfallConfig(fund: Fund, customTiers?: Array<any>): Promise<WaterfallConfig> {
+    const settingsStructure = fund.settings?.waterfallStructure || {};
+
+    const preferredReturnRate = toDecimalRate(
+      settingsStructure.preferredReturnRate ?? fund.preferredReturnRate ?? 0
+    );
+    const carriedInterestRate = toDecimalRate(
+      settingsStructure.carriedInterestRate ?? fund.carriedInterestRate ?? 0
+    );
+    // Default 100% catch-up to GP
+    const catchUpPercentage = toDecimalRate(settingsStructure.catchUpPercentage ?? 1);
+
+    const hundred = new Decimal(100);
+    const carryPct = carriedInterestRate.mul(hundred);
+    const catchUpPct = catchUpPercentage.mul(hundred);
+
+    // Default European (whole-fund) waterfall
+    let tiers: TierConfig[] = [
+      {
+        level: 1,
+        name: 'Return of Capital',
+        type: 'distribution',
+        lpAllocation: new Decimal(100),
+        gpAllocation: new Decimal(0),
+      },
+      {
+        level: 2,
+        name: 'Preferred Return',
+        type: 'preferred_return',
+        lpAllocation: new Decimal(100),
+        gpAllocation: new Decimal(0),
+      },
+      {
+        level: 3,
+        name: 'GP Catch-Up',
+        type: 'catch_up',
+        lpAllocation: hundred.minus(catchUpPct),
+        gpAllocation: catchUpPct,
+      },
+      {
+        level: 4,
+        name: 'Carried Interest Split',
+        type: 'carried_interest',
+        lpAllocation: hundred.minus(carryPct),
+        gpAllocation: carryPct,
+      },
+    ];
+
+    if (Array.isArray(settingsStructure.tiers) && settingsStructure.tiers.length > 0) {
+      tiers = this.mapCustomTiers(settingsStructure.tiers);
+    }
+
+    if (Array.isArray(customTiers) && customTiers.length > 0) {
+      tiers = this.mapCustomTiers(customTiers);
+    }
+
+    return {
+      tiers,
+      preferredReturnRate,
+      carriedInterestRate,
+      catchUpPercentage,
+      distributionFrequency: settingsStructure.distributionFrequency || 'as_needed',
+    };
+  }
+
+  /**
+   * Map user-supplied tier definitions to TierConfig, normalizing allocations to percentages (0-100).
+   */
+  private mapCustomTiers(rawTiers: Array<any>): TierConfig[] {
+    return rawTiers.map((tier: any, index: number) => {
+      const type = (tier.type ?? tier.tierType) as TierType;
+      if (!VALID_TIER_TYPES.includes(type)) {
+        throw new Error(`Unknown tier type: ${type}`);
+      }
+
+      const levelRaw = tier.level ?? tier.priority ?? tier.tierLevel ?? tier.order ?? index + 1;
+      const level = Number(levelRaw);
+
+      const { lpAllocation, gpAllocation } = this.normalizeAllocations(tier.lpAllocation, tier.gpAllocation);
+
+      const threshold = tier.threshold ?? tier.thresholdAmount;
+      const target = tier.target ?? tier.targetAmount;
+
+      return {
+        level: Number.isFinite(level) ? level : index + 1,
+        name: tier.name ?? tier.tierName ?? `Tier ${index + 1}`,
+        type,
+        lpAllocation,
+        gpAllocation,
+        threshold: threshold !== undefined && threshold !== null && threshold !== '' ? new Decimal(threshold) : undefined,
+        target: target !== undefined && target !== null && target !== '' ? new Decimal(target) : undefined,
+      };
     });
   }
 
   /**
-   * Get waterfall configuration for fund
+   * Accept allocations as fractions (0.8 / 0.2) or percentages (80 / 20); always return percentages
+   * that sum to 100.
    */
-  private async getWaterfallConfig(fund: Fund): Promise<WaterfallConfig> {
-    // Default waterfall structure - in production this would come from fund settings
-    const defaultConfig: WaterfallConfig = {
-      tiers: [
-        {
-          level: 1,
-          name: 'Return of Capital',
-          type: 'distribution',
-          lpAllocation: new Decimal(100),
-          gpAllocation: new Decimal(0),
-        },
-        {
-          level: 2,
-          name: 'Preferred Return',
-          type: 'preferred_return',
-          lpAllocation: new Decimal(100),
-          gpAllocation: new Decimal(0),
-        },
-        {
-          level: 3,
-          name: 'Catch-Up',
-          type: 'catch_up',
-          lpAllocation: new Decimal(0),
-          gpAllocation: new Decimal(100),
-        },
-        {
-          level: 4,
-          name: 'Carried Interest Split',
-          type: 'carried_interest',
-          lpAllocation: new Decimal(80),
-          gpAllocation: new Decimal(20),
-        },
-      ],
-      preferredReturnRate: new Decimal(fund.preferredReturnRate),
-      carriedInterestRate: new Decimal(fund.carriedInterestRate),
-      catchUpPercentage: new Decimal(100), // 100% catch-up to GP
-      distributionFrequency: 'as_needed',
-    };
+  private normalizeAllocations(lpRaw: any, gpRaw: any): { lpAllocation: Decimal; gpAllocation: Decimal } {
+    const hasLp = lpRaw !== undefined && lpRaw !== null && lpRaw !== '';
+    const hasGp = gpRaw !== undefined && gpRaw !== null && gpRaw !== '';
+    let lp = hasLp ? new Decimal(lpRaw) : null;
+    let gp = hasGp ? new Decimal(gpRaw) : null;
 
-    // Check if fund has custom waterfall structure in settings
-    if (fund.settings?.waterfallStructure) {
-      const customStructure = fund.settings.waterfallStructure;
-      
-      // Override default values with custom settings
-      if (customStructure.tiers) {
-        defaultConfig.tiers = customStructure.tiers.map((tier: any) => ({
-          order: tier.order,
-          name: tier.name,
-          type: tier.type,
-          lpAllocation: new Decimal(tier.lpAllocation || 100),
-          gpAllocation: new Decimal(tier.gpAllocation || 0),
-        }));
-      }
-      
-      if (customStructure.preferredReturnRate !== undefined) {
-        defaultConfig.preferredReturnRate = new Decimal(customStructure.preferredReturnRate);
-      }
-      
-      if (customStructure.carriedInterestRate !== undefined) {
-        defaultConfig.carriedInterestRate = new Decimal(customStructure.carriedInterestRate);
-      }
-      
-      if (customStructure.catchUpPercentage !== undefined) {
-        defaultConfig.catchUpPercentage = new Decimal(customStructure.catchUpPercentage);
-      }
-      
-      if (customStructure.distributionFrequency) {
-        defaultConfig.distributionFrequency = customStructure.distributionFrequency;
-      }
+    if (!lp && !gp) {
+      return { lpAllocation: new Decimal(100), gpAllocation: new Decimal(0) };
     }
 
-    return defaultConfig;
+    // Fraction convention if every supplied value is <= 1 and they don't add up past 1
+    const supplied = [lp, gp].filter((v): v is Decimal => v !== null);
+    const sum = supplied.reduce((acc, v) => acc.plus(v), new Decimal(0));
+    const isFraction = supplied.every(v => v.lte(1)) && sum.lte(1);
+    const scale = isFraction ? new Decimal(100) : new Decimal(1);
+
+    lp = lp ? lp.mul(scale) : null;
+    gp = gp ? gp.mul(scale) : null;
+
+    if (lp && !gp) gp = Decimal.max(0, new Decimal(100).minus(lp));
+    if (gp && !lp) lp = Decimal.max(0, new Decimal(100).minus(gp));
+
+    const total = lp!.plus(gp!);
+    if (total.lte(0)) {
+      return { lpAllocation: new Decimal(100), gpAllocation: new Decimal(0) };
+    }
+    if (!total.equals(100)) {
+      // Normalize so LP + GP = 100%
+      lp = lp!.div(total).mul(100);
+      gp = new Decimal(100).minus(lp);
+    }
+
+    return { lpAllocation: lp!.toDecimalPlaces(4), gpAllocation: new Decimal(100).minus(lp!.toDecimalPlaces(4)) };
   }
 
   /**
@@ -450,35 +584,50 @@ class WaterfallCalculationService {
       order: [['calculationDate', 'DESC']],
     });
 
-    const cumulativeDistributions = previousCalculations.reduce((sum, calc) => {
-      return sum.plus(new Decimal(calc.totalDistributed));
+    const cumulativeDistributions = (previousCalculations || []).reduce((sum, calc) => {
+      return sum.plus(new Decimal(calc.totalDistributed || '0'));
     }, new Decimal(0));
 
     // Calculate preferred return data
     const fund = await Fund.findByPk(fundId);
-    const preferredReturnRate = new Decimal(fund!.preferredReturnRate);
-    const carriedInterestRate = new Decimal(fund!.carriedInterestRate);
+    const preferredReturnRate = toDecimalRate(fund!.preferredReturnRate);
+    const carriedInterestRate = toDecimalRate(fund!.carriedInterestRate);
 
-    // Calculate days since first contribution
-    const firstContribution = commitments
-      .filter(c => c.commitmentDate)
-      .sort((a, b) => a.commitmentDate!.getTime() - b.commitmentDate!.getTime())[0];
-
-    const daysSinceFirstContribution = firstContribution
-      ? Math.floor((asOfDate.getTime() - firstContribution.commitmentDate!.getTime()) / (1000 * 60 * 60 * 24))
+    // Capital-weighted days since each commitment's contribution date (simple interest is linear,
+    // so totalContributions * rate * weightedDays/365 == sum of per-commitment accruals)
+    let weightedDayCapital = new Decimal(0);
+    let datedCapital = new Decimal(0);
+    for (const c of commitments) {
+      if (!c.commitmentDate) continue;
+      const called = new Decimal(c.capitalCalled || '0');
+      const commitmentDate = new Date(c.commitmentDate as any);
+      const days = Math.max(0, Math.floor((asOfDate.getTime() - commitmentDate.getTime()) / (1000 * 60 * 60 * 24)));
+      weightedDayCapital = weightedDayCapital.plus(called.mul(days));
+      datedCapital = datedCapital.plus(called);
+    }
+    const daysSinceFirstContribution = datedCapital.gt(0)
+      ? weightedDayCapital.div(datedCapital).toNumber()
       : 0;
+
+    const [previousPreferredPaid, cumulativeCapitalReturned, previousCatchUpPaid] = await Promise.all([
+      this.calculatePreviousPaidByEventType(fundId, asOfDate, 'preferred_return'),
+      this.calculatePreviousPaidByEventType(fundId, asOfDate, 'return_of_capital'),
+      this.calculatePreviousPaidByEventType(fundId, asOfDate, 'catch_up'),
+    ]);
 
     return {
       commitments,
       totalContributions,
       cumulativeDistributions,
-      cumulativeReturned: cumulativeDistributions, // Simplified
-      remainingCapital: totalContributions.minus(cumulativeDistributions),
+      cumulativeReturned: cumulativeDistributions,
+      totalReturned: cumulativeDistributions,
+      cumulativeCapitalReturned,
+      remainingCapital: Decimal.max(0, totalContributions.minus(cumulativeCapitalReturned)),
       preferredReturnRate,
       carriedInterestRate,
       daysSinceFirstContribution,
-      previousPreferredPaid: await this.calculatePreviousPreferredPaid(fundId, asOfDate),
-      totalReturned: cumulativeDistributions,
+      previousPreferredPaid,
+      previousCatchUpPaid,
     };
   }
 
@@ -535,7 +684,8 @@ class WaterfallCalculationService {
   private async updateCalculationResults(
     calculation: WaterfallCalculation,
     summary: any,
-    tiers: WaterfallTier[]
+    tiers: WaterfallTier[],
+    transaction: Transaction
   ): Promise<void> {
     await calculation.update({
       totalDistributed: summary.totalDistributed.toString(),
@@ -557,14 +707,17 @@ class WaterfallCalculationService {
         },
       },
       allocationResults: summary,
-    });
+    }, { transaction });
   }
 
   /**
-   * Calculate previous preferred return paid
+   * Sum previous distribution events of a type for this fund (only fully distributed calculations)
    */
-  private async calculatePreviousPreferredPaid(fundId: number, asOfDate: Date): Promise<Decimal> {
-    // Get all previous distribution events for this fund
+  private async calculatePreviousPaidByEventType(
+    fundId: number,
+    asOfDate: Date,
+    eventType: 'preferred_return' | 'return_of_capital' | 'catch_up'
+  ): Promise<Decimal> {
     const previousCalculations = await WaterfallCalculation.findAll({
       where: {
         fundId,
@@ -574,26 +727,20 @@ class WaterfallCalculationService {
       include: [{
         model: DistributionEvent,
         as: 'distributionEvents',
-        where: {
-          eventType: 'preferred_return'
-        },
+        where: { eventType },
         required: false
       }]
     });
 
-    // Sum up all previous preferred return payments
-    let totalPreferredPaid = new Decimal(0);
-    
-    for (const calculation of previousCalculations) {
+    let total = new Decimal(0);
+    for (const calculation of previousCalculations || []) {
       const calcWithEvents = calculation as any; // Type assertion for associated data
-      if (calcWithEvents.distributionEvents && calcWithEvents.distributionEvents.length > 0) {
-        for (const event of calcWithEvents.distributionEvents) {
-          totalPreferredPaid = totalPreferredPaid.plus(new Decimal(event.distributionAmount));
-        }
+      for (const event of calcWithEvents.distributionEvents || []) {
+        total = total.plus(new Decimal(event.distributionAmount || '0'));
       }
     }
 
-    return totalPreferredPaid;
+    return total;
   }
 
   /**

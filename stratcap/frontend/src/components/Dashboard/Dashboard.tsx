@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Box,
   Paper,
@@ -10,188 +10,189 @@ import {
   Tooltip,
   Chip,
   Button,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableRow,
 } from '@mui/material';
 import {
   Refresh as RefreshIcon,
   Notifications as NotificationsIcon
 } from '@mui/icons-material';
 import { format } from 'date-fns';
-import { fundAPI, investorAPI, capitalActivityAPI } from '../../services/api';
+import { fundAPI, investorAPI, capitalActivityAPI, commitmentAPI, reportAPI } from '../../services/api';
 import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
+import { apiErrorMessage, asList, asRecord, formatDateShort, toNumber } from '../../utils/apiData';
 
 interface DashboardMetrics {
-  totalAUM: number;
-  aumChange: number;
+  totalTargetSize: number;
   totalFunds: number;
   activeFunds: number;
   totalInvestors: number;
   activeInvestors: number;
   totalCommitments: number;
+  commitmentCount: number;
+  capitalCalled: number;
   unfundedCommitments: number;
   ytdDistributions: number;
   ytdCapitalCalls: number;
-  averageIRR: number;
-  averageMOIC: number;
   pendingActivities: number;
-  upcomingFees: number;
 }
+
+interface RecentTransaction {
+  id: number;
+  date: string;
+  type: string;
+  amount: string;
+  fund?: string;
+  investor?: string;
+}
+
+const ACTIVE_FUND_STATUSES = new Set(['fundraising', 'investing', 'harvesting']);
+
+const formatCompact = (value: number): string => {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs >= 1_000_000_000) return `${sign}$${(abs / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+};
 
 const Dashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
+  const [recent, setRecent] = useState<RecentTransaction[]>([]);
   const [lastRefresh, setLastRefresh] = useState(new Date());
 
-  useEffect(() => {
-    fetchDashboardData();
-    const interval = setInterval(fetchDashboardData, 300000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const fetchDashboardData = async () => {
+  const fetchDashboardData = useCallback(async () => {
     setLoading(true);
     setError(null);
-    
+
     try {
-      // Get core dashboard data (fees API temporarily disabled due to missing endpoints)
-      const [fundsRes, investorsRes, activitiesRes] = await Promise.all([
+      const [fundsRes, investorsRes, commitmentsRes, activitiesRes, reportRes] = await Promise.all([
         fundAPI.getAll({ limit: 100 }),
         investorAPI.getAll({ limit: 100 }),
-        capitalActivityAPI.getAll({ page: 1, limit: 100 })
+        commitmentAPI.getAll({ limit: 100 }),
+        capitalActivityAPI.getAll({ page: 1, limit: 100 }),
+        // The report endpoint is optional for the tiles; never fail the whole page on it.
+        reportAPI.getDashboard().catch(() => null),
       ]);
 
-      // TODO: Re-enable when fee endpoints are implemented
-      // const feesRes = await feeAPI.getFeeCalculations(fundId, {...});
-      const feesRes = { data: { data: { fees: [] } } }; // Mock empty response
+      const funds = asList(fundsRes.data);
+      const investors = asList(investorsRes.data);
+      const commitments = asList(commitmentsRes.data);
+      const activities = asList(activitiesRes.data);
+      const report = reportRes ? asRecord<any>(reportRes.data) : null;
 
-      // Extract data from nested backend response structure with proper typing
-      // List endpoints answer { success, data: T[] }; older shapes nested the list under a key.
-      const listOf = (body: any, key: string): any[] =>
-        Array.isArray(body?.data) ? body.data : body?.data?.[key] || body?.[key] || [];
-      const funds: any[] = listOf(fundsRes.data, 'funds');
-      const investors: any[] = listOf(investorsRes.data, 'investors');
-      const activities: any[] = listOf(activitiesRes.data, 'activities');
-      const fees: any[] = (feesRes.data as any)?.data?.fees || (feesRes.data as any)?.fees || [];
+      const totalTargetSize = funds.reduce((sum, f) => sum + toNumber(f.targetSize), 0);
+      const activeFunds = funds.filter((f) => ACTIVE_FUND_STATUSES.has(f.status)).length;
 
-      const totalAUM = funds.reduce((sum: number, fund: any) => sum + (fund.currentNAV || 0), 0);
-      const previousAUM = funds.reduce((sum: number, fund: any) => sum + (fund.previousNAV || fund.currentNAV || 0), 0);
-      const aumChange = previousAUM > 0 ? ((totalAUM - previousAUM) / previousAUM) * 100 : 0;
+      // An investor is active once onboarded and not rejected by KYC/AML.
+      const activeInvestors = investors.filter(
+        (i) => i.kycStatus !== 'rejected' && i.amlStatus !== 'rejected'
+      ).length;
 
-      const activeFunds = funds.filter((f: any) => f.status === 'active').length;
-      const activeInvestors = investors.filter((i: any) => i.status === 'active').length;
-      
-      const totalCommitments = funds.reduce((sum: number, fund: any) => sum + (fund.totalCommitments || 0), 0);
-      const unfundedCommitments = funds.reduce((sum: number, fund: any) => sum + (fund.unfundedCommitments || 0), 0);
+      const liveCommitments = commitments.filter((c) => c.status !== 'terminated');
+      const totalCommitments = liveCommitments.reduce((sum, c) => sum + toNumber(c.commitmentAmount), 0);
+      const capitalCalled = liveCommitments.reduce((sum, c) => sum + toNumber(c.capitalCalled), 0);
+      const unfundedCommitments = liveCommitments.reduce(
+        (sum, c) =>
+          sum +
+          (c.unfundedCommitment !== undefined && c.unfundedCommitment !== null
+            ? toNumber(c.unfundedCommitment)
+            : toNumber(c.commitmentAmount) - toNumber(c.capitalCalled)),
+        0
+      );
 
       const currentYear = new Date().getFullYear();
-      const ytdActivities = activities.filter((a: any) => new Date(a.eventDate).getFullYear() === currentYear);
-      // The API names the type `eventType` and sends amounts as decimal strings.
-      const activityType = (a: any) => a.eventType ?? a.activityType;
+      const ytdActivities = activities.filter(
+        (a) => a.status !== 'cancelled' && new Date(a.eventDate).getFullYear() === currentYear
+      );
       const ytdCapitalCalls = ytdActivities
-        .filter((a: any) => activityType(a) === 'capital_call')
-        .reduce((sum: number, a: any) => sum + Number(a.totalAmount || 0), 0);
+        .filter((a) => a.eventType === 'capital_call')
+        .reduce((sum, a) => sum + toNumber(a.totalAmount), 0);
       const ytdDistributions = ytdActivities
-        .filter((a: any) => activityType(a) === 'distribution')
-        .reduce((sum: number, a: any) => sum + Number(a.totalAmount || 0), 0);
+        .filter((a) => a.eventType === 'distribution')
+        .reduce((sum, a) => sum + toNumber(a.totalAmount), 0);
 
-      const pendingActivities = activities.filter((a: any) => a.status === 'pending' || a.status === 'draft').length;
-      const upcomingFees = fees.filter((f: any) => f.status === 'pending').length;
-
-      const fundPerformance = funds.filter((f: any) => f.performance);
-      const averageIRR = fundPerformance.length > 0
-        ? fundPerformance.reduce((sum: number, f: any) => sum + (f.performance?.netIRR || 0), 0) / fundPerformance.length
-        : 0;
-      const averageMOIC = fundPerformance.length > 0
-        ? fundPerformance.reduce((sum: number, f: any) => sum + (f.performance?.moic || 0), 0) / fundPerformance.length
-        : 0;
+      const pendingActivities = activities.filter((a) => a.status === 'pending' || a.status === 'draft').length;
 
       setMetrics({
-        totalAUM,
-        aumChange,
+        totalTargetSize,
         totalFunds: funds.length,
         activeFunds,
         totalInvestors: investors.length,
         activeInvestors,
         totalCommitments,
+        commitmentCount: liveCommitments.length,
+        capitalCalled,
         unfundedCommitments,
         ytdDistributions,
         ytdCapitalCalls,
-        averageIRR,
-        averageMOIC,
         pendingActivities,
-        upcomingFees
       });
-
+      setRecent(Array.isArray(report?.recentActivity?.transactions) ? report.recentActivity.transactions : []);
       setLastRefresh(new Date());
     } catch (err: any) {
-      setError(err.message || 'Failed to load dashboard data');
-      console.error('Dashboard error:', err);
+      setError(apiErrorMessage(err, 'Failed to load dashboard data'));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const formatCurrency = (value: number): string => {
-    if (value >= 1000000000) {
-      return `$${(value / 1000000000).toFixed(1)}B`;
-    } else if (value >= 1000000) {
-      return `$${(value / 1000000).toFixed(1)}M`;
-    } else if (value >= 1000) {
-      return `$${(value / 1000).toFixed(1)}K`;
-    }
-    return `$${value.toFixed(0)}`;
-  };
+  useEffect(() => {
+    fetchDashboardData();
+    const interval = setInterval(fetchDashboardData, 300000);
+    return () => clearInterval(interval);
+  }, [fetchDashboardData]);
 
-  // Prepare metrics for the template
   const dashboardMetrics: MetricCard[] = [
     {
-      title: 'Total AUM',
-      value: formatCurrency(metrics?.totalAUM || 0),
-      change: {
-        value: metrics?.aumChange || 0,
-        trend: metrics?.aumChange && metrics.aumChange >= 0 ? 'up' : 'down'
-      },
-      loading
+      title: 'Total Target Size',
+      value: formatCompact(metrics?.totalTargetSize || 0),
+      subtitle: `Across ${metrics?.totalFunds || 0} fund${metrics?.totalFunds === 1 ? '' : 's'}`,
+      loading,
     },
     {
       title: 'Active Funds',
       value: `${metrics?.activeFunds || 0}${metrics ? ` of ${metrics.totalFunds}` : ''}`,
-      loading
+      subtitle: 'Fundraising, investing or harvesting',
+      loading,
     },
     {
       title: 'Total Commitments',
-      value: formatCurrency(metrics?.totalCommitments || 0),
-      loading
+      value: formatCompact(metrics?.totalCommitments || 0),
+      subtitle: `${metrics?.commitmentCount || 0} commitment${metrics?.commitmentCount === 1 ? '' : 's'}`,
+      loading,
     },
     {
       title: 'Active Investors',
       value: `${metrics?.activeInvestors || 0}${metrics ? ` of ${metrics.totalInvestors}` : ''}`,
-      loading
-    }
+      subtitle: 'Not rejected by KYC/AML',
+      loading,
+    },
   ];
 
-  // Error state
   if (error && !loading) {
     return (
       <DashboardTemplate
         title="Executive Dashboard"
         subtitle="Error loading dashboard data"
         actions={
-          <Button
-            variant="contained"
-            startIcon={<RefreshIcon />}
-            onClick={fetchDashboardData}
-          >
+          <Button variant="contained" startIcon={<RefreshIcon />} onClick={fetchDashboardData}>
             Retry
           </Button>
         }
       >
-        <Alert severity="error">
-          {error}
-        </Alert>
+        <Alert severity="error">{error}</Alert>
       </DashboardTemplate>
     );
   }
+
+  const netCashFlow = (metrics?.ytdDistributions || 0) - (metrics?.ytdCapitalCalls || 0);
 
   return (
     <DashboardTemplate
@@ -220,73 +221,91 @@ const Dashboard: React.FC = () => {
           <CircularProgress />
         </Box>
       ) : (
-        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, mb: 3 }}>
-          {/* YTD Capital Activity */}
-          <Paper sx={{ p: 3, flex: '1 1 calc(50% - 12px)', minWidth: 400 }}>
-            <Typography variant="h6" gutterBottom>
-              YTD Capital Activity
-            </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  Capital Calls
-                </Typography>
-                <Typography variant="h6" color="primary">
-                  {formatCurrency(metrics?.ytdCapitalCalls || 0)}
-                </Typography>
+        <>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 3, mb: 3 }}>
+            <Paper sx={{ p: 3, flex: '1 1 calc(50% - 12px)', minWidth: 300 }}>
+              <Typography variant="h6" gutterBottom>
+                YTD Capital Activity
+              </Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+                <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
+                  <Typography variant="body2" color="text.secondary">Capital Calls</Typography>
+                  <Typography variant="h6" color="primary">{formatCompact(metrics?.ytdCapitalCalls || 0)}</Typography>
+                </Box>
+                <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
+                  <Typography variant="body2" color="text.secondary">Distributions</Typography>
+                  <Typography variant="h6" color="success.main">{formatCompact(metrics?.ytdDistributions || 0)}</Typography>
+                </Box>
+                <Box sx={{ flex: '1 1 100%' }}>
+                  <Divider sx={{ my: 2 }} />
+                  <Typography variant="body2" color="text.secondary">Net Cash Flow</Typography>
+                  <Typography variant="h6" color={netCashFlow >= 0 ? 'success.main' : 'error.main'}>
+                    {formatCompact(netCashFlow)}
+                  </Typography>
+                </Box>
               </Box>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  Distributions
-                </Typography>
-                <Typography variant="h6" color="success.main">
-                  {formatCurrency(metrics?.ytdDistributions || 0)}
-                </Typography>
-              </Box>
-              <Box sx={{ flex: '1 1 100%' }}>
-                <Divider sx={{ my: 2 }} />
-                <Typography variant="body2" color="text.secondary">
-                  Net Cash Flow
-                </Typography>
-                <Typography
-                  variant="h6"
-                  color={
-                    (metrics?.ytdDistributions || 0) - (metrics?.ytdCapitalCalls || 0) >= 0
-                      ? 'success.main'
-                      : 'error.main'
-                  }
-                >
-                  {formatCurrency((metrics?.ytdDistributions || 0) - (metrics?.ytdCapitalCalls || 0))}
-                </Typography>
-              </Box>
-            </Box>
-          </Paper>
+            </Paper>
 
-          {/* Average Performance */}
-          <Paper sx={{ p: 3, flex: '1 1 calc(50% - 12px)', minWidth: 400 }}>
+            <Paper sx={{ p: 3, flex: '1 1 calc(50% - 12px)', minWidth: 300 }}>
+              <Typography variant="h6" gutterBottom>
+                Commitment Funding
+              </Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
+                <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
+                  <Typography variant="body2" color="text.secondary">Capital Called</Typography>
+                  <Typography variant="h6">{formatCompact(metrics?.capitalCalled || 0)}</Typography>
+                </Box>
+                <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
+                  <Typography variant="body2" color="text.secondary">Unfunded</Typography>
+                  <Typography variant="h6">{formatCompact(metrics?.unfundedCommitments || 0)}</Typography>
+                </Box>
+                <Box sx={{ flex: '1 1 100%' }}>
+                  <Divider sx={{ my: 2 }} />
+                  <Typography variant="body2" color="text.secondary">Called to Date</Typography>
+                  <Typography variant="h6">
+                    {metrics && metrics.totalCommitments > 0
+                      ? `${((metrics.capitalCalled / metrics.totalCommitments) * 100).toFixed(1)}%`
+                      : '—'}
+                  </Typography>
+                </Box>
+              </Box>
+            </Paper>
+          </Box>
+
+          <Paper sx={{ p: 3 }}>
             <Typography variant="h6" gutterBottom>
-              Average Performance
+              Recent Transactions (last 30 days)
             </Typography>
-            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2 }}>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  Net IRR
-                </Typography>
-                <Typography variant="h6">
-                  {metrics?.averageIRR?.toFixed(1) || 0}%
-                </Typography>
-              </Box>
-              <Box sx={{ flex: '1 1 calc(50% - 4px)' }}>
-                <Typography variant="body2" color="text.secondary">
-                  MOIC
-                </Typography>
-                <Typography variant="h6">
-                  {metrics?.averageMOIC?.toFixed(2) || 0}x
-                </Typography>
-              </Box>
-            </Box>
+            {recent.length === 0 ? (
+              <Typography variant="body2" color="text.secondary">
+                No transactions recorded in the last 30 days.
+              </Typography>
+            ) : (
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Date</TableCell>
+                    <TableCell>Type</TableCell>
+                    <TableCell>Fund</TableCell>
+                    <TableCell>Investor</TableCell>
+                    <TableCell align="right">Amount</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {recent.map((t) => (
+                    <TableRow key={t.id}>
+                      <TableCell>{formatDateShort(t.date)}</TableCell>
+                      <TableCell>{String(t.type || '').replace(/_/g, ' ')}</TableCell>
+                      <TableCell>{t.fund || '—'}</TableCell>
+                      <TableCell>{t.investor || '—'}</TableCell>
+                      <TableCell align="right">{formatCompact(toNumber(t.amount))}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
           </Paper>
-        </Box>
+        </>
       )}
     </DashboardTemplate>
   );

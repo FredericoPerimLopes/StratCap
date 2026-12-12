@@ -3,6 +3,8 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '../../store';
 import { fetchFundFamilyById, fetchFundFamilySummary } from '../../store/slices/fundFamilySlice';
+import { commitmentAPI, fundAPI } from '../../services/api';
+import { asList, formatFiscalYearEnd, toNumber } from '../../utils/apiData';
 import {
   Box,
   Typography,
@@ -80,46 +82,44 @@ const FundFamilyDetails: React.FC = () => {
   }, [dispatch, id]);
 
   useEffect(() => {
-    // Fetch funds data from API when fund family is loaded
+    // Funds and commitments come through the shared api client (its baseURL already ends in /api).
+    // The list endpoints do not accept extra filters, so filter by family on the client.
     const fetchFunds = async () => {
-      if (currentFundFamily) {
-        try {
-          const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/funds?fundFamilyId=${currentFundFamily.id}`, {
-            headers: {
-              'Authorization': `Bearer ${localStorage.getItem('token')}`,
-              'Content-Type': 'application/json',
-            },
-          });
+      if (!currentFundFamily) return;
+      try {
+        const [fundsRes, commitmentsRes] = await Promise.all([
+          fundAPI.getAll({ limit: 100 }),
+          commitmentAPI.getAll({ limit: 100 }).catch(() => null),
+        ]);
+        const familyFunds = asList(fundsRes.data).filter(
+          (fund: any) => Number(fund.fundFamilyId) === Number(currentFundFamily.id)
+        );
+        const commitments = commitmentsRes ? asList(commitmentsRes.data) : [];
 
-          if (response.ok) {
-            const data = await response.json();
-            const fundsData = data.data || [];
-            
-            // Transform API data to match our interface
-            const transformedFunds: FundData[] = fundsData.map((fund: any) => ({
-              id: fund.id,
-              name: fund.name,
-              vintage: fund.vintage,
-              targetSize: parseFloat(fund.targetSize || '0'),
-              committedCapital: parseFloat(fund.committedCapital || '0'),
-              calledCapital: parseFloat(fund.calledCapital || '0'),
-              distributedCapital: parseFloat(fund.distributedCapital || '0'),
-              status: fund.status,
-              irr: parseFloat(fund.irr || '0'),
-              multiple: parseFloat(fund.multiple || '1.0')
-            }));
-            
-            setFunds(transformedFunds);
-          } else {
-            console.error('Failed to fetch funds:', response.statusText);
-            // Fallback to empty array
-            setFunds([]);
-          }
-        } catch (error) {
-          console.error('Error fetching funds:', error);
-          // Fallback to empty array
-          setFunds([]);
-        }
+        const transformedFunds: FundData[] = familyFunds.map((fund: any) => {
+          const fundCommitments = commitments.filter(
+            (c: any) => Number(c.fundId) === Number(fund.id) && c.status !== 'terminated'
+          );
+          const sum = (key: string) => fundCommitments.reduce((acc: number, c: any) => acc + toNumber(c[key]), 0);
+          const calledCapital = sum('capitalCalled');
+          const distributedCapital = sum('capitalReturned');
+          return {
+            id: fund.id,
+            name: fund.name,
+            vintage: fund.vintage,
+            targetSize: toNumber(fund.targetSize),
+            committedCapital: sum('commitmentAmount'),
+            calledCapital,
+            distributedCapital,
+            status: fund.status,
+            irr: 0,
+            multiple: calledCapital > 0 ? distributedCapital / calledCapital : 0,
+          };
+        });
+
+        setFunds(transformedFunds);
+      } catch {
+        setFunds([]);
       }
     };
 
@@ -129,7 +129,7 @@ const FundFamilyDetails: React.FC = () => {
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: 'USD',
+      currency: currentFundFamily?.primaryCurrency || 'USD',
       minimumFractionDigits: 0,
       maximumFractionDigits: 0,
       notation: amount >= 1e9 ? 'compact' : 'standard'
@@ -278,7 +278,7 @@ const FundFamilyDetails: React.FC = () => {
             <Box sx={{ borderLeft: 4, borderColor: 'warning.main', pl: 2 }}>
               <Typography variant="body2" color="text.secondary">Fiscal Year End</Typography>
               <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                {new Date(currentFundFamily.fiscalYearEnd).toLocaleDateString()}
+                {formatFiscalYearEnd(currentFundFamily.fiscalYearEnd)}
               </Typography>
             </Box>
           </Box>
@@ -338,7 +338,7 @@ const FundFamilyDetails: React.FC = () => {
               <Box>
                 <Typography variant="body2" color="text.secondary">Avg IRR</Typography>
                 <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-                  {summaryMetrics.averageIRR.toFixed(1)}%
+                  {summaryMetrics.averageIRR ? `${summaryMetrics.averageIRR.toFixed(1)}%` : "—"}
                 </Typography>
               </Box>
             </Box>
@@ -364,7 +364,7 @@ const FundFamilyDetails: React.FC = () => {
               <Box>
                 <Typography variant="body2" color="text.secondary">Avg Multiple</Typography>
                 <Typography variant="h6" sx={{ fontWeight: 'bold' }}>
-                  {summaryMetrics.averageMultiple.toFixed(2)}x
+                  {summaryMetrics.averageMultiple ? `${summaryMetrics.averageMultiple.toFixed(2)}x` : "—"}
                 </Typography>
               </Box>
             </Box>
@@ -528,7 +528,7 @@ const FundFamilyDetails: React.FC = () => {
                               IRR: {fund.irr > 0 ? `${fund.irr}%` : '-'}
                             </Typography>
                             <Typography variant="body2" color="text.secondary">
-                              Multiple: {fund.multiple}x
+                              DPI: {fund.multiple ? `${fund.multiple.toFixed(2)}x` : "-"}
                             </Typography>
                           </Box>
                         </TableCell>
@@ -582,13 +582,13 @@ const FundFamilyDetails: React.FC = () => {
                         <Box>
                           <Typography variant="body2" color="text.secondary">Average IRR</Typography>
                           <Typography variant="h5" sx={{ fontWeight: 'bold' }}>
-                            {summaryMetrics.averageIRR.toFixed(1)}%
+                            {summaryMetrics.averageIRR ? `${summaryMetrics.averageIRR.toFixed(1)}%` : "—"}
                           </Typography>
                         </Box>
                         <Box>
                           <Typography variant="body2" color="text.secondary">Average Multiple</Typography>
                           <Typography variant="h5" sx={{ fontWeight: 'bold' }}>
-                            {summaryMetrics.averageMultiple.toFixed(2)}x
+                            {summaryMetrics.averageMultiple ? `${summaryMetrics.averageMultiple.toFixed(2)}x` : "—"}
                           </Typography>
                         </Box>
                         <Box>

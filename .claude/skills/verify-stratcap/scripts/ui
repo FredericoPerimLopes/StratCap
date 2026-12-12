@@ -90,7 +90,7 @@ function findChrome(args) {
       if (why) entry.line = `${line} (${String(why).slice(0, 160)})`;
     }
   });
-  page.on('requestfailed', (r) => { if (isApi(r.url())) events.api.add(`no answer ${r.request().method()} ${r.url().slice(apiBase.length - 1)}`); });
+  page.on('requestfailed', (r) => { if (isApi(r.url())) events.api.add(`no answer ${r.method()} ${r.url().slice(apiBase.length - 1)}`); });
 
   const lines = [];
   const say = (line) => { console.log(line); lines.push(line); };

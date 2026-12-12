@@ -249,7 +249,7 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
         },
       },
       initiatedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -257,7 +257,7 @@ export function initCreditPaydown(sequelize: Sequelize): typeof CreditPaydown {
         },
       },
       processedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',

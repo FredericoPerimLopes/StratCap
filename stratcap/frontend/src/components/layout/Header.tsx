@@ -21,8 +21,7 @@ import {
   Notifications as NotificationsIcon,
   Person as PersonIcon,
   Settings as SettingsIcon,
-  Logout as LogoutIcon,
-  AccountCircle as AccountCircleIcon
+  Logout as LogoutIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -38,8 +37,8 @@ export const Header: React.FC = () => {
   const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
   const [notificationAnchor, setNotificationAnchor] = useState<null | HTMLElement>(null);
   
-  // Mock notifications count - replace with actual notification state
-  const unreadNotifications = 3;
+  // No notification feed is wired to the API yet, so never show a fabricated count.
+  const unreadNotifications = 0;
 
   const handleProfileMenuOpen = (event: React.MouseEvent<HTMLElement>) => {
     setAnchorEl(event.currentTarget);
@@ -250,50 +249,8 @@ export const Header: React.FC = () => {
               Notifications
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              You have {unreadNotifications} unread notifications
+              You have no unread notifications.
             </Typography>
-          </Box>
-          <Divider />
-          <Box sx={{ py: 1 }}>
-            <MenuItem>
-              <ListItemIcon>
-                <AccountCircleIcon color="primary" />
-              </ListItemIcon>
-              <Box>
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                  New investor onboarded
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  2 minutes ago
-                </Typography>
-              </Box>
-            </MenuItem>
-            <MenuItem>
-              <ListItemIcon>
-                <NotificationsIcon color="info" />
-              </ListItemIcon>
-              <Box>
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                  Monthly report ready
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  1 hour ago
-                </Typography>
-              </Box>
-            </MenuItem>
-            <MenuItem>
-              <ListItemIcon>
-                <SettingsIcon color="warning" />
-              </ListItemIcon>
-              <Box>
-                <Typography variant="body2" sx={{ fontWeight: 500 }}>
-                  System maintenance scheduled
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  3 hours ago
-                </Typography>
-              </Box>
-            </MenuItem>
           </Box>
         </Menu>
       </Toolbar>
