@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import { Decimal } from 'decimal.js';
 import {
   CapitalCall,
@@ -6,14 +6,10 @@ import {
   WaterfallCalculation,
   Equalization,
   CapitalCallCreationRequest,
-  CalculationRequest,
-  CalculationResult,
   Investor
 } from '../../types/capital-activity';
 import {
   calculateProportionalAllocation,
-  calculateAmericanWaterfall,
-  calculateEuropeanWaterfall,
   validateCalculationInputs
 } from '../../utils/financial/calculations';
 

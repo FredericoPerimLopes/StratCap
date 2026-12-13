@@ -29,8 +29,7 @@ import {
 import {
   Business as BusinessIcon,
   Settings as SettingsIcon,
-  CheckCircle as CheckCircleIcon,
-  Info as InfoIcon
+  CheckCircle as CheckCircleIcon
 } from '@mui/icons-material';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';

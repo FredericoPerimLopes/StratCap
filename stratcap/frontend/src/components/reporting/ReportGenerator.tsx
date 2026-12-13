@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Box,
   Card,
@@ -24,10 +24,6 @@ import {
   FormControlLabel,
   IconButton,
   Divider,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemSecondaryAction,
   Dialog,
   DialogTitle,
   DialogContent,
@@ -40,12 +36,7 @@ import {
   Edit,
   Preview,
   Save,
-  Download,
   ExpandMore,
-  Settings,
-  Visibility,
-  Schedule,
-  Share,
   DataUsage,
   BarChart,
   PieChart,
@@ -53,10 +44,6 @@ import {
   TableChart,
   Assessment
 } from '@mui/icons-material';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
-import { DataGrid, GridColDef } from '@mui/x-data-grid';
 
 import type { 
   ReportMetadata, 
@@ -64,8 +51,7 @@ import type {
   ReportParameter,
   ReportFilter,
   VisualizationConfig,
-  ChartType,
-  ExportOptions
+  ChartType
 } from '../../types/reporting';
 import { reportingAPI, customReportAPI } from '../../services/reporting/reportingAPI';
 
@@ -674,7 +660,7 @@ export default function ReportGenerator({ report, onSave, onCancel }: ReportGene
       {!formData.configuration?.visualization?.length && (
         <Grid item xs={12}>
           <Alert severity="info">
-            No visualizations added yet. Click "Add Chart" to create your first visualization.
+            No visualizations added yet. Click &quot;Add Chart&quot; to create your first visualization.
           </Alert>
         </Grid>
       )}
@@ -787,7 +773,7 @@ export default function ReportGenerator({ report, onSave, onCancel }: ReportGene
 
       <Grid item xs={12}>
         <Alert severity="success">
-          Report configuration is complete. Review all settings and click "Save Report" to create your report.
+          Report configuration is complete. Review all settings and click &quot;Save Report&quot; to create your report.
         </Alert>
       </Grid>
     </Grid>

@@ -193,7 +193,7 @@ const CapitalActivityDetails: React.FC = () => {
           </Stack>
           {allocations.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              No allocations were generated. Allocations are created pro rata from the fund's active commitments.
+              No allocations were generated. Allocations are created pro rata from the fund&apos;s active commitments.
             </Typography>
           ) : (
             <Table size="small">

@@ -38,7 +38,7 @@ import {
 import { Decimal } from 'decimal.js';
 import { format } from 'date-fns';
 import { useCapitalActivity } from '../../../hooks/capital-activity/useCapitalActivity';
-import { Equalization, EqualizationAdjustment, Fund, Investor } from '../../../types/capital-activity';
+import { Equalization, Fund, Investor } from '../../../types/capital-activity';
 import { formatCurrency } from '../../../utils/financial/calculations';
 
 interface EqualizationDashboardProps {
@@ -130,15 +130,6 @@ const EqualizationDashboard: React.FC<EqualizationDashboardProps> = ({
       case 'pending_approval': return 'warning';
       case 'approved': return 'info';
       case 'applied': return 'success';
-      default: return 'default';
-    }
-  };
-
-  const getAdjustmentTypeColor = (type: EqualizationAdjustment['adjustment_type']) => {
-    switch (type) {
-      case 'capital_call': return 'primary';
-      case 'distribution': return 'success';
-      case 'nav_adjustment': return 'info';
       default: return 'default';
     }
   };

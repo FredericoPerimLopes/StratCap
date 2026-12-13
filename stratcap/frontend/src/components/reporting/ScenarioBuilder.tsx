@@ -15,33 +15,18 @@ import {
   InputLabel,
   Select,
   MenuItem,
-  Switch,
-  FormControlLabel,
   Divider,
   Alert,
   IconButton,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Paper,
-  Chip,
   Accordion,
   AccordionSummary,
   AccordionDetails,
-  Slider,
-  Tooltip
+  Slider
 } from '@mui/material';
 import {
   Add,
   Delete,
   ExpandMore,
-  Info,
-  TrendingUp,
-  Assessment,
-  Calculate,
   Save,
   Preview
 } from '@mui/icons-material';
@@ -51,12 +36,7 @@ import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 
 import type { 
   HypotheticalScenario, 
-  ScenarioParameters,
-  ScenarioAssumptions,
-  ParameterOverrides,
-  CapitalAssumption,
-  ExpenseAssumption,
-  DistributionAssumption
+  ScenarioParameters
 } from '../../types/reporting';
 import { hypotheticalAPI } from '../../services/reporting/reportingAPI';
 
@@ -97,7 +77,7 @@ export default function ScenarioBuilder({
   });
   const [loading, setLoading] = useState(false);
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
-  const [defaultAssumptions, setDefaultAssumptions] = useState<any>(null);
+  const [, setDefaultAssumptions] = useState<any>(null);
 
   useEffect(() => {
     if (scenario) {
@@ -412,7 +392,7 @@ export default function ScenarioBuilder({
         <Typography gutterBottom>Discount Rate Adjustment (%)</Typography>
         <Slider
           value={0}
-          onChange={(e, value) => {/* Handle discount rate */}}
+          onChange={(_e, _value) => {/* Handle discount rate */}}
           aria-labelledby="discount-rate-slider"
           valueLabelDisplay="auto"
           step={0.5}
@@ -426,7 +406,7 @@ export default function ScenarioBuilder({
         <Typography gutterBottom>Volatility Factor</Typography>
         <Slider
           value={1}
-          onChange={(e, value) => {/* Handle volatility */}}
+          onChange={(_e, _value) => {/* Handle volatility */}}
           aria-labelledby="volatility-slider"
           valueLabelDisplay="auto"
           step={0.1}

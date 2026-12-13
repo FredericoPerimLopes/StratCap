@@ -98,7 +98,7 @@ const CapitalActivityModule: React.FC<CapitalActivityModuleProps> = ({
     funds.find(f => f.id === selectedFundId)
   );
   const [modal, setModal] = useState<ModalState>({ type: null });
-  const [loading, setLoading] = useState(false);
+  const [loading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Update selected fund when prop changes

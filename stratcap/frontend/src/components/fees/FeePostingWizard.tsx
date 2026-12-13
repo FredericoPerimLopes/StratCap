@@ -703,7 +703,7 @@ const FeePostingWizard: React.FC<FeePostingWizardProps> = ({ isOpen, onClose, on
                     <ul className="list-disc list-inside mt-2 space-y-1">
                       <li>Create {postingPreview?.postingCount || 0} accounting entries</li>
                       <li>Post {formatCurrency(postingPreview?.totalAmount || 0)} in fees</li>
-                      <li>Update fee calculation status to "posted"</li>
+                      <li>Update fee calculation status to &quot;posted&quot;</li>
                       <li>Generate audit trail entries</li>
                       {formData.notifications.enabled && <li>Send notification emails</li>}
                     </ul>

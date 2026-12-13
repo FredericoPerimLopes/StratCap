@@ -13,7 +13,6 @@ import {
   Switch,
   FormControlLabel,
   Button,
-  Divider,
   Alert,
   Tabs,
   Tab,
@@ -42,12 +41,9 @@ import {
 import {
   Settings,
   Security,
-  Notifications,
-  Storage,
   Integration,
   ExpandMore,
   Edit,
-  Delete,
   Add,
   Save,
   Refresh,
@@ -57,7 +53,6 @@ import {
   Info
 } from '@mui/icons-material';
 
-import { useAppDispatch, useAppSelector } from '../../hooks/redux';
 import { configurationAPI } from '../../services/api';
 
 interface SystemConfiguration {

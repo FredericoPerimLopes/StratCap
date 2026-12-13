@@ -11,14 +11,11 @@ import {
   Alert,
   Tabs,
   Tab,
-  IconButton,
   Menu,
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
-  Badge,
-  Divider
+  Badge
 } from '@mui/material';
 import {
   Add,
@@ -26,14 +23,9 @@ import {
   MoreVert,
   Assessment,
   Schedule,
-  CheckCircle,
-  Warning,
-  Error,
   AttachMoney,
   People,
   Description,
-  Timeline,
-  TrendingUp,
   CalendarToday
 } from '@mui/icons-material';
 import { DataGrid, GridColDef, GridActionsCellItem } from '@mui/x-data-grid';
@@ -52,8 +44,6 @@ import {
   Line,
   Legend
 } from 'recharts';
-
-import { useAppDispatch, useAppSelector } from '../../hooks/redux';
 
 interface ClosingEvent {
   id: string;
@@ -344,11 +334,13 @@ export default function ClosingDashboard() {
       width: 80,
       getActions: (params) => [
         <GridActionsCellItem
+          key="edit"
           icon={<Edit />}
           label="Edit"
           onClick={() => {/* Handle edit */}}
         />,
         <GridActionsCellItem
+          key="more"
           icon={<MoreVert />}
           label="More"
           onClick={(event) => handleActionMenuOpen(event, params.id as string)}

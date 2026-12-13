@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   Card,
@@ -16,10 +16,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemSecondaryAction,
   IconButton,
   Tooltip,
   Paper,
@@ -216,7 +212,7 @@ const entityValidationSchema = Yup.object({
   status: Yup.string().required('Status is required')
 });
 
-const FundStructure: React.FC<FundStructureProps> = ({ configuration, onChange, fundFamilyId }) => {
+const FundStructure: React.FC<FundStructureProps> = ({ configuration, onChange, fundFamilyId: _fundFamilyId }) => {
   const [entityDialogOpen, setEntityDialogOpen] = useState(false);
   const [editingEntity, setEditingEntity] = useState<FundEntity | null>(null);
   const [relationshipDialogOpen, setRelationshipDialogOpen] = useState(false);

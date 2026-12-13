@@ -1,10 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { feeAPI, investorAPI } from '../../services/api';
+import { feeAPI } from '../../services/api';
 import {
   UserGroupIcon,
   ChartBarIcon,
   CurrencyDollarIcon,
-  FunnelIcon,
   ArrowDownTrayIcon,
   EyeIcon,
   MagnifyingGlassIcon

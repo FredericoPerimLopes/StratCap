@@ -1,98 +1,103 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { useAppSelector } from '../hooks/redux';
 
-// Layout Components
+// Layout & Eager Auth Entry
 import DashboardLayout from '../components/Layout/DashboardLayout';
-
-// Auth Components
+import { PageLoader } from '../components/common/LoadingSpinner';
 import Login from '../components/Auth/Login';
-import SimpleLogin from '../components/Auth/SimpleLogin';
-import UserRegistration from '../components/Auth/UserRegistration';
-import RegistrationSuccess from '../components/Auth/RegistrationSuccess';
-import SetupPassword from '../components/Auth/SetupPassword';
-import MFALogin from '../components/Auth/MFALogin';
-import ForgotPassword from '../components/Auth/ForgotPassword';
-import ResetPassword from '../components/Auth/ResetPassword';
-import MFASetup from '../components/Auth/MFASetup';
+
+// Auth Components (lazy)
+const SimpleLogin = lazy(() => import('../components/Auth/SimpleLogin'));
+const UserRegistration = lazy(() => import('../components/Auth/UserRegistration'));
+const RegistrationSuccess = lazy(() => import('../components/Auth/RegistrationSuccess'));
+const SetupPassword = lazy(() => import('../components/Auth/SetupPassword'));
+const MFALogin = lazy(() => import('../components/Auth/MFALogin'));
+const ForgotPassword = lazy(() => import('../components/Auth/ForgotPassword'));
+const ResetPassword = lazy(() => import('../components/Auth/ResetPassword'));
+const MFASetup = lazy(() => import('../components/Auth/MFASetup'));
 
 // Dashboard
-import Dashboard from '../components/Dashboard/Dashboard';
+const Dashboard = lazy(() => import('../components/Dashboard/Dashboard'));
 
 // Fund Management
-import FundsPage from '../pages/funds/FundsPage';
-import FundForm from '../components/Funds/FundForm';
-import FundDetails from '../components/Funds/FundDetails';
+const FundsPage = lazy(() => import('../pages/funds/FundsPage'));
+const FundForm = lazy(() => import('../components/Funds/FundForm'));
+const FundDetails = lazy(() => import('../components/Funds/FundDetails'));
 
 // Fund Family Management
-import { FundFamilyList, FundFamilyForm, FundFamilyDetails } from '../components/FundFamilies';
+const FundFamilyList = lazy(() => import('../components/FundFamilies/FundFamilyList'));
+const FundFamilyForm = lazy(() => import('../components/FundFamilies/FundFamilyForm'));
+const FundFamilyDetails = lazy(() => import('../components/FundFamilies/FundFamilyDetails'));
 
 // Fee Management
-import { FeeManagementDashboard, FeeCalculationForm } from '../components/FeeManagement';
+const FeeManagementDashboard = lazy(() => import('../components/FeeManagement/FeeManagementDashboard'));
+const FeeCalculationForm = lazy(() => import('../components/FeeManagement/FeeCalculationForm'));
 
 // Fund Configuration
-import { FundConfigurationWizard, FundConfigurationList } from '../components/FundConfiguration';
+const FundConfigurationWizard = lazy(() => import('../components/FundConfiguration/FundConfigurationWizard'));
+const FundConfigurationList = lazy(() => import('../components/FundConfiguration/FundConfigurationList'));
 
 // Investor Management
-import InvestorsPage from '../pages/investors/InvestorsPage';
-import InvestorForm from '../components/Investors/InvestorForm';
-import InvestorDetails from '../components/Investors/InvestorDetails';
+const InvestorsPage = lazy(() => import('../pages/investors/InvestorsPage'));
+const InvestorForm = lazy(() => import('../components/Investors/InvestorForm'));
+const InvestorDetails = lazy(() => import('../components/Investors/InvestorDetails'));
 
 // Investor Transfer
-import { InvestorTransferWizard } from '../components/InvestorTransfer';
+const InvestorTransferWizard = lazy(() => import('../components/InvestorTransfer/InvestorTransferWizard'));
 
 // Commitments & Transactions
-import CommitmentsPage from '../pages/commitments/CommitmentsPage';
-import TransactionsPage from '../pages/transactions/TransactionsPage';
+const CommitmentsPage = lazy(() => import('../pages/commitments/CommitmentsPage'));
+const TransactionsPage = lazy(() => import('../pages/transactions/TransactionsPage'));
 
 // Capital Activities
-import CapitalActivityList from '../components/CapitalActivities/CapitalActivityList';
-import CapitalActivityForm from '../components/CapitalActivities/CapitalActivityForm';
-import CapitalActivityDetails from '../components/CapitalActivities/CapitalActivityDetails';
+const CapitalActivityList = lazy(() => import('../components/CapitalActivities/CapitalActivityList'));
+const CapitalActivityForm = lazy(() => import('../components/CapitalActivities/CapitalActivityForm'));
+const CapitalActivityDetails = lazy(() => import('../components/CapitalActivities/CapitalActivityDetails'));
 
 // Waterfall
-import WaterfallCalculation from '../components/Waterfall/WaterfallCalculation';
-import WaterfallHistory from '../components/Waterfall/WaterfallHistory';
+const WaterfallCalculation = lazy(() => import('../components/Waterfall/WaterfallCalculation'));
+const WaterfallHistory = lazy(() => import('../components/Waterfall/WaterfallHistory'));
 
 // Reports
-import ReportsList from '../components/Reports/ReportsList';
-import ReportBuilder from '../components/Reports/ReportBuilder';
-import ReportViewer from '../components/Reports/ReportViewer';
-import ReportPreview from '../components/Reports/ReportPreview';
+const ReportsList = lazy(() => import('../components/Reports/ReportsList'));
+const ReportBuilder = lazy(() => import('../components/Reports/ReportBuilder'));
+const ReportViewer = lazy(() => import('../components/Reports/ReportViewer'));
+const ReportPreview = lazy(() => import('../components/Reports/ReportPreview'));
 
 // Credit Facilities
-import CreditFacilityList from '../components/CreditFacility/CreditFacilityList';
-import CreditFacilityForm from '../components/CreditFacility/CreditFacilityForm';
-import DrawdownForm from '../components/CreditFacility/DrawdownForm';
-import PaydownForm from '../components/CreditFacility/PaydownForm';
+const CreditFacilityList = lazy(() => import('../components/CreditFacility/CreditFacilityList'));
+const CreditFacilityForm = lazy(() => import('../components/CreditFacility/CreditFacilityForm'));
+const DrawdownForm = lazy(() => import('../components/CreditFacility/DrawdownForm'));
+const PaydownForm = lazy(() => import('../components/CreditFacility/PaydownForm'));
 
 // Global Entity Management
-import GlobalEntityDirectory from '../components/GlobalEntity/GlobalEntityDirectory';
+const GlobalEntityDirectory = lazy(() => import('../components/GlobalEntity/GlobalEntityDirectory'));
 
 // Data Analysis
-import PivotTableBuilder from '../components/DataAnalysis/PivotTableBuilder';
+const PivotTableBuilder = lazy(() => import('../components/DataAnalysis/PivotTableBuilder'));
 
 // General Ledger
-import JournalEntryForm from '../components/GeneralLedger/JournalEntryForm';
-import TrialBalance from '../components/GeneralLedger/TrialBalance';
-import JournalEntriesHistory from '../components/GeneralLedger/JournalEntriesHistory';
+const JournalEntryForm = lazy(() => import('../components/GeneralLedger/JournalEntryForm'));
+const TrialBalance = lazy(() => import('../components/GeneralLedger/TrialBalance'));
+const JournalEntriesHistory = lazy(() => import('../components/GeneralLedger/JournalEntriesHistory'));
 
 // Portfolio Investments
-import InvestmentsPage from '../pages/investments/InvestmentsPage';
+const InvestmentsPage = lazy(() => import('../pages/investments/InvestmentsPage'));
 
 // Multi-Strategy Operations
-import RealEstatePage from '../pages/real-estate/RealEstatePage';
-import HedgeFundPage from '../pages/hedge-funds/HedgeFundPage';
+const RealEstatePage = lazy(() => import('../pages/real-estate/RealEstatePage'));
+const HedgeFundPage = lazy(() => import('../pages/hedge-funds/HedgeFundPage'));
 
 // LP Portal
-import LpPortalPage from '../pages/lp-portal/LpPortalPage';
+const LpPortalPage = lazy(() => import('../pages/lp-portal/LpPortalPage'));
 
 // Documents
-import DocumentsPage from '../components/Documents/DocumentsPage';
+const DocumentsPage = lazy(() => import('../components/Documents/DocumentsPage'));
 
 // Configuration Management
-import SystemSettings from '../components/Configuration/SystemSettings';
-import UserPreferences from '../components/Configuration/UserPreferences';
+const SystemSettings = lazy(() => import('../components/Configuration/SystemSettings'));
+const UserPreferences = lazy(() => import('../components/Configuration/UserPreferences'));
 
 // Protected Route Component
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -107,7 +112,11 @@ const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) =
 
 // Auth Layout Wrapper - Just render outlet directly since Login handles its own layout
 const AuthLayoutWrapper = () => {
-  return <Outlet />;
+  return (
+    <Suspense fallback={<PageLoader />}>
+      <Outlet />
+    </Suspense>
+  );
 };
 
 // Dashboard Layout Wrapper
@@ -115,7 +124,9 @@ const DashboardLayoutWrapper = () => {
   return (
     <ProtectedRoute>
       <DashboardLayout>
-        <Outlet />
+        <Suspense fallback={<PageLoader />}>
+          <Outlet />
+        </Suspense>
       </DashboardLayout>
     </ProtectedRoute>
   );

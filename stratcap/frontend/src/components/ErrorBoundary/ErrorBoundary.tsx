@@ -118,7 +118,7 @@ class ErrorBoundary extends Component<Props, State> {
               </Typography>
               
               <Typography variant="body1" color="textSecondary" sx={{ mb: 3 }}>
-                We're sorry, but something unexpected happened. The error has been logged 
+                We&apos;re sorry, but something unexpected happened. The error has been logged 
                 and our team has been notified.
               </Typography>
 

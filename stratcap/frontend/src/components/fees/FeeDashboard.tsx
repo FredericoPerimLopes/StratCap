@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { feeAPI, fundAPI } from '../../services/api';
+import { feeAPI } from '../../services/api';
 import {
   CurrencyDollarIcon,
   ChartBarIcon,
@@ -104,11 +104,6 @@ const FeeDashboard: React.FC = () => {
       notation: amount >= 1000000 ? 'compact' : 'standard',
       compactDisplay: 'short'
     }).format(amount);
-  };
-
-  const calculateGrowthRate = (current: number, previous: number) => {
-    if (previous === 0) return 0;
-    return ((current - previous) / previous) * 100;
   };
 
   const getStatusColor = (status: string) => {

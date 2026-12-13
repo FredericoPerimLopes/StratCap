@@ -69,6 +69,10 @@ jobs:
       working-directory: stratcap/frontend
       run: npx tsc -p tsconfig.build.json --noEmit
 
+    - name: Run frontend lint
+      working-directory: stratcap
+      run: npm run lint -w frontend
+
     - name: Build project (tsc + vite build)
       working-directory: stratcap
       run: npm run build

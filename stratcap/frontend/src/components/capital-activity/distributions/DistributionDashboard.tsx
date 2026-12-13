@@ -19,8 +19,7 @@ import {
   MenuItem,
   LinearProgress,
   Alert,
-  Tooltip,
-  Fab
+  Tooltip
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -30,7 +29,6 @@ import {
   TrendingUp as TrendingUpIcon,
   AccountBalance as AccountBalanceIcon,
   Assessment as AssessmentIcon,
-  Schedule as ScheduleIcon,
   PieChart as PieChartIcon
 } from '@mui/icons-material';
 import { Decimal } from 'decimal.js';

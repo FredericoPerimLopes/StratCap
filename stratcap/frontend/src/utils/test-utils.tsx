@@ -190,7 +190,7 @@ export const createMockCommitment = (overrides = {}) => ({
 
 // Utility functions for common test scenarios
 export const waitForLoadingToFinish = async () => {
-  const { findByTestId, queryByTestId } = await import('@testing-library/react');
+  const { queryByTestId } = await import('@testing-library/react');
   
   // Wait for loading spinners to disappear
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -268,7 +268,6 @@ export const hasRequiredAccessibilityAttributes = (element: HTMLElement): boolea
   const role = element.getAttribute('role');
   const ariaLabel = element.getAttribute('aria-label');
   const ariaLabelledBy = element.getAttribute('aria-labelledby');
-  const ariaDescribedBy = element.getAttribute('aria-describedby');
   
   return !!(role && (ariaLabel || ariaLabelledBy || element.textContent));
 };

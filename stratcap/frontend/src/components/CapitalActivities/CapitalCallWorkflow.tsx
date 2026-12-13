@@ -214,13 +214,14 @@ const CapitalCallWorkflow: React.FC = () => {
         }
         break;
 
-      case 3:
+      case 3: {
         const totalInvestorAmount = formData.investors.reduce((sum, inv) => sum + inv.amount, 0);
         const totalCallAmount = calculateTotalAmount();
         if (Math.abs(totalInvestorAmount - totalCallAmount) > 1) {
           errors.allocation = 'Investor allocations must equal total call amount';
         }
         break;
+      }
 
       case 4:
         if (!formData.eventDate) {

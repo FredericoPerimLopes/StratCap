@@ -20,7 +20,7 @@ const baseQueryWithAuth: BaseQueryFn<
     },
   });
 
-  let result = await baseQuery(args, api, extraOptions);
+  const result = await baseQuery(args, api, extraOptions);
 
   // Handle authentication errors
   if (result.error && result.error.status === 401) {

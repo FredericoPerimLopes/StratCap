@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { correctionAPI, investorAPI, fundAPI } from '../../services/api';
+import { correctionAPI } from '../../services/api';
 import {
-  ExclamationTriangleIcon,
   ClockIcon,
   CheckCircleIcon,
   XMarkIcon,
@@ -13,7 +12,6 @@ import {
   ArrowPathIcon,
   EyeIcon,
   PencilIcon,
-  TrashIcon,
   PlusIcon
 } from '@heroicons/react/24/outline';
 
@@ -96,14 +94,14 @@ const CancelCorrectDashboard: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedCorrection, setSelectedCorrection] = useState<Correction | null>(null);
-  const [showCorrectionWizard, setShowCorrectionWizard] = useState(false);
+  const [, setShowCorrectionWizard] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStatus, setSelectedStatus] = useState('all');
   const [selectedType, setSelectedType] = useState('all');
   const [selectedPriority, setSelectedPriority] = useState('all');
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
   const [sortBy, setSortBy] = useState<'date' | 'impact' | 'priority' | 'status'>('date');
-  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [sortOrder] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
     fetchCorrectionData();
@@ -233,16 +231,18 @@ const CancelCorrectDashboard: React.FC = () => {
           aValue = Math.abs(a.impactAnalysis.totalImpact);
           bValue = Math.abs(b.impactAnalysis.totalImpact);
           break;
-        case 'priority':
+        case 'priority': {
           const priorityOrder = { urgent: 4, high: 3, medium: 2, low: 1 };
           aValue = priorityOrder[a.priority as keyof typeof priorityOrder];
           bValue = priorityOrder[b.priority as keyof typeof priorityOrder];
           break;
-        case 'status':
+        }
+        case 'status': {
           const statusOrder = { pending: 4, approved: 3, processed: 2, rejected: 1, cancelled: 0 };
           aValue = statusOrder[a.status as keyof typeof statusOrder];
-          bValue = statusOrder[b.status as keyof typeof statusOrder];
+          bValue = statusOrder[b.status as keyof typeof priorityOrder];
           break;
+        }
         default:
           aValue = new Date(a.requestDate).getTime();
           bValue = new Date(b.requestDate).getTime();

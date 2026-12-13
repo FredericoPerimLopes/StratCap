@@ -45,7 +45,7 @@ if (!global.MessagePort) {
     onmessage: ((event: MessageEvent) => void) | null = null;
     onmessageerror: ((event: MessageEvent) => void) | null = null;
 
-    postMessage(message: any, transfer?: any[]) {
+    postMessage(_message: any, _transfer?: any[]) {
       // Mock implementation
     }
 
@@ -57,15 +57,15 @@ if (!global.MessagePort) {
       // Mock implementation
     }
 
-    addEventListener(type: string, listener: any) {
+    addEventListener(_type: string, _listener: any) {
       // Mock implementation
     }
 
-    removeEventListener(type: string, listener: any) {
+    removeEventListener(_type: string, _listener: any) {
       // Mock implementation
     }
 
-    dispatchEvent(event: Event) {
+    dispatchEvent(_event: Event) {
       return true;
     }
   } as any;
@@ -86,7 +86,7 @@ if (!global.CustomEvent) {
 // Polyfill for DOMParser
 if (!global.DOMParser) {
   global.DOMParser = class DOMParser {
-    parseFromString(str: string, type: string) {
+    parseFromString(str: string, _type: string) {
       // Mock implementation - returns a simple object
       return {
         documentElement: {
@@ -241,7 +241,7 @@ if (!global.FormData) {
   global.FormData = class FormData {
     private data = new Map<string, any>();
 
-    append(name: string, value: any, filename?: string) {
+    append(name: string, value: any, _filename?: string) {
       if (this.data.has(name)) {
         const existing = this.data.get(name);
         this.data.set(name, Array.isArray(existing) ? [...existing, value] : [existing, value]);
@@ -268,7 +268,7 @@ if (!global.FormData) {
       return this.data.has(name);
     }
 
-    set(name: string, value: any, filename?: string) {
+    set(name: string, value: any, _filename?: string) {
       this.data.set(name, value);
     }
 

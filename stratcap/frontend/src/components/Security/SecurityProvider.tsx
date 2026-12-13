@@ -127,7 +127,7 @@ export const SecurityProvider: React.FC<SecurityProviderProps> = ({ children }) 
           <button
             onClick={() => {
               extendSession();
-              // @ts-ignore - closeSnackbar is available in notistack
+              // @ts-expect-error - notistack closeSnackbar injected on SnackbarProvider context
               closeSnackbar(key);
             }}
             style={{ color: 'white', background: 'none', border: '1px solid white', padding: '4px 8px' }}
