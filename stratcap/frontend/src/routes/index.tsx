@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
-import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
+import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
+import { isInvestorUser } from '../store/slices/authSlice';
 import { useAppSelector } from '../hooks/redux';
 
 // Layout & Eager Auth Entry
@@ -16,6 +17,7 @@ const MFALogin = lazy(() => import('../components/Auth/MFALogin'));
 const ForgotPassword = lazy(() => import('../components/Auth/ForgotPassword'));
 const ResetPassword = lazy(() => import('../components/Auth/ResetPassword'));
 const MFASetup = lazy(() => import('../components/Auth/MFASetup'));
+const SsoCallbackPage = lazy(() => import('../pages/auth/SsoCallbackPage'));
 
 // Dashboard
 const Dashboard = lazy(() => import('../components/Dashboard/Dashboard'));
@@ -91,9 +93,14 @@ const HedgeFundPage = lazy(() => import('../pages/hedge-funds/HedgeFundPage'));
 const PrivateCreditPage = lazy(() => import('../pages/private-credit/PrivateCreditPage'));
 const InfrastructurePage = lazy(() => import('../pages/infrastructure/InfrastructurePage'));
 const FXManagementPage = lazy(() => import('../pages/fx/FXManagementPage'));
+const GovernancePage = lazy(() => import('../pages/governance/GovernancePage'));
+const TreasuryPage = lazy(() => import('../pages/treasury/TreasuryPage'));
+const BankingPage = lazy(() => import('../pages/banking/BankingPage'));
 
 // LP Portal
 const LpPortalPage = lazy(() => import('../pages/lp-portal/LpPortalPage'));
+const SubscriptionsPage = lazy(() => import('../pages/subscriptions/SubscriptionsPage'));
+const AcceptInvitationPage = lazy(() => import('../pages/subscriptions/AcceptInvitationPage'));
 
 // Documents
 const DocumentsPage = lazy(() => import('../components/Documents/DocumentsPage'));
@@ -124,6 +131,12 @@ const AuthLayoutWrapper = () => {
 
 // Dashboard Layout Wrapper
 const DashboardLayoutWrapper = () => {
+  const user = useAppSelector((state) => state.auth.user);
+  const { pathname } = useLocation();
+  // Investor logins only have their portal; every other page calls GP-only APIs.
+  if (isInvestorUser(user) && !pathname.startsWith('/lp-portal')) {
+    return <Navigate to="/lp-portal" replace />;
+  }
   return (
     <ProtectedRoute>
       <DashboardLayout>
@@ -149,6 +162,12 @@ const AppRoutes: React.FC = () => {
           <Route path="forgot-password" element={<ForgotPassword />} />
           <Route path="reset-password" element={<ResetPassword />} />
           <Route path="mfa-setup" element={<MFASetup />} />
+          <Route path="sso/callback" element={<SsoCallbackPage />} />
+        </Route>
+
+        {/* Public subscription invitation (single-use emailed link) */}
+        <Route path="/accept-invitation" element={<AuthLayoutWrapper />}>
+          <Route index element={<AcceptInvitationPage />} />
         </Route>
 
         {/* Protected Dashboard Routes */}
@@ -224,9 +243,13 @@ const AppRoutes: React.FC = () => {
           <Route path="private-credit" element={<PrivateCreditPage />} />
           <Route path="infrastructure" element={<InfrastructurePage />} />
           <Route path="fx" element={<FXManagementPage />} />
+          <Route path="governance" element={<GovernancePage />} />
+          <Route path="treasury" element={<TreasuryPage />} />
+          <Route path="banking" element={<BankingPage />} />
 
           {/* LP Portal (investor-scoped; GPs preview any LP) */}
           <Route path="lp-portal" element={<LpPortalPage />} />
+          <Route path="subscriptions" element={<SubscriptionsPage />} />
 
           {/* Commitments */}
           <Route path="commitments" element={<CommitmentsPage />} />

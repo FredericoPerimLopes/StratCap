@@ -14,13 +14,14 @@ export interface FXRateAttributes {
   effectiveDate: string;
   source: string;
   createdBy?: number | null;
+  feedRunId?: number | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
 export type FXRateCreationAttributes = Optional<
   FXRateAttributes,
-  'id' | 'rateType' | 'source' | 'createdBy' | 'createdAt' | 'updatedAt'
+  'id' | 'rateType' | 'source' | 'createdBy' | 'feedRunId' | 'createdAt' | 'updatedAt'
 >;
 
 class FXRate extends Model<FXRateAttributes, FXRateCreationAttributes> implements FXRateAttributes {
@@ -32,6 +33,7 @@ class FXRate extends Model<FXRateAttributes, FXRateCreationAttributes> implement
   public effectiveDate!: string;
   public source!: string;
   public createdBy?: number | null;
+  public feedRunId?: number | null;
 
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
@@ -90,6 +92,14 @@ FXRate.init(
       type: DataTypes.INTEGER,
       allowNull: true,
       references: { model: 'Users', key: 'id' },
+    },
+    // Set when the row was written by an automated feed run (source = provider id).
+    feedRunId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+      references: { model: 'FXFeedRuns', key: 'id' },
+      onUpdate: 'CASCADE',
+      onDelete: 'SET NULL',
     },
   },
   {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { capitalActivityAPI } from '../../services/api';
 import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
+import { approvalPendingMessage } from '../../services/governanceApi';
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -91,6 +92,7 @@ const CapitalActivityList: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   useEffect(() => {
     fetchActivities();
@@ -249,28 +251,49 @@ const CapitalActivityList: React.FC = () => {
     }
   };
   
-  const handleBulkStatusChange = async (newStatus: string) => {
+  // Status changes go through the same governed endpoints as the row actions (approve and
+  // complete may be held for a second approver; 202 = awaiting approval), never a raw edit.
+  const handleBulkStatusChange = async (action: string) => {
     if (selectedItems.size === 0) return;
-    
-    setProcessing(true);
-    try {
-      const updatePromises = Array.from(selectedItems).map(id => 
-        capitalActivityAPI.update(id, { status: newStatus })
-      );
-      
-      await Promise.all(updatePromises);
-      setSelectedItems(new Set());
-      await fetchActivities();
-    } catch (error) {
-      setActionError(apiErrorMessage(error, 'Failed to update capital activities'));
-    } finally {
-      setProcessing(false);
+    let reason: string | undefined;
+    if (action === 'cancel') {
+      const entered = window.prompt(`Reason for cancelling ${selectedItems.size} activit${selectedItems.size === 1 ? 'y' : 'ies'}:`);
+      if (entered === null) return;
+      reason = entered.trim() || undefined;
     }
+
+    setProcessing(true);
+    let done = 0;
+    let held = 0;
+    const failures: string[] = [];
+    for (const id of Array.from(selectedItems)) {
+      const label = activities.find(a => a.id === id)?.eventNumber ?? `#${id}`;
+      try {
+        const response = action === 'approve'
+          ? await capitalActivityAPI.approve(id)
+          : action === 'complete'
+            ? await capitalActivityAPI.complete(id)
+            : await capitalActivityAPI.cancel(id, reason);
+        if (approvalPendingMessage(response)) held += 1;
+        else done += 1;
+      } catch (error) {
+        failures.push(`${label}: ${apiErrorMessage(error, 'failed')}`);
+      }
+    }
+    const parts = [
+      done ? `${done} updated` : '',
+      held ? `${held} submitted for approval (a second authorised user must approve under Governance)` : '',
+    ].filter(Boolean);
+    if (parts.length) setActionNotice(parts.join('; ') + '.');
+    if (failures.length) setActionError(`Not changed: ${failures.join('; ')}`);
+    setSelectedItems(new Set());
+    await fetchActivities();
+    setProcessing(false);
   };
 
   const handleApprove = async (id: number) => {
     try {
-      await capitalActivityAPI.approve(id);
+      setActionNotice(approvalPendingMessage(await capitalActivityAPI.approve(id)));
       await fetchActivities();
     } catch (error) {
       setActionError(apiErrorMessage(error, 'Failed to approve capital activity'));
@@ -279,7 +302,7 @@ const CapitalActivityList: React.FC = () => {
 
   const handleComplete = async (id: number) => {
     try {
-      await capitalActivityAPI.complete(id);
+      setActionNotice(approvalPendingMessage(await capitalActivityAPI.complete(id)));
       await fetchActivities();
     } catch (error) {
       setActionError(apiErrorMessage(error, 'Failed to complete capital activity'));
@@ -420,6 +443,13 @@ const CapitalActivityList: React.FC = () => {
         </div>
       )}
 
+      {actionNotice && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded flex justify-between" role="status">
+          <span>{actionNotice}</span>
+          <button onClick={() => setActionNotice(null)} className="underline">Dismiss</button>
+        </div>
+      )}
+
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         <div className="bg-white p-6 rounded-lg shadow">
@@ -479,10 +509,9 @@ const CapitalActivityList: React.FC = () => {
                 disabled={processing}
               >
                 <option value="">Change Status...</option>
-                <option value="pending">Set Pending</option>
-                <option value="approved">Set Approved</option>
-                <option value="completed">Set Completed</option>
-                <option value="cancelled">Cancel</option>
+                <option value="approve">Approve</option>
+                <option value="complete">Complete</option>
+                <option value="cancel">Cancel</option>
               </select>
               <button
                 onClick={handleBulkDelete}

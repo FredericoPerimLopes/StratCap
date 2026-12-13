@@ -39,6 +39,7 @@ import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
+import { approvalPendingMessage } from '../../services/governanceApi';
 import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
 import { formatCurrency } from '../../utils/formatters';
 import GeneralLedgerTabs from './GeneralLedgerTabs';
@@ -271,8 +272,8 @@ const JournalEntryForm: React.FC = () => {
   const postEntry = async () => {
     try {
       setLoading(true);
-      await api.post(`/general-ledger/journal-entries/${id}/post`);
-      enqueueSnackbar('Journal entry posted successfully', { variant: 'success' });
+      const pending = approvalPendingMessage(await api.post(`/general-ledger/journal-entries/${id}/post`));
+      enqueueSnackbar(pending ?? 'Journal entry posted successfully', { variant: pending ? 'info' : 'success' });
       navigate('/general-ledger/journal-entries');
     } catch (error: any) {
       enqueueSnackbar(apiErrorMessage(error, 'Failed to post journal entry'), { variant: 'error' });

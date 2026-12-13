@@ -4,9 +4,24 @@ import { authorize } from '../middleware/auth';
 
 const router = Router();
 
+// Mounted under `protect` in app.ts. Writes match the existing rate upsert (admin, manager);
+// feed operations and fund revaluations are staff-only reads (no LP `viewer`).
+const STAFF = ['admin', 'manager', 'analyst'];
+const WRITERS = ['admin', 'manager'];
+
 router.get('/rates', FXController.listRates);
-router.post('/rates', authorize('admin', 'manager'), FXController.upsertRate);
+router.post('/rates', authorize(...WRITERS), FXController.upsertRate);
 router.post('/convert', FXController.convertAmount);
-router.get('/funds/:fundId/trial-balance', FXController.getTranslatedTrialBalance);
+router.get('/funds/:fundId/trial-balance', authorize(...STAFF), FXController.getTranslatedTrialBalance);
+
+router.get('/feeds/status', authorize(...STAFF), FXController.getFeedStatus);
+router.get('/feeds/runs', authorize(...STAFF), FXController.listFeedRuns);
+router.post('/feeds/sync', authorize(...WRITERS), FXController.syncFeed);
+
+router.get('/revaluations', authorize(...STAFF), FXController.listRevaluationRuns);
+router.post('/revaluations/preview', authorize(...STAFF), FXController.previewRevaluation);
+router.post('/revaluations', authorize(...WRITERS), FXController.postRevaluation);
+router.get('/revaluations/:runId', authorize(...STAFF), FXController.getRevaluationRun);
+router.post('/revaluations/:runId/reverse', authorize(...WRITERS), FXController.reverseRevaluation);
 
 export default router;

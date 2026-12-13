@@ -1,5 +1,6 @@
 import { Decimal } from 'decimal.js';
 import { Op } from 'sequelize';
+import type { Transaction as SequelizeTransaction } from 'sequelize';
 import { AppError } from '../middleware/errorHandler';
 import CapitalActivity from '../models/CapitalActivity';
 import CapitalAllocation from '../models/CapitalAllocation';
@@ -32,6 +33,13 @@ export interface CapitalCallRequest {
   includeClasses?: number[];
   excludeInvestors?: number[];
   createdBy: number;
+}
+
+/** What one recorded payment wrote, so a caller (bank reconciliation) can reverse exactly that. */
+export interface CapitalCallPaymentResult {
+  received: string;
+  cashTransactionId: number | null;
+  journalEntryId: number | null;
 }
 
 export interface CapitalCallAllocationResult {
@@ -532,24 +540,27 @@ class CapitalCallService {
     paidAmount: string,
     paidDate: Date,
     notes?: string,
-    userId?: number
-  ): Promise<void> {
-    const allocation = await CapitalAllocation.findByPk(allocationId);
+    userId?: number,
+    transaction?: SequelizeTransaction
+  ): Promise<CapitalCallPaymentResult> {
+    const allocation = await CapitalAllocation.findByPk(allocationId, { transaction });
     if (!allocation) {
       throw new AppError('Capital allocation not found', 404);
     }
     const previouslyPaid = new Decimal(allocation.paidAmount || 0);
 
-    await new AllocationService().updateCapitalAllocationPayment(allocationId, paidAmount, paidDate, notes);
+    await new AllocationService().updateCapitalAllocationPayment(allocationId, paidAmount, paidDate, notes, transaction);
 
+    const result: CapitalCallPaymentResult = { received: '0.00', cashTransactionId: null, journalEntryId: null };
     const received = new Decimal(paidAmount || 0).minus(previouslyPaid);
     if (received.gt(0)) {
-      const capitalActivity = await CapitalActivity.findByPk(allocation.capitalActivityId);
+      result.received = received.toFixed(2);
+      const capitalActivity = await CapitalActivity.findByPk(allocation.capitalActivityId, { transaction });
       if (capitalActivity) {
         // Investor ledger row for the cash actually received (this payment's increment).
         // The code carries the cumulative paid amount, so a retried call is not recorded twice.
         const cumulativePaid = new Decimal(paidAmount || 0).toFixed(2);
-        await safeRecordCashTransaction({
+        const cashTransaction = await safeRecordCashTransaction({
           fundId: capitalActivity.fundId,
           commitmentId: allocation.commitmentId,
           capitalActivityId: capitalActivity.id,
@@ -562,9 +573,10 @@ class CapitalCallService {
           batchId: capitalActivity.eventNumber,
           referenceNumber: capitalActivity.eventNumber,
           metadata: { allocationId, investorEntityId: allocation.investorEntityId, cumulativePaid, notes },
-        });
+        }, transaction);
+        result.cashTransactionId = cashTransaction?.id ?? null;
 
-        await this.generalLedgerService.safePostOperationalEvent({
+        const journalEntry = await this.generalLedgerService.safePostOperationalEvent({
           eventType: 'capital_call',
           fundId: capitalActivity.fundId,
           amount: received.toString(),
@@ -575,9 +587,11 @@ class CapitalCallService {
           sourceId: allocationId,
           investorId: allocation.investorEntityId,
           breakdown: { phase: 'received' },
-        });
+        }, transaction);
+        result.journalEntryId = journalEntry?.id ?? null;
       }
     }
+    return result;
   }
 
   /**

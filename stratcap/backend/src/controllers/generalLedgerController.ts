@@ -4,6 +4,9 @@ import { Op, Transaction } from 'sequelize';
 import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { approvalService } from '../services/governance';
+import { journalEntryInput } from '../services/governance/builtInActions';
 
 /** Map an error to its HTTP status: AppError carries one, anything else is a 400. */
 const errorStatus = (error: unknown): number =>
@@ -125,6 +128,21 @@ export class GeneralLedgerController {
    * Create automated journal entry
    */
   createAutomatedJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    // An auto-posting entry posts to the GL, so under the journal entry posting policy it is
+    // created as a draft and its posting is held for a second user (202), like a manual post.
+    let gated = false;
+    try {
+      gated = Boolean(req.user?.id)
+        && this.generalLedgerService.shouldAutoPost(req.body?.sourceSystem, req.body?.sourceType)
+        && Boolean((await approvalService.resolvePolicy('journal_entry_post'))?.enabled);
+    } catch {
+      res.status(503).json({ success: false, error: 'Approval policy check failed; the action was not performed' });
+      return;
+    }
+    if (gated) {
+      await this.createGatedAutomatedJournalEntry(req, res);
+      return;
+    }
     const transaction: Transaction = await sequelize.transaction();
     
     try {
@@ -163,10 +181,47 @@ export class GeneralLedgerController {
     }
   };
 
+  private createGatedAutomatedJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    let draftId: number;
+    try {
+      const draft = await sequelize.transaction((t) => this.generalLedgerService.createAutomatedJournalEntry(
+        { ...this.autoRequestFrom(req), entryDate: new Date(req.body.entryDate) },
+        t,
+        { autoPost: false },
+      ));
+      draftId = draft.id;
+    } catch (error) {
+      res.status(errorStatus(error)).json({ success: false, message: error instanceof Error ? error.message : 'An error occurred' });
+      return;
+    }
+    if (await holdForApproval(req, res, 'journal_entry_post', () => journalEntryInput(draftId, 'post'))) return;
+    // Under the policy threshold: post now, as the ungated path does.
+    try {
+      const journalEntry = await this.generalLedgerService.postJournalEntry(draftId, GeneralLedgerService.SYSTEM_USER_ID);
+      res.status(201).json({ success: true, data: journalEntry, message: 'Automated journal entry created successfully' });
+    } catch (error) {
+      res.status(errorStatus(error)).json({ success: false, message: error instanceof Error ? error.message : 'An error occurred' });
+    }
+  };
+
+  private autoRequestFrom = (req: AuthRequest): Omit<AutoJournalEntryRequest, 'entryDate'> => ({
+    sourceSystem: req.body.sourceSystem,
+    sourceType: req.body.sourceType,
+    sourceSubType: req.body.sourceSubType,
+    sourceId: req.body.sourceId,
+    sourceData: req.body.sourceData,
+    description: req.body.description,
+    reference: req.body.reference,
+    fundId: req.body.fundId,
+    metadata: req.body.metadata,
+  });
+
   /**
    * Post a journal entry
    */
   postJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    // Maker-checker: with the policy on, park the posting for a second user (202) instead.
+    if (await holdForApproval(req, res, 'journal_entry_post', () => journalEntryInput(req.params.id, 'post'))) return;
     const transaction: Transaction = await sequelize.transaction();
     
     try {
@@ -199,6 +254,7 @@ export class GeneralLedgerController {
    * Reverse a journal entry
    */
   reverseJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    if (await holdForApproval(req, res, 'journal_entry_reverse', () => journalEntryInput(req.params.id, 'reverse', req.body?.reversalReason))) return;
     const transaction: Transaction = await sequelize.transaction();
     
     try {

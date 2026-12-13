@@ -60,10 +60,128 @@ services:
       UPLOAD_DIR: /tmp/uploads
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       RUN_DEMO_SEED: ${RUN_DEMO_SEED:-false}
+      # Accounts: self-registration is closed in production. Create the first administrator by setting
+      # both BOOTSTRAP_ADMIN_* values for one boot (ignored once an admin exists), then remove the password.
+      ALLOW_PUBLIC_REGISTRATION: ${ALLOW_PUBLIC_REGISTRATION:-false}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # Observability: /metrics needs this bearer token when set (otherwise private-network callers only).
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
+      # Document storage (MinIO locally; any S3-compatible store in production)
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-s3}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:9000}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_BUCKET: ${S3_BUCKET:-stratcap-documents}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-stratcap-minio}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-stratcap-minio-secret-change-me}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      # Outbound email for the notification outbox (logged to a JSON transport when SMTP_HOST is empty)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      NOTIFICATION_WORKER_ENABLED: ${NOTIFICATION_WORKER_ENABLED:-true}
+      # FX rate feed (ECB needs no key; Open Exchange Rates needs OPENEXCHANGERATES_APP_ID)
+      FX_FEED_ENABLED: ${FX_FEED_ENABLED:-false}
+      FX_FEED_PROVIDER: ${FX_FEED_PROVIDER:-ecb}
+      FX_FEED_INTERVAL_MINUTES: ${FX_FEED_INTERVAL_MINUTES:-240}
+      OPENEXCHANGERATES_APP_ID: ${OPENEXCHANGERATES_APP_ID:-}
+      # Banking controls
+      WIRE_CHANGE_COOLING_OFF_HOURS: ${WIRE_CHANGE_COOLING_OFF_HOURS:-48}
+      # Single sign-on (both off unless enabled and fully configured)
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      SAML_ENABLED: ${SAML_ENABLED:-false}
+      SAML_ENTRY_POINT: ${SAML_ENTRY_POINT:-}
+      SAML_ISSUER: ${SAML_ISSUER:-}
+      SAML_IDP_CERT: ${SAML_IDP_CERT:-}
+      SAML_CALLBACK_URL: ${SAML_CALLBACK_URL:-}
+    # Longer than SHUTDOWN_TIMEOUT_MS so in-flight requests can drain before SIGKILL.
+    stop_grace_period: 20s
     depends_on:
       postgres:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    networks:
+      - stratcap-network
+
+  minio:
+    # Upstream stopped publishing minio/minio images; pgsty/minio is a maintained build of the
+    # same server (bundles mc). Override MINIO_IMAGE to use another S3-compatible build.
+    image: ${MINIO_IMAGE:-pgsty/minio:latest}
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-stratcap-minio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-stratcap-minio-secret-change-me}
+    ports:
+      # S3 API must be reachable by browsers for presigned URLs (S3_PUBLIC_ENDPOINT); console stays local.
+      - "9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stratcap-network
+
+  minio-init:
+    image: ${MINIO_IMAGE:-pgsty/minio:latest}
+    restart: "no"
+    environment:
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-stratcap-minio}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-stratcap-minio-secret-change-me}
+      S3_BUCKET: ${S3_BUCKET:-stratcap-documents}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        mc alias set local http://minio:9000 "$$S3_ACCESS_KEY_ID" "$$S3_SECRET_ACCESS_KEY" &&
+        mc mb --ignore-existing "local/$$S3_BUCKET" &&
+        mc anonymous set none "local/$$S3_BUCKET"
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - stratcap-network
+
+  backup:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-stratcap}
+      PGUSER: ${POSTGRES_USER:-stratcap}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-stratcap_prod_db_pass_2026}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        while true; do
+        /scripts/pg-backup.sh || echo "[backup] backup run FAILED" >&2;
+        sleep "$$BACKUP_INTERVAL_SECONDS";
+        done
+    volumes:
+      - ./scripts/backup:/scripts:ro
+      - postgres_backups:/backups
+    depends_on:
+      postgres:
         condition: service_healthy
     networks:
       - stratcap-network
@@ -116,3 +234,5 @@ networks:
 
 volumes:
   postgres_data:
+  postgres_backups:
+  minio_data:

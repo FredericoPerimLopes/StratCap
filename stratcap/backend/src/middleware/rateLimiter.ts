@@ -1,15 +1,134 @@
-import rateLimit from 'express-rate-limit';
+import rateLimit, {
+  MemoryStore,
+  Options as RateLimitOptions,
+  Store,
+  IncrementResponse,
+  ClientRateLimitInfo,
+} from 'express-rate-limit';
+import { RedisStore } from 'rate-limit-redis';
 import { Request, Response } from 'express';
+import { getRedis, isRedisReady } from '../utils/redis';
+import logger from '../utils/logger';
 
 export interface RateLimiterOptions {
-  windowMs: number; // Time window in milliseconds
-  max: number; // Maximum number of requests per window
-  message: string; // Error message
-  standardHeaders?: boolean; // Return rate limit info in headers
-  legacyHeaders?: boolean; // Return rate limit info in legacy headers
-  skipSuccessfulRequests?: boolean; // Don't count successful requests
-  skipFailedRequests?: boolean; // Don't count failed requests
+  windowMs: number;
+  max: number;
+  message: string;
+  /** Distinct per limiter; becomes the Redis key prefix `stratcap:rl:<name>:`. */
+  name?: string;
+  standardHeaders?: boolean;
+  legacyHeaders?: boolean;
+  skipSuccessfulRequests?: boolean;
+  skipFailedRequests?: boolean;
 }
+
+let storeErrorLogged = false;
+
+/**
+ * Counts hits in Redis when it is reachable, so every replica shares one budget, and in process
+ * memory otherwise (no REDIS_URL, or Redis down). A Redis outage therefore degrades limits to
+ * per-replica instead of failing requests.
+ */
+export class FailoverRateLimitStore implements Store {
+  readonly localKeys = false;
+  readonly prefix: string;
+  private readonly memory = new MemoryStore();
+  private redis?: RedisStore;
+
+  constructor(prefix: string) {
+    this.prefix = prefix;
+  }
+
+  init(options: RateLimitOptions): void {
+    this.memory.init(options);
+    const client = getRedis();
+    if (!client) return;
+    this.redis = new RedisStore({
+      prefix: this.prefix,
+      sendCommand: (...args: string[]) =>
+        isRedisReady()
+          ? (client.call(args[0], ...args.slice(1)) as Promise<any>)
+          : Promise.reject(new Error('Redis not ready')),
+    });
+    // The store preloads its Lua scripts at construction; it reloads them on first use when that
+    // failed, so the early rejection only needs a handler to avoid an unhandled rejection.
+    this.redis.incrementScriptSha.catch(() => undefined);
+    (this.redis as any).getScriptSha?.catch?.(() => undefined);
+    this.redis.init(options);
+  }
+
+  private useRedis(): RedisStore | undefined {
+    return this.redis && isRedisReady() ? this.redis : undefined;
+  }
+
+  private onRedisError(error: unknown): void {
+    if (!storeErrorLogged) {
+      storeErrorLogged = true;
+      logger.warn(`Rate limiter falling back to memory store: ${(error as Error)?.message}`);
+    }
+  }
+
+  async get(key: string): Promise<ClientRateLimitInfo | undefined> {
+    const redis = this.useRedis();
+    if (redis) {
+      try {
+        return await redis.get(key);
+      } catch (error) {
+        this.onRedisError(error);
+      }
+    }
+    return this.memory.get(key);
+  }
+
+  async increment(key: string): Promise<IncrementResponse> {
+    const redis = this.useRedis();
+    if (redis) {
+      try {
+        const result = await redis.increment(key);
+        storeErrorLogged = false;
+        return result;
+      } catch (error) {
+        this.onRedisError(error);
+      }
+    }
+    return this.memory.increment(key);
+  }
+
+  async decrement(key: string): Promise<void> {
+    await this.memory.decrement(key);
+    const redis = this.useRedis();
+    if (redis) await redis.decrement(key).catch((error) => this.onRedisError(error));
+  }
+
+  async resetKey(key: string): Promise<void> {
+    await this.memory.resetKey(key);
+    const redis = this.useRedis();
+    if (redis) await redis.resetKey(key).catch((error) => this.onRedisError(error));
+  }
+
+  shutdown(): void {
+    this.memory.shutdown();
+  }
+}
+
+const usedNames = new Map<string, number>();
+
+/** Stable across replicas because limiters are created in the same order at module load. */
+const limiterName = (options: RateLimiterOptions): string => {
+  const base = options.name || `w${options.windowMs}-m${options.max}`;
+  const seen = usedNames.get(base) ?? 0;
+  usedNames.set(base, seen + 1);
+  return seen === 0 ? base : `${base}-${seen}`;
+};
+
+export const createRateLimitStore = (name: string): FailoverRateLimitStore =>
+  new FailoverRateLimitStore(`stratcap:rl:${name}:`);
+
+const clientKey = (req: Request): string => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  const userId = req.user?.id || 'anonymous';
+  return `${ip}:${userId}`;
+};
 
 /**
  * Create a rate limiter with the specified options
@@ -18,6 +137,8 @@ export function rateLimiter(options: RateLimiterOptions) {
   return rateLimit({
     windowMs: options.windowMs,
     max: options.max,
+    store: createRateLimitStore(limiterName(options)),
+    passOnStoreError: true,
     message: {
       success: false,
       message: options.message,
@@ -27,12 +148,7 @@ export function rateLimiter(options: RateLimiterOptions) {
     legacyHeaders: options.legacyHeaders ?? false,
     skipSuccessfulRequests: options.skipSuccessfulRequests ?? false,
     skipFailedRequests: options.skipFailedRequests ?? false,
-    keyGenerator: (req: Request) => {
-      // Use IP address and user ID (if authenticated) for more granular limiting
-      const ip = req.ip || req.connection.remoteAddress || 'unknown';
-      const userId = req.user?.id || 'anonymous';
-      return `${ip}:${userId}`;
-    },
+    keyGenerator: clientKey,
     handler: (_req: Request, res: Response) => {
       res.status(429).json({
         success: false,
@@ -45,14 +161,13 @@ export function rateLimiter(options: RateLimiterOptions) {
   });
 }
 
-// Predefined rate limiters for common use cases
-
 /**
  * Strict rate limiter for sensitive operations (login, password reset, etc.)
  */
 export const strictRateLimiter = rateLimiter({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 attempts per window
+  name: 'strict',
+  windowMs: 15 * 60 * 1000,
+  max: 5,
   message: 'Too many attempts. Please try again in 15 minutes.',
 });
 
@@ -60,8 +175,9 @@ export const strictRateLimiter = rateLimiter({
  * Moderate rate limiter for API endpoints
  */
 export const moderateRateLimiter = rateLimiter({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 requests per window
+  name: 'moderate',
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   message: 'Too many requests. Please try again later.',
 });
 
@@ -69,8 +185,9 @@ export const moderateRateLimiter = rateLimiter({
  * Lenient rate limiter for general API usage
  */
 export const generalRateLimiter = rateLimiter({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000, // 1000 requests per window
+  name: 'general',
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
   message: 'Rate limit exceeded. Please try again later.',
 });
 
@@ -78,8 +195,9 @@ export const generalRateLimiter = rateLimiter({
  * Special rate limiter for MFA attempts
  */
 export const mfaRateLimiter = rateLimiter({
-  windowMs: 5 * 60 * 1000, // 5 minutes
-  max: 10, // 10 attempts per window
+  name: 'mfa',
+  windowMs: 5 * 60 * 1000,
+  max: 10,
   message: 'Too many MFA attempts. Please try again in 5 minutes.',
 });
 
@@ -87,8 +205,9 @@ export const mfaRateLimiter = rateLimiter({
  * Rate limiter for password change attempts
  */
 export const passwordChangeRateLimiter = rateLimiter({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 3, // 3 password changes per hour
+  name: 'password-change',
+  windowMs: 60 * 60 * 1000,
+  max: 3,
   message: 'Too many password changes. Please try again in 1 hour.',
 });
 
@@ -96,8 +215,9 @@ export const passwordChangeRateLimiter = rateLimiter({
  * Rate limiter for account creation
  */
 export const registrationRateLimiter = rateLimiter({
-  windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5, // 5 registrations per hour per IP
+  name: 'registration',
+  windowMs: 60 * 60 * 1000,
+  max: 5,
   message: 'Too many registration attempts. Please try again later.',
 });
 
@@ -107,43 +227,28 @@ export const registrationRateLimiter = rateLimiter({
 export function adaptiveRateLimiter(baseOptions: RateLimiterOptions) {
   return rateLimit({
     ...baseOptions,
-    keyGenerator: (req: Request) => {
-      const ip = req.ip || req.connection.remoteAddress || 'unknown';
-      const userId = req.user?.id || 'anonymous';
-      return `${ip}:${userId}`;
-    },
+    store: createRateLimitStore(`adaptive-${limiterName(baseOptions)}`),
+    passOnStoreError: true,
+    keyGenerator: clientKey,
     skip: (req: Request) => {
-      // Skip rate limiting for trusted users or internal services
       const trustedIPs = process.env.TRUSTED_IPS?.split(',') || [];
-      const clientIP = req.ip || req.connection.remoteAddress || '';
-      
-      // Skip for trusted IPs
+      const clientIP = req.ip || req.socket?.remoteAddress || '';
       if (trustedIPs.includes(clientIP)) {
         return true;
       }
-
-      // Skip for admin users in development
       if (process.env.NODE_ENV === 'development' && req.user?.role === 'admin') {
         return true;
       }
-
       return false;
     },
-    // Custom logic to adjust limits based on user behavior
     max: (req: Request) => {
       const user = req.user;
-      
-      // Higher limits for authenticated users
       if (user) {
-        // Admin users get higher limits
         if (user.role === 'admin') {
           return baseOptions.max * 5;
         }
-        // Regular authenticated users get double the limit
         return baseOptions.max * 2;
       }
-      
-      // Default limit for unauthenticated users
       return baseOptions.max;
     },
   });
@@ -153,59 +258,35 @@ export function adaptiveRateLimiter(baseOptions: RateLimiterOptions) {
  * Rate limiter specifically for API endpoints based on endpoint sensitivity
  */
 export function createEndpointRateLimiter(endpoint: string) {
-  const sensitiveEndpoints = [
-    '/login',
-    '/register',
-    '/password-reset',
-    '/mfa',
-    '/admin',
-  ];
+  const sensitiveEndpoints = ['/login', '/register', '/password-reset', '/mfa', '/admin'];
+  const moderateEndpoints = ['/funds', '/investments', '/transactions', '/reports'];
 
-  const moderateEndpoints = [
-    '/funds',
-    '/investments',
-    '/transactions',
-    '/reports',
-  ];
-
-  // Determine rate limit based on endpoint sensitivity
-  if (sensitiveEndpoints.some(path => endpoint.includes(path))) {
+  if (sensitiveEndpoints.some((path) => endpoint.includes(path))) {
     return strictRateLimiter;
-  } else if (moderateEndpoints.some(path => endpoint.includes(path))) {
+  } else if (moderateEndpoints.some((path) => endpoint.includes(path))) {
     return moderateRateLimiter;
-  } else {
-    return generalRateLimiter;
   }
+  return generalRateLimiter;
 }
 
 /**
- * Sliding window rate limiter for more sophisticated rate limiting
+ * Fixed-window limiter with a JSON 429 body and a warning log line per rejection.
  */
-export function slidingWindowRateLimiter(options: RateLimiterOptions & { 
-  slidingWindow?: boolean;
-  store?: any;
-}) {
-  // Use Redis store for production, memory store for development
-  const store = options.store || (process.env.NODE_ENV === 'production' 
-    ? undefined // Use Redis store in production
-    : undefined // Use default memory store
-  );
-
+export function slidingWindowRateLimiter(
+  options: RateLimiterOptions & {
+    slidingWindow?: boolean;
+    store?: Store;
+  }
+) {
   return rateLimit({
     ...options,
-    store,
-    // Enable sliding window if specified
-    windowMs: options.slidingWindow ? options.windowMs : options.windowMs,
-    // Custom logic for sliding window
+    store: options.store || createRateLimitStore(`window-${limiterName(options)}`),
+    passOnStoreError: true,
     handler: (req: Request, res: Response) => {
-      console.log(`Rate limit exceeded for ${req.ip} on ${req.path}`);
-      
-      // Log suspicious activity
-      console.warn(`Suspicious activity detected: ${req.ip} exceeded rate limit for ${req.path}`);
-      
+      logger.warn(`Rate limit exceeded for ${req.ip} on ${req.path}`);
       res.status(429).json({
         error: 'Too many requests from this IP, please try again later.',
-        retryAfter: Math.ceil(options.windowMs / 1000)
+        retryAfter: Math.ceil(options.windowMs / 1000),
       });
     },
   });

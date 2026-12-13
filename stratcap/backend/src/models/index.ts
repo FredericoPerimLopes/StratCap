@@ -48,8 +48,28 @@ import NavValuation from './NavValuation';
 import SubscriptionRedemption from './SubscriptionRedemption';
 import InvestorHighWaterMark from './InvestorHighWaterMark';
 import FXRate from './FXRate';
+import FXFeedRun from './FXFeedRun';
+import FXRevaluationRun from './FXRevaluationRun';
 import PrivateCreditLoan from './PrivateCreditLoan';
 import InfrastructureAsset from './InfrastructureAsset';
+import ApprovalPolicy from './ApprovalPolicy';
+import ApprovalRequest from './ApprovalRequest';
+import RevokedToken from './RevokedToken';
+import SsoOneTimeToken from './SsoOneTimeToken';
+import SubscriptionApplication from './SubscriptionApplication';
+import SubscriptionSignature from './SubscriptionSignature';
+import InvestorNoticeContact from './InvestorNoticeContact';
+import InvestorBankAccount from './InvestorBankAccount';
+import WireChangeRequest from './WireChangeRequest';
+import FundBankProfile from './FundBankProfile';
+import PaymentBatch from './PaymentBatch';
+import PaymentInstruction from './PaymentInstruction';
+import BankStatementMapping from './BankStatementMapping';
+import BankStatement from './BankStatement';
+import BankStatementLine from './BankStatementLine';
+import BankLineApplication from './BankLineApplication';
+import ExternalAccountMapping from './ExternalAccountMapping';
+import AccountingExportRun, { AccountingExportRunEntry } from './AccountingExportRun';
 
 // These models export an init function instead of initializing on import.
 initCreditFacility(sequelize);
@@ -110,8 +130,29 @@ const models = {
   SubscriptionRedemption,
   InvestorHighWaterMark,
   FXRate,
+  FXFeedRun,
+  FXRevaluationRun,
   PrivateCreditLoan,
   InfrastructureAsset,
+  ApprovalPolicy,
+  ApprovalRequest,
+  RevokedToken,
+  SsoOneTimeToken,
+  SubscriptionApplication,
+  SubscriptionSignature,
+  InvestorNoticeContact,
+  InvestorBankAccount,
+  WireChangeRequest,
+  FundBankProfile,
+  PaymentBatch,
+  PaymentInstruction,
+  BankStatementMapping,
+  BankStatement,
+  BankStatementLine,
+  BankLineApplication,
+  ExternalAccountMapping,
+  AccountingExportRun,
+  AccountingExportRunEntry,
 };
 
 // Initialize associations
@@ -196,8 +237,29 @@ export {
   SubscriptionRedemption,
   InvestorHighWaterMark,
   FXRate,
+  FXFeedRun,
+  FXRevaluationRun,
   PrivateCreditLoan,
   InfrastructureAsset,
+  ApprovalPolicy,
+  ApprovalRequest,
+  RevokedToken,
+  SsoOneTimeToken,
+  SubscriptionApplication,
+  SubscriptionSignature,
+  InvestorNoticeContact,
+  InvestorBankAccount,
+  WireChangeRequest,
+  FundBankProfile,
+  PaymentBatch,
+  PaymentInstruction,
+  BankStatementMapping,
+  BankStatement,
+  BankStatementLine,
+  BankLineApplication,
+  ExternalAccountMapping,
+  AccountingExportRun,
+  AccountingExportRunEntry,
 };
 
 export default models;

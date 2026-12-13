@@ -47,18 +47,42 @@ const PASSWORD_RESET_MESSAGE =
 const hashBackupCode = (code: string): string =>
   crypto.createHash('sha256').update(code).digest('hex');
 
+/** Open by default outside production (local development and tests); closed in production. */
+export const isPublicRegistrationAllowed = (): boolean => {
+  const flag = process.env.ALLOW_PUBLIC_REGISTRATION;
+  if (flag !== undefined && flag !== '') return flag === 'true';
+  return process.env.NODE_ENV !== 'production';
+};
+
 export class AuthService {
-  async register(data: {
-    email: string;
-    password: string;
-    firstName: string;
-    lastName: string;
-    role?: string;
-  }): Promise<PublicUser> {
+  /**
+   * Creates a user account.
+   * - An authenticated admin may create any role (staff provisioning).
+   * - Anonymous self-registration is off in production unless ALLOW_PUBLIC_REGISTRATION=true,
+   *   because a self-registered account can read GP data and act as a second approver.
+   */
+  async register(
+    data: {
+      email: string;
+      password: string;
+      firstName: string;
+      lastName: string;
+      role?: string;
+    },
+    actor?: { id: number; role: string } | null,
+  ): Promise<PublicUser> {
     try {
       const role = data.role || 'viewer';
-      if (!['manager', 'analyst', 'viewer'].includes(role)) {
-        throw new AppError('Self-registration is not allowed for this role', 403);
+      const byAdmin = actor?.role === 'admin';
+      if (!byAdmin) {
+        if (!isPublicRegistrationAllowed()) {
+          throw new AppError('Self-registration is disabled. Ask an administrator to create your account.', 403);
+        }
+        if (!['manager', 'analyst', 'viewer'].includes(role)) {
+          throw new AppError('Self-registration is not allowed for this role', 403);
+        }
+      } else if (!['admin', 'manager', 'analyst', 'viewer'].includes(role)) {
+        throw new AppError('Unknown role', 400);
       }
 
       // Check if user already exists
@@ -73,10 +97,10 @@ export class AuthService {
         password: data.password,
         firstName: data.firstName,
         lastName: data.lastName,
-        role: role as 'manager' | 'analyst' | 'viewer',
+        role: role as 'admin' | 'manager' | 'analyst' | 'viewer',
       });
 
-      logger.info(`New user registered: ${user.email}`);
+      logger.info(`New user registered: ${user.email} (role ${role}, ${byAdmin ? `by admin ${actor?.id}` : 'self-registered'})`);
       return toPublicUser(user);
     } catch (error) {
       logger.error('Registration error:', error);

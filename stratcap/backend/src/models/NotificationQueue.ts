@@ -1,11 +1,27 @@
 import { DataTypes, Model, Optional, Op } from 'sequelize';
 import sequelize from '../db/database';
 
+/**
+ * Outbox states. pending: waiting for a worker; processing: claimed (locked_at/locked_by);
+ * failed: last attempt failed, retried at next_attempt_at (no next_attempt_at = terminal, legacy);
+ * dead_letter: gave up after max attempts; sent; cancelled.
+ */
+export const NOTIFICATION_QUEUE_STATUSES = ['pending', 'processing', 'sent', 'failed', 'cancelled', 'dead_letter'] as const;
+export type NotificationQueueStatus = (typeof NOTIFICATION_QUEUE_STATUSES)[number];
+
+export interface NotificationAttachmentRef {
+  storageDriver: 'local' | 's3';
+  storageKey: string;
+  filename: string;
+  contentType: string;
+  size?: number;
+}
+
 export interface NotificationQueueAttributes {
   id: number;
   type: 'email' | 'sms' | 'push' | 'in_app' | 'webhook';
   priority: 'low' | 'medium' | 'high' | 'urgent';
-  status: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
+  status: NotificationQueueStatus;
   recipientId: number;
   recipientType: 'user' | 'investor' | 'group';
   subject?: string;
@@ -27,6 +43,12 @@ export interface NotificationQueueAttributes {
   failureReason?: string;
   retryCount: number;
   maxRetries: number;
+  nextAttemptAt?: Date | null;
+  lockedAt?: Date | null;
+  lockedBy?: string | null;
+  dedupeKey?: string | null;
+  htmlMessage?: string | null;
+  attachments?: NotificationAttachmentRef[];
   createdBy: number;
   createdAt: Date;
   updatedAt: Date;
@@ -38,7 +60,7 @@ class NotificationQueue extends Model<NotificationQueueAttributes, NotificationQ
   public id!: number;
   public type!: 'email' | 'sms' | 'push' | 'in_app' | 'webhook';
   public priority!: 'low' | 'medium' | 'high' | 'urgent';
-  public status!: 'pending' | 'processing' | 'sent' | 'failed' | 'cancelled';
+  public status!: NotificationQueueStatus;
   public recipientId!: number;
   public recipientType!: 'user' | 'investor' | 'group';
   public subject?: string;
@@ -60,6 +82,12 @@ class NotificationQueue extends Model<NotificationQueueAttributes, NotificationQ
   public failureReason?: string;
   public retryCount!: number;
   public maxRetries!: number;
+  public nextAttemptAt?: Date | null;
+  public lockedAt?: Date | null;
+  public lockedBy?: string | null;
+  public dedupeKey?: string | null;
+  public htmlMessage?: string | null;
+  public attachments?: NotificationAttachmentRef[];
   public createdBy!: number;
   public createdAt!: Date;
   public updatedAt!: Date;
@@ -76,6 +104,8 @@ class NotificationQueue extends Model<NotificationQueueAttributes, NotificationQ
     this.failedAt = new Date();
     this.failureReason = reason;
     this.retryCount += 1;
+    this.lockedAt = null;
+    this.lockedBy = null;
     await this.save();
   }
 
@@ -146,10 +176,13 @@ class NotificationQueue extends Model<NotificationQueueAttributes, NotificationQ
       entityId?: number;
       scheduledAt?: Date;
       metadata?: Record<string, any>;
+      /** Caller sends it right away: create it leased ('processing') so the outbox worker skips it. */
+      inlineSend?: boolean;
     } = {}
   ): Promise<NotificationQueue> {
     return this.create({
       type: 'email',
+      ...(options.inlineSend ? { status: 'processing' as const, lockedAt: new Date(), lockedBy: 'inline' } : {}),
       priority: options.priority || 'medium',
       recipientId,
       recipientType,
@@ -322,11 +355,11 @@ NotificationQueue.init(
       },
     },
     status: {
-      type: DataTypes.ENUM('pending', 'processing', 'sent', 'failed', 'cancelled'),
+      type: DataTypes.ENUM(...NOTIFICATION_QUEUE_STATUSES),
       allowNull: false,
       defaultValue: 'pending',
       validate: {
-        isIn: [['pending', 'processing', 'sent', 'failed', 'cancelled']],
+        isIn: [[...NOTIFICATION_QUEUE_STATUSES]],
       },
     },
     recipientId: {
@@ -357,10 +390,7 @@ NotificationQueue.init(
         notEmpty: true,
       },
     },
-    templateId: {
-      type: DataTypes.STRING,
-      allowNull: true,
-    },
+    templateId: { type: DataTypes.STRING, allowNull: true },
     templateData: {
       type: DataTypes.JSONB,
       allowNull: true,
@@ -387,30 +417,12 @@ NotificationQueue.init(
       allowNull: true,
       defaultValue: {},
     },
-    entityType: {
-      type: DataTypes.STRING,
-      allowNull: true,
-    },
-    entityId: {
-      type: DataTypes.INTEGER,
-      allowNull: true,
-    },
-    scheduledAt: {
-      type: DataTypes.DATE,
-      allowNull: true,
-    },
-    sentAt: {
-      type: DataTypes.DATE,
-      allowNull: true,
-    },
-    failedAt: {
-      type: DataTypes.DATE,
-      allowNull: true,
-    },
-    failureReason: {
-      type: DataTypes.TEXT,
-      allowNull: true,
-    },
+    entityType: { type: DataTypes.STRING, allowNull: true },
+    entityId: { type: DataTypes.INTEGER, allowNull: true },
+    scheduledAt: { type: DataTypes.DATE, allowNull: true },
+    sentAt: { type: DataTypes.DATE, allowNull: true },
+    failedAt: { type: DataTypes.DATE, allowNull: true },
+    failureReason: { type: DataTypes.TEXT, allowNull: true },
     retryCount: {
       type: DataTypes.INTEGER,
       allowNull: false,
@@ -428,6 +440,12 @@ NotificationQueue.init(
         max: 10,
       },
     },
+    nextAttemptAt: { type: DataTypes.DATE, allowNull: true },
+    lockedAt: { type: DataTypes.DATE, allowNull: true },
+    lockedBy: { type: DataTypes.STRING(128), allowNull: true },
+    dedupeKey: { type: DataTypes.STRING(255), allowNull: true },
+    htmlMessage: { type: DataTypes.TEXT, allowNull: true },
+    attachments: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] },
     createdBy: {
       type: DataTypes.INTEGER,
       allowNull: false,
@@ -453,32 +471,22 @@ NotificationQueue.init(
     tableName: 'NotificationQueue',
     timestamps: true,
     indexes: [
+      { fields: ['status'] },
+      { fields: ['priority'] },
+      { fields: ['type'] },
+      { fields: ['recipient_id', 'recipient_type'] },
+      { fields: ['scheduled_at'] },
+      { fields: ['created_at'] },
+      { fields: ['entity_type', 'entity_id'] },
+      { fields: ['status', 'scheduled_at'] },
+      { fields: ['status', 'priority', 'created_at'] },
+      { name: 'notification_queue_status_next_attempt_at', fields: ['status', 'next_attempt_at'] },
       {
-        fields: ['status'],
-      },
-      {
-        fields: ['priority'],
-      },
-      {
-        fields: ['type'],
-      },
-      {
-        fields: ['recipient_id', 'recipient_type'],
-      },
-      {
-        fields: ['scheduled_at'],
-      },
-      {
-        fields: ['created_at'],
-      },
-      {
-        fields: ['entity_type', 'entity_id'],
-      },
-      {
-        fields: ['status', 'scheduled_at'],
-      },
-      {
-        fields: ['status', 'priority', 'created_at'],
+        // One live outbox row per notice per recipient; cancelled rows do not block a re-send.
+        name: 'notification_queue_dedupe_key_active',
+        unique: true,
+        fields: ['dedupe_key'],
+        where: { dedupe_key: { [Op.ne]: null }, status: { [Op.ne]: 'cancelled' } },
       },
     ],
   }

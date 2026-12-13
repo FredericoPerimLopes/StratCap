@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Alert,
@@ -16,11 +17,20 @@ import {
   TableHead,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import { Add as AddIcon, MailOutline as DispatchIcon, Assessment as ReportIcon } from '@mui/icons-material';
 import { fundAPI, reportAPI } from '../../services/api';
 import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { RootState } from '../../store/store';
+import {
+  DELIVERY_STATE_COLOR,
+  DELIVERY_STATE_LABEL,
+  deliveryStateOf,
+  isInFlight,
+  notificationsAPI,
+} from '../../services/notificationsApi';
 
 const label = (value: string) => value.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -34,17 +44,25 @@ const ReportsList: React.FC = () => {
   const [dispatchStatus, setDispatchStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+  const isAdmin = useSelector((state: RootState) => state.auth.user?.role) === 'admin';
+
+  // Dispatch history is staff-only; a 403 here must not hide the rest of the page.
+  const loadHistory = useCallback(async () => {
+    try {
+      const historyRes = await reportAPI.getDispatchHistory({ limit: 25 });
+      setDispatchHistory(asList(historyRes.data));
+    } catch {
+      setDispatchHistory([]);
+    }
+  }, []);
 
   const loadReports = async () => {
     try {
-      const [dashRes, fundRes, historyRes] = await Promise.all([
-        reportAPI.getDashboard(),
-        fundAPI.getAll({ limit: 100 }),
-        reportAPI.getDispatchHistory({ limit: 25 }),
-      ]);
+      const [dashRes, fundRes] = await Promise.all([reportAPI.getDashboard(), fundAPI.getAll({ limit: 100 })]);
       setDashboard(asRecord(dashRes.data) || {});
       setFunds(asList(fundRes.data));
-      setDispatchHistory(asList(historyRes.data));
+      await loadHistory();
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load reporting data'));
     } finally {
@@ -56,6 +74,27 @@ const ReportsList: React.FC = () => {
     loadReports();
   }, []);
 
+  // Delivery happens in the background worker: refresh while anything is still on its way.
+  const hasInFlight = dispatchHistory.some((item) => isInFlight(item));
+  useEffect(() => {
+    if (!hasInFlight) return undefined;
+    const timer = setInterval(loadHistory, 5000);
+    return () => clearInterval(timer);
+  }, [hasInFlight, loadHistory]);
+
+  const handleRetry = async (id: number) => {
+    setRetryingId(id);
+    setError(null);
+    try {
+      await notificationsAPI.retry(id);
+      await loadHistory();
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to retry notification'));
+    } finally {
+      setRetryingId(null);
+    }
+  };
+
   const handleDispatchK1 = async (fund: any) => {
     setDispatchingFundId(fund.id);
     setError(null);
@@ -63,10 +102,11 @@ const ReportsList: React.FC = () => {
     try {
       const res = await reportAPI.dispatchFundK1(fund.id, taxYear);
       const data = asRecord<any>(res.data);
+      const alreadyQueued = data?.alreadyQueued ? `, ${data.alreadyQueued} already queued or sent` : '';
       setDispatchStatus(
-        `${fund.code} K-1 (${taxYear}): dispatched ${data?.dispatched ?? 0}, skipped ${data?.skipped ?? 0}, failed ${data?.failed ?? 0}.`
+        `${fund.code} K-1 (${taxYear}): queued ${data?.queued ?? data?.dispatched ?? 0} for delivery${alreadyQueued}, skipped ${data?.skipped ?? 0}, failed ${data?.failed ?? 0}. Emails are sent in the background; see Dispatch History.`
       );
-      await loadReports();
+      await loadHistory();
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to dispatch K-1 packages'));
     } finally {
@@ -178,7 +218,7 @@ const ReportsList: React.FC = () => {
                             disabled={dispatchingFundId === fund.id}
                             onClick={() => handleDispatchK1(fund)}
                           >
-                            {dispatchingFundId === fund.id ? 'Sending…' : 'Dispatch K-1s'}
+                            {dispatchingFundId === fund.id ? 'Queuing…' : 'Dispatch K-1s'}
                           </Button>
                         </Stack>
                       </TableCell>
@@ -256,29 +296,52 @@ const ReportsList: React.FC = () => {
               <Table size="small">
                 <TableHead>
                   <TableRow>
-                    <TableCell>Sent At</TableCell>
+                    <TableCell>Sent / Queued</TableCell>
                     <TableCell>Type</TableCell>
                     <TableCell>Recipient</TableCell>
                     <TableCell>Subject</TableCell>
                     <TableCell>Status</TableCell>
+                    <TableCell align="right">Attempts</TableCell>
+                    {isAdmin && <TableCell align="right" />}
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {dispatchHistory.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>{formatDateShort(item.sentAt || item.createdAt)}</TableCell>
-                      <TableCell>{label(String(item.entityType || item.type || 'email'))}</TableCell>
-                      <TableCell>{item.channel?.email || `ID #${item.recipientId}`}</TableCell>
-                      <TableCell>{item.subject || '—'}</TableCell>
-                      <TableCell>
-                        <Chip
-                          size="small"
-                          label={item.status}
-                          color={item.status === 'sent' ? 'success' : item.status === 'failed' ? 'error' : 'default'}
-                        />
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {dispatchHistory.map((item) => {
+                    const state = deliveryStateOf(item);
+                    const canRetry = state === 'failed' || state === 'dead_letter';
+                    const detail = item.lastError || item.failureReason;
+                    return (
+                      <TableRow key={item.id}>
+                        <TableCell>{formatDateShort(item.sentAt || item.createdAt)}</TableCell>
+                        <TableCell>{label(String(item.entityType || item.type || 'email'))}</TableCell>
+                        <TableCell>{item.channel?.email || `ID #${item.recipientId}`}</TableCell>
+                        <TableCell>{item.subject || '—'}</TableCell>
+                        <TableCell>
+                          <Tooltip
+                            title={
+                              detail
+                                ? `${detail}${state === 'retrying' && item.nextAttemptAt ? ` (next attempt ${new Date(item.nextAttemptAt).toLocaleString()})` : ''}`
+                                : ''
+                            }
+                          >
+                            <Chip size="small" label={DELIVERY_STATE_LABEL[state] || state} color={DELIVERY_STATE_COLOR[state] || 'default'} />
+                          </Tooltip>
+                        </TableCell>
+                        <TableCell align="right">
+                          {item.attempts !== undefined ? `${item.attempts}${item.maxAttempts ? ` / ${item.maxAttempts}` : ''}` : '—'}
+                        </TableCell>
+                        {isAdmin && (
+                          <TableCell align="right">
+                            {canRetry && (
+                              <Button size="small" disabled={retryingId === item.id} onClick={() => handleRetry(item.id)}>
+                                {retryingId === item.id ? 'Retrying…' : 'Retry'}
+                              </Button>
+                            )}
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </TableContainer>

@@ -1,7 +1,17 @@
 import { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
 import authService, { toPublicUser } from '../services/authService';
-import { AuthRequest } from '../middleware/auth';
+import { AuthRequest, generateToken, generateRefreshToken } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { config } from '../config/config';
+import { User } from '../models';
+import {
+  assertTokenUsable,
+  revokeAllForUser,
+  revokeToken,
+  RevocableClaims,
+} from '../services/TokenRevocationService';
+import logger from '../utils/logger';
 
 const ACCESS_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days
 const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -27,10 +37,34 @@ const setAuthCookies = (res: Response, token: string, refreshToken: string): voi
   res.cookie('refreshToken', refreshToken, { ...base, maxAge: REFRESH_COOKIE_MAX_AGE });
 };
 
+/** Claims of a correctly signed, unexpired token, or null for anything else. */
+const verifiedClaims = (token: unknown, secret: string): RevocableClaims | null => {
+  if (typeof token !== 'string' || !token) return null;
+  try {
+    const claims = jwt.verify(token, secret);
+    return typeof claims === 'object' ? (claims as RevocableClaims) : null;
+  } catch {
+    return null;
+  }
+};
+
+const presentedAccessToken = (req: Request): string | undefined => {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) return header.slice(7);
+  return req.cookies?.jwt;
+};
+
+const clearAuthCookies = (res: Response): void => {
+  // Clearing must use the same attributes the cookies were set with.
+  res.clearCookie('jwt', authCookieBase());
+  res.clearCookie('refreshToken', authCookieBase());
+};
+
 export class AuthController {
   async register(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const user = await authService.register(req.body);
+      const caller = (req as Request & { user?: { id: number; role: string } }).user;
+      const user = await authService.register(req.body, caller ? { id: Number(caller.id), role: caller.role } : null);
       
       res.status(201).json({
         success: true,
@@ -62,11 +96,18 @@ export class AuthController {
     }
   }
 
-  async logout(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  async logout(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      // Clearing must use the same attributes the cookies were set with.
-      res.clearCookie('jwt', authCookieBase());
-      res.clearCookie('refreshToken', authCookieBase());
+      // Revokes whatever valid tokens the caller presents; unsigned or expired ones need nothing.
+      const access = verifiedClaims(presentedAccessToken(req), config.jwt.secret);
+      if (access && access.type !== 'refresh') await revokeToken(access, 'access');
+      const refresh = verifiedClaims(
+        req.body?.refreshToken || req.cookies?.refreshToken,
+        config.jwt.refreshSecret
+      );
+      if (refresh && refresh.type === 'refresh') await revokeToken(refresh, 'refresh');
+
+      clearAuthCookies(res);
 
       res.status(200).json({
         success: true,
@@ -86,6 +127,16 @@ export class AuthController {
         throw new AppError('Refresh token required', 400);
       }
 
+      const claims = verifiedClaims(refreshToken, config.jwt.refreshSecret);
+      if (!claims || claims.type !== 'refresh') {
+        throw new AppError('Invalid refresh token', 401);
+      }
+      const owner = await User.findByPk(claims.id);
+      if (!owner) {
+        throw new AppError('Invalid refresh token', 401);
+      }
+      await assertTokenUsable(claims, owner);
+
       const result = await authService.refreshToken(refreshToken);
 
       setAuthCookies(res, result.token, result.refreshToken);
@@ -97,6 +148,47 @@ export class AuthController {
           token: result.token,
           refreshToken: result.refreshToken,
         },
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** Signs the caller out everywhere: every token issued to them so far stops working. */
+  async logoutAll(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      if (!req.user) {
+        throw new AppError('User not authenticated', 401);
+      }
+      await revokeAllForUser(req.user.id);
+      logger.info(`All sessions revoked by user ${req.user.id}`);
+      clearAuthCookies(res);
+
+      res.status(200).json({
+        success: true,
+        message: 'All sessions have been signed out',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** Admin: revoke every token of another user (e.g. a lost laptop or an offboarded employee). */
+  async revokeUserSessions(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const userId = Number(req.params.id);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        throw new AppError('Invalid user id', 400);
+      }
+      const found = await revokeAllForUser(userId);
+      if (!found) {
+        throw new AppError('User not found', 404);
+      }
+      logger.info(`Admin ${req.user?.id} revoked all sessions of user ${userId}`);
+
+      res.status(200).json({
+        success: true,
+        message: 'All sessions of the user have been revoked',
       });
     } catch (error) {
       next(error);
@@ -149,9 +241,20 @@ export class AuthController {
       const { currentPassword, newPassword } = req.body;
       await authService.changePassword(parseInt(req.userId!), currentPassword, newPassword);
 
+      // The password change revoked every earlier token, including this one; hand the caller a
+      // fresh pair so only the other sessions are signed out.
+      const user = await User.findByPk(parseInt(req.userId!));
+      if (!user) {
+        throw new AppError('User not found', 404);
+      }
+      const token = generateToken(user);
+      const refreshToken = generateRefreshToken(user);
+      setAuthCookies(res, token, refreshToken);
+
       res.status(200).json({
         success: true,
         message: 'Password changed successfully',
+        data: { token, refreshToken },
       });
     } catch (error) {
       next(error);

@@ -90,7 +90,7 @@ router.get(
 
 /**
  * @route   POST /api/documents/upload
- * @desc    Upload a new document
+ * @desc    Upload a new document (size-capped; type checked by magic bytes, not the client MIME)
  * @access  Private
  */
 router.post(
@@ -204,6 +204,19 @@ router.get(
   [param('documentId').isUUID()],
   handleExpressValidator,
   documentController.downloadDocument
+);
+
+/**
+ * @route   GET /api/documents/:documentId/download-url
+ * @desc    Short-lived signed download URL (same access rule as /download)
+ * @access  Private
+ */
+router.get(
+  '/:documentId/download-url',
+  auth,
+  [param('documentId').isUUID()],
+  handleExpressValidator,
+  documentController.getDownloadUrl
 );
 
 /**

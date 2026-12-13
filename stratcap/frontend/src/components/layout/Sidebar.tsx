@@ -49,10 +49,15 @@ import {
   AccountBox as LpPortalIcon,
   RequestQuote as PrivateCreditIcon,
   Factory as InfrastructureIcon,
-  CurrencyExchange as FxIcon
+  CurrencyExchange as FxIcon,
+  VerifiedUser as GovernanceIcon,
+  Savings as TreasuryIcon,
+  Payments as BankingIcon,
+  HowToReg as SubscriptionsIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
+import { isInvestorUser, User as AuthUser } from '../../store/slices/authSlice';
 import { toggleSidebar } from '../../store/slices/uiSlice';
 
 const drawerWidth = 280;
@@ -63,6 +68,8 @@ interface NavigationItem {
   href?: string;
   icon: React.ComponentType<any>;
   children?: { name: string; href: string; icon?: React.ComponentType<any> }[];
+  /** Only shown to these user roles (all roles when omitted). */
+  roles?: string[];
 }
 
 const navigation: NavigationItem[] = [
@@ -82,6 +89,7 @@ const navigation: NavigationItem[] = [
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
   { name: 'LP Portal', href: '/lp-portal', icon: LpPortalIcon },
+  { name: 'Subscriptions', href: '/subscriptions', icon: SubscriptionsIcon, roles: ['admin', 'manager', 'analyst'] },
   { name: 'Commitments', href: '/commitments', icon: CommitmentsIcon },
   { name: 'Transactions', href: '/transactions', icon: TransactionsIcon },
   { name: 'Capital Activities', href: '/capital-activities', icon: CapitalActivitiesIcon },
@@ -101,6 +109,9 @@ const navigation: NavigationItem[] = [
   },
   { name: 'Documents', href: '/documents', icon: DocumentsIcon },
   { name: 'Reports', href: '/reports', icon: ReportsIcon },
+  { name: 'Governance', href: '/governance', icon: GovernanceIcon, roles: ['admin', 'manager', 'analyst'] },
+  { name: 'Treasury', href: '/treasury', icon: TreasuryIcon, roles: ['admin', 'manager', 'analyst'] },
+  { name: 'Banking & Payments', href: '/banking', icon: BankingIcon, roles: ['admin', 'manager', 'analyst'] },
   { 
     name: 'Configuration', 
     icon: ConfigIcon,
@@ -119,6 +130,10 @@ export const Sidebar: React.FC = () => {
   const navigate = useNavigate();
   const { sidebarOpen } = useSelector((state: RootState) => state.ui);
   const { user } = useSelector((state: RootState) => state.auth);
+  // Investor logins only reach their own portal; every other area is GP-facing and refused by the API.
+  const visibleNavigation = isInvestorUser(user as AuthUser | null)
+    ? navigation.filter((item) => item.href === '/lp-portal')
+    : navigation.filter((item) => !item.roles || (user?.role && item.roles.includes(user.role)));
 
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set(['Fund Management']));
 
@@ -363,7 +378,7 @@ export const Sidebar: React.FC = () => {
       {/* Navigation */}
       <Box sx={{ flexGrow: 1, py: 1 }}>
         <List sx={{ px: 0 }}>
-          {navigation.map(renderNavigationItem)}
+          {visibleNavigation.map(renderNavigationItem)}
         </List>
       </Box>
 

@@ -1,9 +1,11 @@
 import { Decimal } from 'decimal.js';
+import type { Transaction as SequelizeTransaction } from 'sequelize';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
+import { AppError } from '../middleware/errorHandler';
 
 export interface AllocationSummary {
   totalAllocated: string;
@@ -210,9 +212,10 @@ class AllocationService {
     allocationId: number,
     paidAmount: string,
     paidDate: Date,
-    notes?: string
+    notes?: string,
+    transaction?: SequelizeTransaction
   ): Promise<void> {
-    const allocation = await CapitalAllocation.findByPk(allocationId);
+    const allocation = await CapitalAllocation.findByPk(allocationId, transaction ? { transaction, lock: transaction.LOCK.UPDATE } : undefined);
     if (!allocation) {
       throw new Error('Capital allocation not found');
     }
@@ -226,20 +229,28 @@ class AllocationService {
       throw new Error('Paid amount cannot exceed allocation amount');
     }
 
-    let status: 'paid' | 'partial' = 'paid';
-    if (paidAmountDecimal.lessThan(allocationAmountDecimal)) {
-      status = 'partial';
+    if (paidAmountDecimal.isNegative()) {
+      throw new Error('Paid amount cannot be negative');
+    }
+
+    // The status enum has no 'partial': a partly paid allocation keeps its open status (a reduced
+    // payment on a fully paid one reopens it as notified); paidAmount carries the partial amount.
+    let status = allocation.status;
+    if (paidAmountDecimal.greaterThanOrEqualTo(allocationAmountDecimal)) {
+      status = 'paid';
+    } else if (status === 'paid') {
+      status = 'notified';
     }
 
     await allocation.update({
       paidAmount: paidAmount,
       paidDate: paidDate,
-      status: status as any, // TypeScript workaround for enum
+      status,
       notes: notes || allocation.notes,
-    });
+    }, { transaction });
 
     // Update commitment capital called balance
-    const commitment = await Commitment.findByPk(allocation.commitmentId);
+    const commitment = await Commitment.findByPk(allocation.commitmentId, transaction ? { transaction, lock: transaction.LOCK.UPDATE } : undefined);
     if (commitment) {
       const currentCapitalCalled = new Decimal(commitment.capitalCalled);
       const newCapitalCalled = currentCapitalCalled.add(paidAmountDecimal.minus(previouslyPaid));
@@ -250,7 +261,7 @@ class AllocationService {
         capitalCalled: newCapitalCalled.toString(),
         unfundedCommitment: newUnfundedCommitment.toString(),
         lastUpdated: new Date(),
-      });
+      }, { transaction });
     }
   }
 
@@ -265,6 +276,11 @@ class AllocationService {
     const allocation = await DistributionAllocation.findByPk(allocationId);
     if (!allocation) {
       throw new Error('Distribution allocation not found');
+    }
+    // Only an approved allocation can be paid: a pending one belongs to an unapproved distribution
+    // (maker-checker), and repeating the call on a paid one would add its return of capital twice.
+    if (allocation.status !== 'approved') {
+      throw new AppError(`Only approved distribution allocations can be marked paid (this one is ${allocation.status})`, 409);
     }
 
     await allocation.update({

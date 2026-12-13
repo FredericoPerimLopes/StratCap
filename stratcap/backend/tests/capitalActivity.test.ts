@@ -27,6 +27,8 @@ jest.mock('../src/services/CapitalCallService');
 jest.mock('../src/services/DistributionService');
 jest.mock('../src/services/AllocationService');
 jest.mock('../src/services/NotificationService');
+// Maker-checker gate (policy off by default) has its own suite in tests/p6Governance.test.ts.
+jest.mock('../src/services/governance/gate', () => ({ holdForApproval: jest.fn(async () => false) }));
 
 type MockedModel = Record<string, jest.Mock>;
 const MockedCapitalActivity = CapitalActivity as unknown as MockedModel;
@@ -322,6 +324,22 @@ describe('CapitalActivityController', () => {
       const res = makeRes();
       await controller.updateCapitalActivity(makeReq({ params: { id: '1' }, body: { status: 'draft' } }), res);
       expect(statusOf(res)).toBe(400);
+    });
+
+    it('refuses status, approval and governance fields so an edit cannot bypass maker-checker', async () => {
+      for (const body of [
+        { status: 'approved' },
+        { approvedBy: 4, approvedAt: '2026-12-12' },
+        { description: 'ok', metadata: { governance: { approvalRequestId: 999, approverIds: [4] } } },
+        { eventType: 'distribution' },
+      ]) {
+        const activity = activityRecord();
+        MockedCapitalActivity.findByPk.mockResolvedValue(activity);
+        const res = makeRes();
+        await controller.updateCapitalActivity(makeReq({ params: { id: '1' }, body }), res);
+        expect(statusOf(res)).toBe(400);
+        expect(activity.update).not.toHaveBeenCalled();
+      }
     });
   });
 });

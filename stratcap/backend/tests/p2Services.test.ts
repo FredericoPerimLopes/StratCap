@@ -6,6 +6,7 @@ import { xirr, DatedCashFlow } from '../src/services/PerformanceAnalyticsService
 import { toDecimalRate } from '../src/services/PreferredReturnService';
 import { computeInvestmentMarks } from '../src/controllers/InvestmentController';
 import DocumentService, { Document } from '../src/services/DocumentService';
+import { defaultLocalRoot, resetStorageForTests } from '../src/services/storage';
 import DocumentModel from '../src/models/Document';
 import User from '../src/models/User';
 
@@ -137,7 +138,7 @@ describe('computeInvestmentMarks', () => {
 });
 
 describe('DocumentService', () => {
-  const ENV_KEYS = ['DOCUMENT_STORAGE_PATH', 'UPLOAD_DIR', 'DOCUMENT_STORAGE_PROVIDER'] as const;
+  const ENV_KEYS = ['UPLOAD_DIR', 'STORAGE_DRIVER'] as const;
   const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
   let storageRoot: string;
   let table: Map<string, any>;
@@ -152,9 +153,10 @@ describe('DocumentService', () => {
   beforeEach(() => {
     for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
     storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stratcap-doc-test-'));
-    process.env.DOCUMENT_STORAGE_PATH = storageRoot;
-    delete process.env.UPLOAD_DIR;
-    delete process.env.DOCUMENT_STORAGE_PROVIDER;
+    // P6: documents go through the storage layer; the local driver's root is UPLOAD_DIR.
+    process.env.UPLOAD_DIR = storageRoot;
+    delete process.env.STORAGE_DRIVER;
+    resetStorageForTests();
 
     table = new Map();
     jest.spyOn(DocumentModel, 'findByPk').mockImplementation((async (id: string) => table.get(id) ?? null) as any);
@@ -172,6 +174,7 @@ describe('DocumentService', () => {
       if (savedEnv[key] === undefined) delete process.env[key];
       else process.env[key] = savedEnv[key];
     }
+    resetStorageForTests();
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });
 
@@ -262,7 +265,7 @@ describe('DocumentService', () => {
     expect(await service.loadDocumentMetadata('missing')).toBeNull();
   });
 
-  it('uploads to DOCUMENT_STORAGE_PATH and downloads the same bytes', async () => {
+  it('uploads to the local storage driver under UPLOAD_DIR and downloads the same bytes', async () => {
     const service = new DocumentService();
     const content = Buffer.from('%PDF-1.4 capital call notice');
 
@@ -279,9 +282,10 @@ describe('DocumentService', () => {
     expect(doc.status).toBe('approved');
     expect(doc.mimeType).toBe('application/pdf');
     expect(doc.size).toBe(content.length);
-    expect(path.dirname(doc.storagePath)).toBe(storageRoot);
-    expect(doc.storagePath).toBe(path.join(storageRoot, `${doc.id}.pdf`));
-    expect(fs.readFileSync(doc.storagePath).equals(content)).toBe(true);
+    expect(doc.storageDriver).toBe('local');
+    expect(doc.storageKey).toMatch(/^documents\/\d{4}\/\d{2}\/[0-9a-f-]{36}\.pdf$/);
+    expect(doc.storagePath).toBe(`local:${doc.storageKey}`);
+    expect(fs.readFileSync(path.join(storageRoot, doc.storageKey!)).equals(content)).toBe(true);
     expect(table.has(doc.id)).toBe(true);
 
     const { content: downloaded, document } = await service.downloadDocument(doc.id, 7);
@@ -289,9 +293,7 @@ describe('DocumentService', () => {
     expect(document.checksum).toBe(doc.checksum);
   });
 
-  it('stores under $UPLOAD_DIR/documents when DOCUMENT_STORAGE_PATH is unset', async () => {
-    delete process.env.DOCUMENT_STORAGE_PATH;
-    process.env.UPLOAD_DIR = storageRoot;
+  it('stores text files under $UPLOAD_DIR/documents', async () => {
     const service = new DocumentService();
 
     const doc = await service.uploadDocument({
@@ -302,21 +304,20 @@ describe('DocumentService', () => {
       entityId: 9,
       uploadedBy: 7,
     });
-    expect(path.dirname(doc.storagePath)).toBe(path.join(storageRoot, 'documents'));
-    expect(fs.existsSync(doc.storagePath)).toBe(true);
+    expect(doc.mimeType).toBe('text/plain');
+    expect(fs.existsSync(path.join(storageRoot, doc.storageKey!))).toBe(true);
+    expect(path.join(storageRoot, doc.storageKey!).startsWith(path.join(storageRoot, 'documents'))).toBe(true);
   });
 
   it('defaults to a directory under os.tmpdir(), never the source tree', () => {
-    delete process.env.DOCUMENT_STORAGE_PATH;
     delete process.env.UPLOAD_DIR;
-    const service = new DocumentService() as any;
-    expect(service.STORAGE_PATH).toBe(path.join(os.tmpdir(), 'stratcap-documents'));
+    expect(defaultLocalRoot()).toBe(path.join(os.tmpdir(), 'stratcap-uploads'));
   });
 
   it('starts an approval workflow when approval is required', async () => {
     const service = new DocumentService();
     const doc = await service.uploadDocument({
-      file: Buffer.from('agreement'),
+      file: Buffer.from('%PDF-1.7 agreement'),
       name: 'side-letter.pdf',
       category: 'legal',
       entityType: 'investor',
@@ -339,13 +340,27 @@ describe('DocumentService', () => {
         entityId: 1,
         uploadedBy: 7,
       })
-    ).rejects.toThrow('Unsupported file type: application/octet-stream');
+    ).rejects.toThrow('Unsupported file type .exe');
+  });
+
+  it('rejects a file whose bytes are not what its extension claims', async () => {
+    const service = new DocumentService();
+    await expect(
+      service.uploadDocument({
+        file: Buffer.from('MZ\x90\x00 not really a pdf'),
+        name: 'statement.pdf',
+        category: 'financial',
+        entityType: 'fund',
+        entityId: 1,
+        uploadedBy: 7,
+      })
+    ).rejects.toThrow('File content does not match its .pdf extension');
   });
 
   it('denies downloads of restricted documents to non-managers', async () => {
     const service = new DocumentService();
     const doc = await service.uploadDocument({
-      file: Buffer.from('restricted'),
+      file: Buffer.from('%PDF-1.4 restricted'),
       name: 'kyc.pdf',
       category: 'kyc',
       entityType: 'investor',

@@ -14,6 +14,7 @@ import {
   InfrastructureAsset,
 } from '../models';
 import { GeneralLedgerService } from '../services/GeneralLedgerService';
+import { seedFxDemoBalances } from '../services/fx/fxDemoSeed';
 
 export async function runDemoSeed(): Promise<{
   created: Record<string, number>;
@@ -164,11 +165,14 @@ export async function runDemoSeed(): Promise<{
       country: 'United States',
       primaryContact: 'Jordan Ellis',
       primaryEmail: 'lp.demo@example.com',
+      primaryPhone: '+1 212 555 0142',
       kycStatus: 'approved',
       amlStatus: 'approved',
     },
   });
   track('investors', invCreated);
+  // A phone on file lets wire-instruction changes be verified by callback (kept if already set).
+  if (!apexInvestor.primaryPhone) await apexInvestor.update({ primaryPhone: '+1 212 555 0142' });
 
   const lpPassword = process.env.DEMO_LP_PASSWORD || 'lp-demo-password-1';
   const [lpUser, lpUserCreated] = await User.findOrCreate({
@@ -309,6 +313,21 @@ export async function runDemoSeed(): Promise<{
     });
     track('fxRates', fxCreated);
   }
+
+  // 9a. Closing rates at the latest month end (the revaluation screen's default period end), so a
+  // revaluation works out of the box instead of failing on stale 2025 rates. Idempotent per date.
+  const now = new Date();
+  const currentPeriodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 0)).toISOString().slice(0, 10);
+  for (const [baseCurrency, quoteCurrency, rate] of [['EUR', 'USD', '1.10500000'], ['GBP', 'USD', '1.28000000']] as const) {
+    const [, fxCreated] = await FXRate.findOrCreate({
+      where: { baseCurrency, quoteCurrency, rateType: 'closing', effectiveDate: currentPeriodEnd },
+      defaults: { baseCurrency, quoteCurrency, rateType: 'closing', effectiveDate: currentPeriodEnd, rate, source: 'demo-seed' },
+    });
+    track('fxRates', fxCreated);
+  }
+
+  // 9b. P6 foreign-currency monetary balances (EUR cash, GBP payable) so FX revaluation has data
+  for (const fxEntryCreated of await seedFxDemoBalances(peFund.id, peFund.currency)) track('fxDemoEntries', fxEntryCreated);
 
   // 10. P5 Private Credit fund & sample loan
   const [pcFund, pcFundCreated] = await Fund.findOrCreate({

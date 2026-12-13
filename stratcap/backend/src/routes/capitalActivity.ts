@@ -6,6 +6,8 @@ import { protect, authorize } from '../middleware/auth';
 // route lists protect itself.
 const router = Router();
 const capitalActivityController = new CapitalActivityController();
+// `viewer` is the read-only role (LP logins and unlinked viewers): no writes on money movements.
+const gpWrite = authorize('admin', 'manager', 'analyst');
 
 // Validation schemas
 const createCapitalCallValidation = [
@@ -109,6 +111,7 @@ router.get(
 router.post(
   '/capital-activities/capital-calls',
   protect,
+  gpWrite,
   createCapitalCallValidation,
   capitalActivityController.createCapitalCall.bind(capitalActivityController)
 );
@@ -121,6 +124,7 @@ router.post(
 router.post(
   '/capital-activities/distributions',
   protect,
+  gpWrite,
   createDistributionValidation,
   capitalActivityController.createDistribution.bind(capitalActivityController)
 );
@@ -133,6 +137,7 @@ router.post(
 router.put(
   '/capital-activities/:id/approve',
   protect,
+  gpWrite,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -145,6 +150,7 @@ router.put(
 router.put(
   '/capital-activities/:id/cancel',
   protect,
+  gpWrite,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('reason').optional().isString(),
@@ -160,6 +166,7 @@ router.put(
 router.put(
   '/capital-activities/:id',
   protect,
+  gpWrite,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.updateCapitalActivity.bind(capitalActivityController)
 );
@@ -172,6 +179,7 @@ router.put(
 router.put(
   '/capital-allocations/:allocationId/payment',
   protect,
+  gpWrite,
   [
     param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
     ...updatePaymentValidation,
@@ -187,6 +195,7 @@ router.put(
 router.put(
   '/distribution-allocations/:allocationId/payment',
   protect,
+  gpWrite,
   [
     param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
     ...updatePaymentValidation,
@@ -226,6 +235,7 @@ router.get(
 router.post(
   '/capital-activities/:id/process-distribution-payments',
   protect,
+  gpWrite,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('paymentDate').isISO8601().withMessage('Valid payment date is required'),
@@ -268,6 +278,7 @@ router.get(
 router.post(
   '/capital-allocations/:allocationId/send-reminder',
   protect,
+  gpWrite,
   [param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required')],
   capitalActivityController.sendCapitalCallReminder.bind(capitalActivityController)
 );
@@ -295,6 +306,7 @@ router.get(
 router.post(
   '/allocations/validate',
   protect,
+  gpWrite,
   [
     body('allocations').isArray().withMessage('Allocations array is required'),
     body('allocations.*.commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
@@ -335,6 +347,7 @@ router.get(
 router.post(
   '/capital-activities/:id/notifications',
   protect,
+  gpWrite,
   [
     param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
     body('recipients').isArray().withMessage('Recipients array is required'),
@@ -352,6 +365,7 @@ router.post(
 router.post(
   '/capital-activities/:id/complete',
   protect,
+  gpWrite,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -364,6 +378,7 @@ router.post(
 router.post(
   '/capital-activities/:id/approve',
   protect,
+  gpWrite,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
@@ -376,6 +391,7 @@ router.post(
 router.post(
   '/capital-activities/:id/dispatch-notices',
   protect,
+  gpWrite,
   authorize('admin', 'manager'),
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.dispatchNotices.bind(capitalActivityController)

@@ -12,6 +12,8 @@ import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { capitalActivityActionType, capitalActivityApprovalInput } from '../services/governance/builtInActions';
 
 /**
  * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
@@ -36,6 +38,10 @@ const parseId = (raw: unknown): number | null => {
   const id = Number(raw);
   return Number.isInteger(id) && id > 0 ? id : null;
 };
+
+export const PROTECTED_ACTIVITY_FIELDS = [
+  'id', 'fundId', 'eventType', 'status', 'approvedBy', 'approvedAt', 'completedAt', 'metadata', 'createdAt', 'updatedAt',
+];
 
 const COMMITMENT_INCLUDE = {
   model: Commitment,
@@ -265,6 +271,9 @@ class CapitalActivityController {
       if (!activity) {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
+
+      // Maker-checker: with the policy on, park the approval for a second user (202) instead.
+      if (await holdForApproval(req as any, res, capitalActivityActionType(activity), () => capitalActivityApprovalInput(activity))) return res;
 
       if (activity.eventType === 'capital_call') {
         await this.capitalCallService.approveCapitalCall(activity.id, userId);
@@ -543,6 +552,15 @@ class CapitalActivityController {
         return res.status(400).json({ error: 'Cannot update completed activity' });
       }
 
+      // Status and approval fields only change through /approve, /cancel and payment processing,
+      // so a generic edit cannot skip the maker-checker gate or forge a governance stamp.
+      const protectedFields = Object.keys(updates || {}).filter((key) => PROTECTED_ACTIVITY_FIELDS.includes(key));
+      if (protectedFields.length) {
+        return res.status(400).json({
+          error: `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`,
+        });
+      }
+
       await activity.update(updates);
 
       return res.json(activity);
@@ -769,7 +787,8 @@ class CapitalActivityController {
   }
 
   /**
-   * Dispatch official PDF Capital Call / Distribution Notices to investors with queue logging
+   * Queue official PDF Capital Call / Distribution Notices for every investor (sent asynchronously
+   * by the notification worker). Recipients already queued for this notice are skipped unless force.
    */
   async dispatchNotices(req: Request, res: Response) {
     try {
@@ -782,8 +801,14 @@ class CapitalActivityController {
         return res.status(401).json({ success: false, error: 'Authentication required' });
       }
 
-      const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId);
-      return res.status(200).json({ success: true, data: result });
+      const force = req.body?.force;
+      if (force !== undefined && typeof force !== 'boolean') {
+        return res.status(400).json({ success: false, error: 'force must be a boolean' });
+      }
+
+      // Renders and stores the PDFs, then queues one email per investor; the worker sends them.
+      const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId, { force: force === true });
+      return res.status(202).json({ success: true, data: result });
     } catch (error) {
       return sendActivityError(res, error, 'Failed to dispatch capital activity notices');
     }

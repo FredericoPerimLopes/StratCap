@@ -101,6 +101,9 @@ export const STANDARD_ACCOUNTS: Record<string, StandardAccountDefinition> = {
   MANAGEMENT_FEE_EXPENSE: { accountNumber: '5100', accountName: 'Management Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Management fees charged to the fund' },
   PERFORMANCE_FEE_EXPENSE: { accountNumber: '5150', accountName: 'Performance Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Performance / incentive fees charged to the fund' },
   INTEREST_EXPENSE: { accountNumber: '5200', accountName: 'Interest and Financing Expense', accountType: 'expense', category: 'non_operating_expenses', normalBalance: 'debit', description: 'Credit facility interest and fees' },
+  // Period-end remeasurement of foreign-currency monetary items (P&L). CTA 3200 stays translation-only.
+  UNREALIZED_FX_GAIN: { accountNumber: '4900', accountName: 'Unrealized FX Gain', accountType: 'revenue', category: 'non_operating_revenue', normalBalance: 'credit', description: 'Unrealized gain on remeasurement of foreign-currency monetary items' },
+  UNREALIZED_FX_LOSS: { accountNumber: '5900', accountName: 'Unrealized FX Loss', accountType: 'expense', category: 'non_operating_expenses', normalBalance: 'debit', description: 'Unrealized loss on remeasurement of foreign-currency monetary items' },
 };
 
 type StandardAccountKey = keyof typeof STANDARD_ACCOUNTS;
@@ -212,7 +215,7 @@ export interface GLAccountBalance {
 export class GeneralLedgerService {
   
   // System user ID for automated operations
-  private static readonly SYSTEM_USER_ID = 1;
+  static readonly SYSTEM_USER_ID = 1;
   
   /**
    * Create a new GL account
@@ -360,7 +363,11 @@ export class GeneralLedgerService {
   /**
    * Create automated journal entry from system transaction
    */
-  async createAutomatedJournalEntry(request: AutoJournalEntryRequest, transaction?: Transaction): Promise<JournalEntry> {
+  async createAutomatedJournalEntry(
+    request: AutoJournalEntryRequest,
+    transaction?: Transaction,
+    options: { autoPost?: boolean } = {},
+  ): Promise<JournalEntry> {
     const t = transaction || await sequelize.transaction();
 
     try {
@@ -402,7 +409,8 @@ export class GeneralLedgerService {
       const journalEntry = await this.createJournalEntry(journalEntryRequest, GeneralLedgerService.SYSTEM_USER_ID, t);
 
       // Auto-post if configured
-      if (this.shouldAutoPost(request.sourceSystem, request.sourceType)) {
+      // autoPost: false leaves a draft (a maker-checker gate then decides who posts it).
+      if (options.autoPost !== false && this.shouldAutoPost(request.sourceSystem, request.sourceType)) {
         await this.postJournalEntry(journalEntry.id, GeneralLedgerService.SYSTEM_USER_ID, t);
       }
 
@@ -468,7 +476,8 @@ export class GeneralLedgerService {
     journalEntryId: number,
     reversalReason: string,
     reversedBy: number,
-    transaction?: Transaction
+    transaction?: Transaction,
+    options?: { entryDate?: Date }
   ): Promise<JournalEntry> {
     const t = transaction || await sequelize.transaction();
 
@@ -503,12 +512,16 @@ export class GeneralLedgerService {
       }));
 
       const reversalRequest: JournalEntryRequest = {
-        entryDate: new Date(),
+        entryDate: options?.entryDate || new Date(),
         description: `Reversal of ${originalEntry.entryNumber}: ${reversalReason}`,
         reference: originalEntry.reference,
         sourceType: 'adjustment',
         sourceId: originalEntry.sourceId,
         fundId: originalEntry.fundId,
+        // Reverse at the original rate so functional amounts net to zero.
+        currency: originalEntry.currency,
+        functionalCurrency: originalEntry.functionalCurrency,
+        exchangeRate: originalEntry.exchangeRate,
         lineItems: reversalLineItems,
         metadata: {
           ...originalEntry.metadata,
@@ -560,6 +573,7 @@ export class GeneralLedgerService {
 
     // Fund scoping: an activity line belongs to the fund when the line or its entry is tagged with it.
     // The account list is the shared CoA plus any accounts scoped to the fund.
+    // A reversed entry still counts: its posted reversal entry (dated when reversed) offsets it.
     const lineFilter = fundId !== undefined ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : '';
     const accountFilters: string[] = [];
     if (!options.includeInactive) accountFilters.push('gl.is_active = true');
@@ -578,12 +592,12 @@ export class GeneralLedgerService {
           gl.category,
           gl.normal_balance as normal_balance,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate ${lineFilter}
+            CASE WHEN je.status IN ('posted', 'reversed') AND je.entry_date <= :asOfDate ${lineFilter}
             THEN CAST(jel.debit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_debits,
           COALESCE(SUM(
-            CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate ${lineFilter}
+            CASE WHEN je.status IN ('posted', 'reversed') AND je.entry_date <= :asOfDate ${lineFilter}
             THEN CAST(jel.credit_amount AS DECIMAL(20,4))
             ELSE 0 END
           ), 0) as total_credits
@@ -1037,13 +1051,13 @@ export class GeneralLedgerService {
         gl.account_number as account_number,
         gl.account_name as account_name,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate
+          CASE WHEN je.status IN ('posted', 'reversed') AND je.entry_date <= :asOfDate
           ${fundId ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : ''}
           THEN CAST(jel.debit_amount AS DECIMAL(20,4))
           ELSE 0 END
         ), 0) as total_debits,
         COALESCE(SUM(
-          CASE WHEN je.status = 'posted' AND je.entry_date <= :asOfDate
+          CASE WHEN je.status IN ('posted', 'reversed') AND je.entry_date <= :asOfDate
           ${fundId ? 'AND (jel.fund_id = :fundId OR je.fund_id = :fundId)' : ''}
           THEN CAST(jel.credit_amount AS DECIMAL(20,4))
           ELSE 0 END
@@ -1273,7 +1287,7 @@ export class GeneralLedgerService {
     }
   }
 
-  private shouldAutoPost(_sourceSystem: string, sourceType: string): boolean {
+  shouldAutoPost(_sourceSystem: string, sourceType: string): boolean {
     // Configuration would determine which automated entries should be auto-posted
     const autoPostTypes = ['capital_activity', 'fee', 'distribution'];
     return autoPostTypes.includes(sourceType);

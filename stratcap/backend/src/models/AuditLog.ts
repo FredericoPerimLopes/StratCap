@@ -19,6 +19,11 @@ export interface AuditLogAttributes {
   description?: string;
   timestamp: Date;
   createdAt: Date;
+  fundId?: number | null;
+  /** Position in the tamper-evident hash chain; null for rows written before the chain started. */
+  chainSeq?: string | number | null;
+  prevHash?: string | null;
+  hash?: string | null;
 }
 
 export interface AuditLogCreationAttributes extends Optional<AuditLogAttributes, 'id' | 'createdAt' | 'riskLevel' | 'complianceRelevant'> {}
@@ -41,6 +46,10 @@ class AuditLog extends Model<AuditLogAttributes, AuditLogCreationAttributes> imp
   public description?: string;
   public timestamp!: Date;
   public createdAt!: Date;
+  public fundId?: number | null;
+  public chainSeq?: string | number | null;
+  public prevHash?: string | null;
+  public hash?: string | null;
 
   // Static methods for audit trail queries
   public static async getEntityAuditTrail(entityType: string, entityId: number, limit: number = 100): Promise<AuditLog[]> {
@@ -124,6 +133,10 @@ class AuditLog extends Model<AuditLogAttributes, AuditLogCreationAttributes> imp
     return suspiciousPatterns;
   }
 
+  /**
+   * Append one row to the hash-chained audit trail (see services/governance/auditChain.ts).
+   * Kept as the model-level entry point used by the audit middleware and older callers.
+   */
   public static async createAuditEntry(
     entityType: string,
     entityId: number,
@@ -137,60 +150,11 @@ class AuditLog extends Model<AuditLogAttributes, AuditLogCreationAttributes> imp
       newValues?: Record<string, any>;
       metadata?: Record<string, any>;
       description?: string;
+      fundId?: number | null;
     } = {}
   ): Promise<AuditLog> {
-    // Determine risk level based on action and entity type
-    let riskLevel: 'low' | 'medium' | 'high' | 'critical' = 'low';
-    let complianceRelevant = false;
-
-    // High-risk actions
-    if (['delete', 'approve', 'reject'].includes(action)) {
-      riskLevel = 'high';
-      complianceRelevant = true;
-    }
-
-    // Critical actions
-    if (action === 'delete' && ['fund', 'investor', 'transaction'].includes(entityType)) {
-      riskLevel = 'critical';
-      complianceRelevant = true;
-    }
-
-    // Compliance-relevant entity types
-    if (['fund', 'investor', 'commitment', 'transaction', 'fee'].includes(entityType)) {
-      complianceRelevant = true;
-    }
-
-    // Access denied is always high risk
-    if (action === 'access_denied') {
-      riskLevel = 'high';
-      complianceRelevant = true;
-    }
-
-    // Calculate changes if old and new values provided
-    let changes: string[] = [];
-    if (options.oldValues && options.newValues) {
-      changes = Object.keys(options.newValues).filter(key => 
-        JSON.stringify(options.oldValues![key]) !== JSON.stringify(options.newValues![key])
-      );
-    }
-
-    return this.create({
-      entityType,
-      entityId,
-      action: action as any,
-      userId,
-      userAgent: options.userAgent,
-      ipAddress: options.ipAddress,
-      sessionId: options.sessionId,
-      oldValues: options.oldValues,
-      newValues: options.newValues,
-      changes,
-      metadata: options.metadata,
-      riskLevel,
-      complianceRelevant,
-      description: options.description,
-      timestamp: new Date()
-    });
+    const { appendAuditEntry } = await import('../services/governance/auditChain');
+    return appendAuditEntry({ entityType, entityId, action: action as AuditLogAttributes['action'], userId, ...options });
   }
 
   // Associations
@@ -296,6 +260,22 @@ AuditLog.init(
       allowNull: false,
       defaultValue: DataTypes.NOW,
     },
+    fundId: {
+      type: DataTypes.INTEGER,
+      allowNull: true,
+    },
+    chainSeq: {
+      type: DataTypes.BIGINT,
+      allowNull: true,
+    },
+    prevHash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+    },
+    hash: {
+      type: DataTypes.STRING(64),
+      allowNull: true,
+    },
   },
   {
     sequelize,
@@ -326,6 +306,15 @@ AuditLog.init(
       },
       {
         fields: ['session_id'],
+      },
+      {
+        name: 'audit_logs_fund_id',
+        fields: ['fund_id'],
+      },
+      {
+        name: 'audit_logs_chain_seq_uidx',
+        unique: true,
+        fields: ['chain_seq'],
       },
     ],
   }

@@ -278,6 +278,11 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
                   onChange={handleChange}
                   fullWidth
                   variant="outlined"
+                  helperText={
+                    String(formData.taxId || '').includes('*')
+                      ? 'Stored encrypted and shown masked. Type a full value to replace it.'
+                      : undefined
+                  }
                 />
               </Grid>
 

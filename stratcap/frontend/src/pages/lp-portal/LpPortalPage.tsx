@@ -36,6 +36,7 @@ import { pick } from '../../utils/strategy';
 import { KpiCard } from '../../components/MultiStrategy/StrategyWidgets';
 import { IlpaStatementDialog, K1PackageDialog } from './StatementDialogs';
 import { CapitalNoticesTab, HedgePositionsTab, InvestorDocumentsTab } from './LpPortalTabs';
+import { LP_PORTAL_EXTRA_TABS } from './lpPortalExtraTabs';
 import { fundCurrency, fundName, hasValue, recordFrom, text } from './lpPortalUtils';
 
 const kpiGrid = {
@@ -172,6 +173,7 @@ const LpPortalPage: React.FC = () => {
               <Tab label="Capital Notices" />
               <Tab label="Hedge Fund Positions & HWM" />
               <Tab label="Investor Documents" />
+              {LP_PORTAL_EXTRA_TABS.map((t) => <Tab key={t.key} label={t.label} />)}
             </Tabs>
           </Box>
           <Box sx={{ p: 2 }}>
@@ -269,6 +271,7 @@ const LpPortalPage: React.FC = () => {
             {tab === 1 && <CapitalNoticesTab investorEntityId={scopeId} currency={currency} />}
             {tab === 2 && <HedgePositionsTab investorEntityId={scopeId} currency={currency} />}
             {tab === 3 && <InvestorDocumentsTab investorEntityId={scopeId} />}
+            {tab >= 4 && LP_PORTAL_EXTRA_TABS[tab - 4]?.render({ investorEntityId: scopeId, currency })}
           </Box>
         </Card>
       )}

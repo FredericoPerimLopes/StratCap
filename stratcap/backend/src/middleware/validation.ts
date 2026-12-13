@@ -168,8 +168,8 @@ export const schemas = {
     password: Joi.string().min(8).required(),
     firstName: Joi.string().required(),
     lastName: Joi.string().required(),
-    // Admins cannot be self-registered.
-    role: Joi.string().valid('manager', 'analyst', 'viewer').default('viewer'),
+    // The service refuses 'admin' unless the caller is an authenticated admin.
+    role: Joi.string().valid('admin', 'manager', 'analyst', 'viewer').default('viewer'),
   }),
 
   login: Joi.object({

@@ -12,6 +12,8 @@ import DistributionEvent from '../models/DistributionEvent';
 import TierAudit from '../models/TierAudit';
 import Fund from '../models/Fund';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { distributionPaidInput, waterfallApprovalInput } from '../services/governance/builtInActions';
 
 /**
  * Send an error response, honoring AppError status codes (404, 401, 400...) instead of always 500.
@@ -463,6 +465,8 @@ class WaterfallController {
         return;
       }
 
+      if (status === 'paid' && await holdForApproval(req, res, 'waterfall_distribution_paid', () => distributionPaidInput(event, req.body))) return;
+
       const updateData: any = { paymentStatus: status };
       
       if (paymentDate) {
@@ -526,6 +530,9 @@ class WaterfallController {
         });
         return;
       }
+
+      // Maker-checker: with the policy on, park the approval for a second user (202) instead.
+      if (await holdForApproval(req, res, 'waterfall_approval', () => waterfallApprovalInput(calculation, approvalNotes))) return;
 
       await calculation.update({
         status: 'approved',

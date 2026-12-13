@@ -28,6 +28,8 @@ import * as yup from 'yup';
 
 import { RootState, AppDispatch } from '../../store/store';
 import { clearError, login, setCredentials } from '../../store/slices/authSlice';
+import SsoLoginButtons from '../../pages/auth/SsoLoginButtons';
+import { ssoApi } from '../../services/ssoApi';
 
 const validationSchema = yup.object({
   email: yup
@@ -44,6 +46,16 @@ const LoginNew: React.FC = () => {
   const { isLoading, error, isAuthenticated } = useSelector((state: RootState) => state.auth);
   
   const [showPassword, setShowPassword] = useState(false);
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    ssoApi
+      .getConfig()
+      .then((cfg) => { if (active) setRegistrationOpen(cfg.registrationOpen === true); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   const [rememberMe, setRememberMe] = useState(false);
 
   const formik = useFormik({
@@ -331,9 +343,12 @@ const LoginNew: React.FC = () => {
                   </Button>
                 </form>
 
+                <SsoLoginButtons />
+
                 <Divider sx={{ mb: 3 }} />
 
                 {/* Footer */}
+                {registrationOpen && (
                 <Box sx={{ textAlign: 'center' }}>
                   <Typography variant="body2" color="text.secondary">
                     Don&apos;t have an account?{' '}
@@ -353,6 +368,7 @@ const LoginNew: React.FC = () => {
                     Secure • Professional • Compliant
                   </Typography>
                 </Box>
+                )}
               </CardContent>
             </Card>
           </Box>
