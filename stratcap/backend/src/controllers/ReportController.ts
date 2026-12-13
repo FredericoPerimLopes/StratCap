@@ -1228,7 +1228,7 @@ export class ReportController {
           exportResult = await ExportService.exportInvestorPortfolio(investorId as string, exportOptions);
           break;
 
-        case 'capital_activity':
+        case 'capital_activity': {
           const start = startDate ? new Date(startDate as string) : undefined;
           const end = endDate ? new Date(endDate as string) : undefined;
           exportResult = await ExportService.exportCapitalActivity(
@@ -1238,8 +1238,9 @@ export class ReportController {
             exportOptions
           );
           break;
+        }
 
-        case 'fee_calculations':
+        case 'fee_calculations': {
           const feeStart = startDate ? new Date(startDate as string) : undefined;
           const feeEnd = endDate ? new Date(endDate as string) : undefined;
           exportResult = await ExportService.exportFeeCalculations(
@@ -1249,6 +1250,7 @@ export class ReportController {
             exportOptions
           );
           break;
+        }
 
         default:
           throw new AppError(`Unsupported report type: ${reportType}`, 400);

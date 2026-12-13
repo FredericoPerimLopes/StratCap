@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
-import { Transaction } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
 import { AppError } from '../middleware/errorHandler';
@@ -431,10 +431,10 @@ export class GeneralLedgerController {
 
       const journalEntryWhere: any = {};
       if (startDate) {
-        journalEntryWhere.entryDate = { ...journalEntryWhere.entryDate, [require('sequelize').Op.gte]: startDate };
+        journalEntryWhere.entryDate = { ...journalEntryWhere.entryDate, [Op.gte]: startDate };
       }
       if (endDate) {
-        journalEntryWhere.entryDate = { ...journalEntryWhere.entryDate, [require('sequelize').Op.lte]: endDate };
+        journalEntryWhere.entryDate = { ...journalEntryWhere.entryDate, [Op.lte]: endDate };
       }
 
       const lineItems = await JournalEntryLineItem.findAndCountAll({
@@ -509,7 +509,7 @@ export class GeneralLedgerController {
       const recentEntryCount = await JournalEntry.count({
         where: {
           createdAt: {
-            [require('sequelize').Op.gte]: thirtyDaysAgo,
+            [Op.gte]: thirtyDaysAgo,
           },
           ...(fundId && { fundId }),
         },

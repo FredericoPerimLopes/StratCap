@@ -831,9 +831,10 @@ export class PerformanceAnalyticsService {
         return new Date(periodDate.getFullYear(), periodDate.getMonth(), periodDate.getDate());
       case 'monthly':
         return new Date(periodDate.getFullYear(), periodDate.getMonth(), 1);
-      case 'quarterly':
+      case 'quarterly': {
         const quarter = Math.floor(periodDate.getMonth() / 3);
         return new Date(periodDate.getFullYear(), quarter * 3, 1);
+      }
       default:
         return periodDate;
     }

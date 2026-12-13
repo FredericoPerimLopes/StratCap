@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { Op } from 'sequelize';
 import CapitalActivity from '../models/CapitalActivity';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
@@ -209,7 +210,7 @@ class DistributionService {
 
     if (excludeInvestors && excludeInvestors.length > 0) {
       whereClause.investorEntityId = {
-        [require('sequelize').Op.notIn]: excludeInvestors,
+        [Op.notIn]: excludeInvestors,
       };
     }
 

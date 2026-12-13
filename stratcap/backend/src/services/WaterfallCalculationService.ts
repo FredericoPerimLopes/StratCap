@@ -492,7 +492,8 @@ class WaterfallCalculationService {
     fundData: any,
     transaction: Transaction
   ): Promise<WaterfallCalculation> {
-    const { transaction: _callerTransaction, ...recordedInputs } = inputs;
+    const recordedInputs = { ...inputs };
+    delete recordedInputs.transaction;
     return await WaterfallCalculation.create({
       fundId: inputs.fundId,
       capitalActivityId: inputs.capitalActivityId,

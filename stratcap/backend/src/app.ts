@@ -9,6 +9,7 @@ import { errorHandler, notFound } from './middleware/errorHandler';
 import logger from './utils/logger';
 import { protect, authorize } from './middleware/auth';
 import { auditTrail } from './middleware/auditMiddleware';
+import { secretsManager } from './config/secrets';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -87,7 +88,6 @@ app.get('/health', (_req, res) => {
 
 // Secrets health check (admin only)
 app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
-  const { secretsManager } = require('./config/secrets');
   const secretsHealth = secretsManager.getHealthStatus();
   
   res.status(secretsHealth.healthy ? 200 : 503).json({

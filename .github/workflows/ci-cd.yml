@@ -65,6 +65,10 @@ jobs:
       working-directory: stratcap/backend
       run: npx tsc --noEmit
 
+    - name: Run backend lint
+      working-directory: stratcap
+      run: npm run lint -w backend
+
     - name: Type check frontend
       working-directory: stratcap/frontend
       run: npx tsc -p tsconfig.build.json --noEmit
@@ -112,6 +116,8 @@ jobs:
         JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
         JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
         ENCRYPTION_KEY: ci-test-encryption-key-min-32-chars
+        MASTER_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        FIELD_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
       run: npm run test:integration -w backend
 
@@ -177,6 +183,8 @@ jobs:
         JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
         JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
         ENCRYPTION_KEY: ci-test-encryption-key-min-32-chars
+        MASTER_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        FIELD_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
         PORT: 8000
       run: |
@@ -202,6 +210,8 @@ jobs:
         JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
         JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
         ENCRYPTION_KEY: ci-test-encryption-key-min-32-chars
+        MASTER_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        FIELD_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
         VITE_API_PROXY_TARGET: http://127.0.0.1:8000
         E2E_BASE_URL: http://127.0.0.1:3000

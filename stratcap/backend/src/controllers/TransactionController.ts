@@ -285,15 +285,13 @@ export class TransactionController {
       }
 
       // Don't allow updating critical fields
-      const { 
-        fundId, 
-        commitmentId, 
-        transactionDate,
-        transactionType,
-        amount,
-        direction,
-        ...updateData 
-      } = req.body;
+      const updateData = { ...req.body };
+      delete updateData.fundId;
+      delete updateData.commitmentId;
+      delete updateData.transactionDate;
+      delete updateData.transactionType;
+      delete updateData.amount;
+      delete updateData.direction;
 
       await transaction.update(updateData);
 
