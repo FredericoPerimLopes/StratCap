@@ -38,7 +38,7 @@ test.describe('StratCap Institutional Smoke Flows', () => {
     await expect(page.getByText('EUR/USD').first()).toBeVisible();
 
     await page.goto('/reports');
-    await expect(page.getByRole('heading', { name: 'Reports' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Reports', exact: true })).toBeVisible();
     await expect(page.getByText(/Notice & K-1 Dispatch History/i)).toBeVisible();
 
     expect(pageErrors).toEqual([]);
