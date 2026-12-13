@@ -1,7 +1,42 @@
 import { DataAnalysisService, PivotTableConfig, PivotFilter, ExportOptions } from '../services/DataAnalysisService';
+import { FundFamily, Fund, InvestorEntity, sequelize } from '../models';
 
 describe('DataAnalysisService', () => {
   let dataAnalysisService: DataAnalysisService;
+
+  beforeAll(async () => {
+    await sequelize.query(
+      'TRUNCATE TABLE "Commitments", "Funds", "FundFamilies", "InvestorEntities" RESTART IDENTITY CASCADE'
+    );
+    const ff = await FundFamily.create({
+      name: 'Data Analysis Family',
+      code: 'DAF',
+      managementCompany: 'Data Co',
+      primaryCurrency: 'USD',
+      fiscalYearEnd: '12-31',
+    });
+    await Fund.create({
+      fundFamilyId: ff.id,
+      name: 'Analytics Fund I',
+      code: 'AF1',
+      type: 'master',
+      vintage: 2023,
+      targetSize: '50000000',
+      managementFeeRate: '0.02',
+      carriedInterestRate: '0.20',
+      preferredReturnRate: '0.08',
+      currency: 'USD',
+      status: 'investing',
+    });
+    await InvestorEntity.create({
+      name: 'Analytics LP',
+      legalName: 'Analytics LP LLC',
+      type: 'institution',
+      domicile: 'US',
+      accreditedInvestor: true,
+      qualifiedPurchaser: true,
+    });
+  });
 
   beforeEach(() => {
     dataAnalysisService = new DataAnalysisService();
@@ -84,7 +119,7 @@ describe('DataAnalysisService', () => {
         {
           field: 'status',
           operator: 'equals',
-          value: 'active',
+          value: 'investing',
         },
       ];
 
@@ -569,10 +604,10 @@ describe('DataAnalysisService', () => {
       };
 
       const service = dataAnalysisService as any;
-      
-      await expect(
-        service.buildPivotQuery(config, [])
-      ).rejects.toThrow('Unsupported data source: invalid_table');
+
+      expect(() => service.buildPivotQuery(config, [])).toThrow(
+        'Unsupported data source: invalid_table'
+      );
     });
   });
 });

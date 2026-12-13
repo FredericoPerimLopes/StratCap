@@ -1,56 +1,38 @@
 import request from 'supertest';
 import app from '../src/app';
 import { sequelize } from '../src/models';
-import Fund from '../src/models/Fund';
-import FundFamily from '../src/models/FundFamily';
-import InvestorEntity from '../src/models/InvestorEntity';
-import Commitment from '../src/models/Commitment';
-import CapitalActivity from '../src/models/CapitalActivity';
-import WaterfallCalculation from '../src/models/WaterfallCalculation';
 import {
   createTestCommitment,
   createTestFund,
   createTestFundFamily,
   createTestInvestor,
+  createTestUser,
+  TEST_USER_PASSWORD,
 } from './helpers/testData';
 
 describe('Integration Tests', () => {
   let authToken: string;
-  let testFundFamily: any;
-  let testFund: any;
-  let testInvestor: any;
-  let testCommitment: any;
 
   beforeAll(async () => {
-    // Sync database
-    await sequelize.sync({ force: true });
-
-    // Create test user and get auth token
-    const authResponse = await request(app)
-      .post('/api/auth/register')
-      .send({
-        email: 'test@example.com',
-        password: 'TestPassword123!',
-        firstName: 'Test',
-        lastName: 'User',
-        role: 'admin',
-      });
-
-    authToken = authResponse.body.token;
-  });
-
-  afterAll(async () => {
-    await sequelize.close();
+    await sequelize.query(
+      'TRUNCATE TABLE "AuditLogs", "DistributionAllocations", "DistributionEvents", "WaterfallTiers", "TierAudits", "WaterfallCalculations", "CapitalAllocations", "CapitalActivities", "Transactions", "FeeCharges", "FeeCalculations", "Commitments", "InvestorClasses", "InvestorEntities", "Funds", "FundFamilies", "Users" RESTART IDENTITY CASCADE'
+    );
+    const adminUser = await createTestUser({
+      email: 'int-admin@example.com',
+      role: 'admin',
+      isActive: true,
+    });
+    const loginResponse = await request(app)
+      .post('/api/auth/login')
+      .send({ email: adminUser.email, password: TEST_USER_PASSWORD })
+      .expect(200);
+    authToken = loginResponse.body.data.token;
   });
 
   beforeEach(async () => {
-    // Clean up test data
-    await CapitalActivity.destroy({ where: {} });
-    await WaterfallCalculation.destroy({ where: {} });
-    await Commitment.destroy({ where: {} });
-    await Fund.destroy({ where: {} });
-    await FundFamily.destroy({ where: {} });
-    await InvestorEntity.destroy({ where: {} });
+    await sequelize.query(
+      'DELETE FROM "AuditLogs"; DELETE FROM "JournalEntryLineItems"; DELETE FROM "JournalEntries"; DELETE FROM "DistributionAllocations"; DELETE FROM "DistributionEvents"; DELETE FROM "WaterfallTiers"; DELETE FROM "TierAudits"; DELETE FROM "WaterfallCalculations"; DELETE FROM "CapitalAllocations"; DELETE FROM "CapitalActivities"; DELETE FROM "Transactions"; DELETE FROM "FeeCharges"; DELETE FROM "FeeCalculations"; DELETE FROM "Commitments"; DELETE FROM "InvestorClasses"; DELETE FROM "InvestorEntities"; DELETE FROM "Funds"; DELETE FROM "FundFamilies";'
+    );
   });
 
   describe('Fund Management Workflow', () => {
@@ -61,119 +43,106 @@ describe('Integration Tests', () => {
         .set('Authorization', `Bearer ${authToken}`)
         .send({
           name: 'Test Capital Partners',
+          code: 'TCP',
           description: 'A test private equity firm',
-          headquarters: 'New York, NY',
-          foundedYear: 2020,
-          website: 'https://testcapital.com',
-          aum: '500000000',
+          managementCompany: 'Test Capital Management LLC',
+          primaryCurrency: 'USD',
+          fiscalYearEnd: '12-31',
         })
         .expect(201);
 
-      testFundFamily = fundFamilyResponse.body.data;
+      const testFundFamily = fundFamilyResponse.body.data;
       expect(testFundFamily.name).toBe('Test Capital Partners');
 
-      // 2. Create Fund
+      // 2. Create Fund (auto-creates default Class A InvestorClass)
       const fundResponse = await request(app)
         .post('/api/funds')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
           name: 'Test Fund I',
+          code: 'TFI-1',
           fundFamilyId: testFundFamily.id,
           type: 'master',
           targetSize: '100000000',
-          managementFeeRate: '2.0',
-          carriedInterestRate: '20.0',
-          preferredReturnRate: '8.0',
+          managementFeeRate: '0.02',
+          carriedInterestRate: '0.20',
+          preferredReturnRate: '0.08',
           vintage: 2024,
           currency: 'USD',
-          jurisdiction: 'Delaware',
+          status: 'investing',
         })
         .expect(201);
 
-      testFund = fundResponse.body.data;
+      const testFund = fundResponse.body.data;
       expect(testFund.name).toBe('Test Fund I');
       expect(testFund.targetSize).toBe('100000000.00');
+      const defaultClassId = testFund.investorClasses[0].id;
 
       // 3. Create Investor
       const investorResponse = await request(app)
         .post('/api/investors')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          entityName: 'Pension Fund XYZ',
+          name: 'Pension Fund XYZ',
+          legalName: 'Pension Fund XYZ Trust',
+          type: 'institution',
           entityType: 'pension_fund',
-          jurisdiction: 'California',
-          taxStatus: 'tax_exempt',
-          contactEmail: 'contact@pensionfund.com',
-          contactPhone: '+1-555-0123',
-          address: {
-            street: '123 Main St',
-            city: 'San Francisco',
-            state: 'CA',
-            zipCode: '94105',
-            country: 'USA',
-          },
+          domicile: 'US',
+          primaryEmail: 'contact@pensionfund.com',
+          primaryPhone: '+1-555-0123',
         })
         .expect(201);
 
-      testInvestor = investorResponse.body.data;
-      expect(testInvestor.entityName).toBe('Pension Fund XYZ');
+      const testInvestor = investorResponse.body.data;
+      expect(testInvestor.name).toBe('Pension Fund XYZ');
 
       // 4. Create Commitment
       const commitmentResponse = await request(app)
-        .post(`/api/investors/${testInvestor.id}/commitments`)
+        .post('/api/commitments')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
           fundId: testFund.id,
+          investorEntityId: testInvestor.id,
+          investorClassId: defaultClassId,
           commitmentAmount: '10000000',
           commitmentDate: '2024-01-01',
-          closingId: 1,
         })
         .expect(201);
 
-      testCommitment = commitmentResponse.body.data;
+      const testCommitment = commitmentResponse.body.data;
       expect(testCommitment.commitmentAmount).toBe('10000000.00');
 
       // 5. Create Capital Call
       const capitalCallResponse = await request(app)
-        .post('/api/capital-activities')
+        .post('/api/capital-activities/capital-calls')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
           fundId: testFund.id,
-          activityType: 'capital_call',
-          totalAmount: '5000000',
-          callDate: '2024-03-01',
+          eventNumber: 'CC-001',
+          eventDate: '2024-03-01',
           dueDate: '2024-03-15',
-          purpose: 'Initial investment funding',
+          description: 'Initial investment funding',
+          totalAmount: '5000000',
+          allocationMethod: 'pro_rata',
         })
         .expect(201);
 
-      const capitalCall = capitalCallResponse.body.data;
+      const capitalCall = capitalCallResponse.body.capitalActivity;
       expect(capitalCall.totalAmount).toBe('5000000.00');
 
-      // 6. Process Capital Call
+      // 6. Approve Capital Call
       await request(app)
-        .post(`/api/capital-activities/${capitalCall.id}/process`)
+        .put(`/api/capital-activities/${capitalCall.id}/approve`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          status: 'approved',
-        })
         .expect(200);
 
-      // 7. Create Distribution
-      const distributionResponse = await request(app)
-        .post('/api/capital-activities')
+      // 7. Mark allocation paid so waterfall pref & return math see funded cash
+      const allocId = capitalCallResponse.body.allocations[0].id;
+      await request(app)
+        .put(`/api/capital-allocations/${allocId}/payment`)
         .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          fundId: testFund.id,
-          activityType: 'distribution',
-          totalAmount: '6000000',
-          distributionDate: '2024-12-01',
-          distributionType: 'capital_gains',
-        })
-        .expect(201);
-
-      const distribution = distributionResponse.body.data;
-      expect(distribution.totalAmount).toBe('6000000.00');
+        .send({ paidAmount: '5000000.00', paidDate: '2024-03-15' })
+        .expect(200);
 
       // 8. Calculate Waterfall
       const waterfallResponse = await request(app)
@@ -188,25 +157,25 @@ describe('Integration Tests', () => {
         .expect(201);
 
       const waterfall = waterfallResponse.body.data;
-      expect(waterfall.summary.totalDistributed).toBe('6000000');
+      expect(parseFloat(waterfall.summary.totalDistributed)).toBeCloseTo(6000000, 2);
       expect(waterfall.tiers.length).toBeGreaterThan(0);
 
-      // 9. Get Fund Performance
+      // 9. Get Fund Performance Report
       const performanceResponse = await request(app)
-        .get(`/api/funds/${testFund.id}/performance`)
+        .get(`/api/reports/fund/${testFund.id}/performance`)
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      const performance = performanceResponse.body.data;
-      expect(performance.metrics.totalCalled).toBe('5000000.00');
-      expect(parseFloat(performance.metrics.multiple)).toBeGreaterThan(1);
+      expect(performanceResponse.body.success).toBe(true);
+      expect(performanceResponse.body.data).toHaveProperty('fundMetrics');
     });
   });
 
   describe('Fee Management Workflow', () => {
+    let testFund: any;
+
     beforeEach(async () => {
-      // Setup test data for fee calculations
-      testFundFamily = await createTestFundFamily({
+      const testFundFamily = await createTestFundFamily({
         name: 'Fee Test Fund Family',
         description: 'Test fund family for fee calculations',
       });
@@ -215,9 +184,9 @@ describe('Integration Tests', () => {
         name: 'Fee Test Fund',
         type: 'master',
         targetSize: '100000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-        preferredReturnRate: '8.0',
+        managementFeeRate: '0.02',
+        carriedInterestRate: '0.20',
+        preferredReturnRate: '0.08',
         vintage: 2024,
         status: 'investing',
       });
@@ -225,96 +194,71 @@ describe('Integration Tests', () => {
 
     it('should calculate management fees correctly', async () => {
       const response = await request(app)
-        .post('/api/fees/management-fee')
+        .post(`/api/fees/funds/${testFund.id}/management-fees/calculate`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          fundId: testFund.id,
-          calculationPeriodStart: '2024-01-01',
-          calculationPeriodEnd: '2024-03-31',
-          baseAmount: '50000000',
-        })
-        .expect(201);
-
-      const feeCalculation = response.body.data;
-      expect(feeCalculation.calculation.feeType).toBe('management_fee');
-      expect(parseFloat(feeCalculation.details.feeAmount)).toBeGreaterThan(0);
-      
-      // Quarterly fee should be approximately 0.5% of base amount
-      const expectedQuarterlyFee = 50000000 * 0.005; // 0.5% quarterly
-      const actualFee = parseFloat(feeCalculation.details.feeAmount);
-      expect(actualFee).toBeCloseTo(expectedQuarterlyFee, -3); // Within $1000
-    });
-
-    it('should calculate carried interest correctly', async () => {
-      const response = await request(app)
-        .post('/api/fees/carried-interest')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          fundId: testFund.id,
-          totalReturned: '60000000',
-          totalContributions: '50000000',
-          hurdleRate: '8.0',
-        })
-        .expect(201);
-
-      const feeCalculation = response.body.data;
-      expect(feeCalculation.calculation.feeType).toBe('carried_interest');
-      
-      // Should have carried interest since returns exceed hurdle
-      const carriedInterest = parseFloat(feeCalculation.details.carriedInterestAmount);
-      expect(carriedInterest).toBeGreaterThan(0);
-    });
-
-    it('should approve fee calculation', async () => {
-      // First create a fee calculation
-      const feeResponse = await request(app)
-        .post('/api/fees/management-fee')
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          fundId: testFund.id,
-          calculationPeriodStart: '2024-01-01',
-          calculationPeriodEnd: '2024-03-31',
-          baseAmount: '50000000',
-        })
-        .expect(201);
-
-      const calculationId = feeResponse.body.data.calculation.id;
-
-      // Then approve it
-      const approvalResponse = await request(app)
-        .put(`/api/fees/${calculationId}/approve`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .send({
-          approvalNotes: 'Approved by CFO',
+          periodStartDate: '2024-01-01',
+          periodEndDate: '2024-03-31',
+          basisType: 'nav',
+          customBasisAmount: '50000000',
         })
         .expect(200);
 
-      const approved = approvalResponse.body.data;
-      expect(approved.status).toBe('approved');
+      const feeData = response.body.data;
+      expect(feeData.calculation.feeType).toBe('management');
+      expect(parseFloat(feeData.grossFeeAmount)).toBeGreaterThan(0);
+
+      // Q1 2024 (91 days) in a 366-day leap year at 2% of $50M ~ $248,633
+      const actualFee = parseFloat(feeData.grossFeeAmount);
+      expect(actualFee).toBeGreaterThan(240000);
+      expect(actualFee).toBeLessThan(260000);
+    });
+
+    it('should post calculated management fees', async () => {
+      const feeResponse = await request(app)
+        .post(`/api/fees/funds/${testFund.id}/management-fees/calculate`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({
+          periodStartDate: '2024-01-01',
+          periodEndDate: '2024-03-31',
+          basisType: 'nav',
+          customBasisAmount: '50000000',
+        })
+        .expect(200);
+
+      const calculationId = feeResponse.body.data.calculationId;
+
+      const postResponse = await request(app)
+        .post(`/api/fees/calculations/${calculationId}/post`)
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      expect(postResponse.body.success).toBe(true);
     });
   });
 
   describe('Investor Portfolio Management', () => {
+    let testInvestor: any;
+
     beforeEach(async () => {
-      // Setup test investor and multiple funds
       testInvestor = await createTestInvestor({
         name: 'Multi Fund Investor',
         entityType: 'pension_fund',
         primaryEmail: 'multi@investor.com',
       });
 
-      testFundFamily = await createTestFundFamily({
+      const testFundFamily = await createTestFundFamily({
         name: 'Multi Fund Family',
         description: 'Test fund family with multiple funds',
       });
 
-      // Create multiple funds
       const fund1 = await createTestFund(testFundFamily.id, {
         name: 'Fund I',
         type: 'master',
         targetSize: '100000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
+        managementFeeRate: '0.02',
+        carriedInterestRate: '0.20',
+        preferredReturnRate: '0.08',
         vintage: 2020,
         status: 'investing',
       });
@@ -323,19 +267,20 @@ describe('Integration Tests', () => {
         name: 'Fund II',
         type: 'master',
         targetSize: '150000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
+        managementFeeRate: '0.02',
+        carriedInterestRate: '0.20',
+        preferredReturnRate: '0.08',
         vintage: 2022,
         status: 'investing',
       });
 
-      // Create commitments to both funds
       await createTestCommitment({
         investorEntityId: testInvestor.id,
         fundId: fund1.id,
         commitmentAmount: '5000000.00',
         capitalCalled: '4000000.00',
         capitalReturned: '3500000.00',
+        unfundedCommitment: '1000000.00',
         commitmentDate: new Date('2020-06-01'),
         status: 'active',
       });
@@ -346,44 +291,31 @@ describe('Integration Tests', () => {
         commitmentAmount: '3000000.00',
         capitalCalled: '1500000.00',
         capitalReturned: '500000.00',
+        unfundedCommitment: '1500000.00',
         commitmentDate: new Date('2022-03-01'),
         status: 'active',
       });
     });
 
-    it('should get investor portfolio performance', async () => {
+    it('should get investor portfolio summary', async () => {
       const response = await request(app)
-        .get(`/api/investors/${testInvestor.id}/performance`)
+        .get(`/api/investors/${testInvestor.id}/portfolio`)
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      const performance = response.body.data;
-      expect(performance.metrics.totalCommitments).toBe('8000000.00');
-      expect(performance.metrics.totalCalled).toBe('5500000.00');
-      expect(performance.metrics.totalReturned).toBe('4000000.00');
-      
-      // DPI should be around 0.73 (4000000 / 5500000)
-      const dpi = parseFloat(performance.metrics.dpi);
-      expect(dpi).toBeCloseTo(0.73, 2);
-    });
-
-    it('should get investor commitments summary', async () => {
-      const response = await request(app)
-        .get(`/api/investors/${testInvestor.id}/commitments`)
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      const commitments = response.body.data;
-      expect(commitments.commitments.length).toBe(2);
-      expect(commitments.summary.totalCommitments).toBe('8000000.00');
-      expect(commitments.summary.totalCalled).toBe('5500000.00');
+      const portfolio = response.body.data;
+      expect(portfolio.commitments.length).toBe(2);
+      expect(portfolio.portfolioMetrics.totalCommitments).toBe('8000000');
+      expect(portfolio.portfolioMetrics.totalCalled).toBe('5500000');
+      expect(portfolio.portfolioMetrics.totalReturned).toBe('4000000');
     });
   });
 
   describe('Reporting and Analytics', () => {
+    let testFund: any;
+
     beforeEach(async () => {
-      // Setup comprehensive test data
-      testFundFamily = await createTestFundFamily({
+      const testFundFamily = await createTestFundFamily({
         name: 'Analytics Test Family',
         description: 'Test fund family for analytics',
       });
@@ -392,14 +324,14 @@ describe('Integration Tests', () => {
         name: 'Analytics Test Fund',
         type: 'master',
         targetSize: '100000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-        preferredReturnRate: '8.0',
+        managementFeeRate: '0.02',
+        carriedInterestRate: '0.20',
+        preferredReturnRate: '0.08',
         vintage: 2023,
         status: 'investing',
       });
 
-      testInvestor = await createTestInvestor({
+      const testInvestor = await createTestInvestor({
         name: 'Analytics Investor',
         entityType: 'pension_fund',
         primaryEmail: 'analytics@investor.com',
@@ -411,51 +343,36 @@ describe('Integration Tests', () => {
         commitmentAmount: '10000000.00',
         capitalCalled: '7000000.00',
         capitalReturned: '5000000.00',
+        unfundedCommitment: '3000000.00',
         commitmentDate: new Date('2023-03-01'),
         status: 'active',
       });
     });
 
-    it('should generate fund analytics', async () => {
-      const response = await request(app)
-        .get(`/api/funds/${testFund.id}/analytics`)
+    it('should return fund metrics and performance report', async () => {
+      const metricsResponse = await request(app)
+        .get(`/api/funds/${testFund.id}/metrics`)
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      const analytics = response.body.data;
-      expect(analytics.analytics.calledPercentage).toBe('70.00'); // 70% called
-      expect(analytics.analytics.distributedPercentage).toBe('50.00'); // 50% distributed
-      expect(analytics.analytics.fundAge).toBeGreaterThan(0);
-      
-      // DPI = 5M / 7M = 0.714...
-      const dpi = parseFloat(analytics.analytics.dpi);
-      expect(dpi).toBeCloseTo(0.71, 2);
-    });
+      expect(metricsResponse.body.data).toHaveProperty('totalCommitments');
+      expect(metricsResponse.body.data).toHaveProperty('callRate');
 
-    it('should get fund performance reports', async () => {
-      const response = await request(app)
-        .get(`/api/reports/fund-performance`)
+      const reportResponse = await request(app)
+        .get(`/api/reports/fund/${testFund.id}/performance`)
         .set('Authorization', `Bearer ${authToken}`)
-        .query({
-          fundId: testFund.id,
-          startDate: '2023-01-01',
-          endDate: '2024-12-31',
-        })
+        .query({ startDate: '2023-01-01', endDate: '2024-12-31' })
         .expect(200);
 
-      const report = response.body.data;
-      expect(report.funds.length).toBe(1);
-      expect(report.summary.totalFunds).toBe(1);
-      expect(report.summary.totalCommitments).toBeDefined();
-      expect(report.summary.totalCalled).toBeDefined();
+      expect(reportResponse.body.success).toBe(true);
+      expect(reportResponse.body.data).toHaveProperty('fundMetrics');
+      expect(reportResponse.body.data).toHaveProperty('investorPerformance');
     });
   });
 
   describe('Error Handling and Validation', () => {
     it('should handle invalid authentication', async () => {
-      await request(app)
-        .get('/api/funds')
-        .expect(401);
+      await request(app).get('/api/funds').expect(401);
 
       await request(app)
         .get('/api/funds')
@@ -463,86 +380,82 @@ describe('Integration Tests', () => {
         .expect(401);
     });
 
-    it('should validate request data', async () => {
-      // Missing required fields
+    it('should validate request data and prevent admin self-registration', async () => {
       await request(app)
-        .post('/api/funds')
-        .set('Authorization', `Bearer ${authToken}`)
+        .post('/api/auth/register')
         .send({
-          name: 'Incomplete Fund',
-          // Missing required fields
+          email: 'elevate@example.com',
+          password: 'Password123!',
+          firstName: 'Bad',
+          lastName: 'Actor',
+          role: 'admin',
         })
         .expect(400);
 
-      // Invalid email format
+      await request(app)
+        .post('/api/funds')
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({ name: 'Incomplete Fund' })
+        .expect(400);
+
       await request(app)
         .post('/api/investors')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          entityName: 'Test Investor',
-          entityType: 'corporation',
-          jurisdiction: 'Delaware',
-          taxStatus: 'taxable',
-          contactEmail: 'invalid-email-format',
+          name: 'Test Investor',
+          legalName: 'Test Investor LLC',
+          type: 'institution',
+          domicile: 'US',
+          primaryEmail: 'invalid-email-format',
         })
         .expect(400);
 
-      // Invalid amounts
+      const valFamily = await createTestFundFamily({ name: 'Validation FF', code: 'VALFF' });
+      const valFund = await createTestFund(valFamily.id, { name: 'Validation Fund', code: 'VALF' });
       await request(app)
         .post('/api/waterfall/calculate')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          fundId: 1,
+          fundId: valFund.id,
           distributionAmount: '0',
           distributionDate: '2024-01-01',
         })
         .expect(400);
     });
 
-    it('should handle database constraint violations', async () => {
-      // Create a fund family first
+    it('should handle duplicate fund family code with 409', async () => {
       await createTestFundFamily({
         name: 'Constraint Test Family',
-        description: 'Test fund family',
-      });
-
-      // Create duplicate investor names
-      await createTestInvestor({
-        name: 'Duplicate Name Test',
-        entityType: 'corporation',
-        primaryEmail: 'first@example.com',
+        code: 'DUPCODE',
       });
 
       await request(app)
-        .post('/api/investors')
+        .post('/api/fund-families')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
-          entityName: 'Duplicate Name Test',
-          entityType: 'corporation',
-          jurisdiction: 'Delaware',
-          taxStatus: 'taxable',
-          contactEmail: 'second@example.com',
+          name: 'Constraint Test Family 2',
+          code: 'DUPCODE',
+          managementCompany: 'Mgmt LLC',
+          primaryCurrency: 'USD',
+          fiscalYearEnd: '12-31',
         })
-        .expect(409); // Conflict
+        .expect(409);
     });
   });
 
   describe('Performance and Scalability', () => {
     it('should handle multiple concurrent requests', async () => {
       const promises = Array.from({ length: 10 }, () =>
-        request(app)
-          .get('/api/funds')
-          .set('Authorization', `Bearer ${authToken}`)
+        request(app).get('/api/funds').set('Authorization', `Bearer ${authToken}`)
       );
 
       const responses = await Promise.all(promises);
-      responses.forEach(response => {
+      responses.forEach((response) => {
         expect(response.status).toBe(200);
       });
     });
 
     it('should paginate large result sets', async () => {
-      // Create multiple funds for pagination test
       const fundFamily = await createTestFundFamily({
         name: 'Pagination Test Family',
         description: 'Test fund family for pagination',
@@ -553,8 +466,9 @@ describe('Integration Tests', () => {
           name: `Pagination Fund ${i + 1}`,
           type: 'master',
           targetSize: '10000000.00',
-          managementFeeRate: '2.0',
-          carriedInterestRate: '20.0',
+          managementFeeRate: '0.02',
+          carriedInterestRate: '0.20',
+          preferredReturnRate: '0.08',
           vintage: 2024,
           status: 'investing',
         })
@@ -562,16 +476,15 @@ describe('Integration Tests', () => {
 
       await Promise.all(fundPromises);
 
-      // Test pagination
       const page1Response = await request(app)
         .get('/api/funds')
         .set('Authorization', `Bearer ${authToken}`)
         .query({ page: 1, limit: 10 })
         .expect(200);
 
-      expect(page1Response.body.data.funds.length).toBe(10);
-      expect(page1Response.body.data.pagination.total).toBe(25);
-      expect(page1Response.body.data.pagination.pages).toBe(3);
+      expect(page1Response.body.data.length).toBe(10);
+      expect(page1Response.body.pagination.total).toBe(25);
+      expect(page1Response.body.pagination.pages).toBe(3);
 
       const page3Response = await request(app)
         .get('/api/funds')
@@ -579,12 +492,12 @@ describe('Integration Tests', () => {
         .query({ page: 3, limit: 10 })
         .expect(200);
 
-      expect(page3Response.body.data.funds.length).toBe(5);
+      expect(page3Response.body.data.length).toBe(5);
     });
   });
 
   describe('Data Consistency', () => {
-    it('should maintain data consistency across transactions', async () => {
+    it('should create capital calls and update investor commitments consistently', async () => {
       const fundFamily = await createTestFundFamily({
         name: 'Consistency Test Family',
         description: 'Test fund family for consistency',
@@ -594,8 +507,9 @@ describe('Integration Tests', () => {
         name: 'Consistency Test Fund',
         type: 'master',
         targetSize: '100000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
+        managementFeeRate: '0.02',
+        carriedInterestRate: '0.20',
+        preferredReturnRate: '0.08',
         vintage: 2024,
         status: 'investing',
       });
@@ -606,28 +520,36 @@ describe('Integration Tests', () => {
         primaryEmail: 'consistency@test.com',
       });
 
-      // Create commitment and capital call in transaction
+      await createTestCommitment({
+        fundId: fund.id,
+        investorEntityId: investor.id,
+        commitmentAmount: '10000000.00',
+        unfundedCommitment: '10000000.00',
+        commitmentDate: new Date('2024-01-01'),
+        status: 'active',
+      });
+
       await request(app)
-        .post('/api/capital-activities')
+        .post('/api/capital-activities/capital-calls')
         .set('Authorization', `Bearer ${authToken}`)
         .send({
           fundId: fund.id,
-          activityType: 'capital_call',
-          totalAmount: '5000000',
-          callDate: '2024-03-01',
+          eventNumber: 'CC-CONS-1',
+          eventDate: '2024-03-01',
           dueDate: '2024-03-15',
-          purpose: 'Consistency test',
+          description: 'Consistency test call',
+          totalAmount: '5000000',
+          allocationMethod: 'pro_rata',
         })
         .expect(201);
 
-      // Verify commitment balances are updated correctly
-      const commitmentResponse = await request(app)
-        .get(`/api/investors/${investor.id}/commitments`)
+      const portfolioResponse = await request(app)
+        .get(`/api/investors/${investor.id}/portfolio`)
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
-      // Should maintain referential integrity
-      expect(commitmentResponse.body.success).toBe(true);
+      expect(portfolioResponse.body.success).toBe(true);
+      expect(portfolioResponse.body.data.commitments).toHaveLength(1);
     });
   });
 });

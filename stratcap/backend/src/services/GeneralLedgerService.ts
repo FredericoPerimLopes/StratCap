@@ -255,6 +255,9 @@ export class GeneralLedgerService {
     const t = transaction || await sequelize.transaction();
 
     try {
+      if (!Array.isArray(request.lineItems) || request.lineItems.length === 0) {
+        throw new AppError('Journal entry must have at least one line item', 400);
+      }
       // Validate line items
       await this.validateJournalEntryLineItems(request.lineItems, t);
 
@@ -483,7 +486,7 @@ export class GeneralLedgerService {
       const reversalEntry = await this.createJournalEntry(reversalRequest, reversedBy, t);
 
       // Auto-post the reversal entry
-      await this.postJournalEntry(reversalEntry.id, reversedBy, t);
+      const postedReversal = await this.postJournalEntry(reversalEntry.id, reversedBy, t);
 
       // Update original entry
       await originalEntry.update({
@@ -498,7 +501,7 @@ export class GeneralLedgerService {
         await t.commit();
       }
 
-      return reversalEntry;
+      return postedReversal;
     } catch (error) {
       if (!transaction) {
         await t.rollback();

@@ -88,8 +88,28 @@ jobs:
     - name: Run backend unit tests
       working-directory: stratcap
       env:
-        JWT_SECRET: test-secret-key
+        JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
       run: npm run test:unit -w backend
+
+    - name: Run backend integration tests
+      working-directory: stratcap
+      env:
+        NODE_ENV: test
+        RUN_DB_TESTS: 'true'
+        DB_HOST: localhost
+        DB_PORT: 5432
+        DB_USER: postgres
+        DB_PASSWORD: postgres
+        DB_NAME: stratcap_test
+        DB_SSL: 'false'
+        REDIS_HOST: localhost
+        REDIS_PORT: 6379
+        RATE_LIMIT_MAX_REQUESTS: '10000'
+        JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
+        JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
+        ENCRYPTION_KEY: ci-test-encryption-key-min-32-chars
+        SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
+      run: npm run test:integration -w backend
 
     - name: Run frontend unit tests
       working-directory: stratcap
@@ -163,23 +183,12 @@ jobs:
           type=sha,prefix={{branch}}-
           type=raw,value=latest,enable={{is_default_branch}}
 
-    - name: Create Dockerfile for backend
-      run: |
-        cat > stratcap/backend/Dockerfile << 'EOF'
-        FROM node:20-alpine
-        WORKDIR /app
-        COPY package*.json ./
-        RUN npm ci --only=production
-        COPY . .
-        EXPOSE 5000
-        CMD ["npm", "start"]
-        EOF
-
     - name: Build and push Docker image
       uses: docker/build-push-action@v5
       continue-on-error: true
       with:
-        context: ./stratcap/backend
+        context: ./stratcap
+        file: ./stratcap/backend/Dockerfile
         platforms: linux/amd64
         push: true
         tags: ${{ steps.meta.outputs.tags }}
@@ -240,27 +249,12 @@ jobs:
           type=sha,prefix={{branch}}-
           type=raw,value=latest,enable={{is_default_branch}}
 
-    - name: Create Dockerfile for frontend
-      run: |
-        cat > stratcap/frontend/Dockerfile << 'EOF'
-        FROM node:20-alpine as builder
-        WORKDIR /app
-        COPY package*.json ./
-        RUN npm ci
-        COPY . .
-        RUN npm run build
-        
-        FROM nginx:alpine
-        COPY --from=builder /app/dist /usr/share/nginx/html
-        EXPOSE 80
-        CMD ["nginx", "-g", "daemon off;"]
-        EOF
-
     - name: Build and push Docker image
       uses: docker/build-push-action@v5
       continue-on-error: true
       with:
-        context: ./stratcap/frontend
+        context: ./stratcap
+        file: ./stratcap/frontend/Dockerfile
         platforms: linux/amd64
         push: true
         tags: ${{ steps.meta.outputs.tags }}

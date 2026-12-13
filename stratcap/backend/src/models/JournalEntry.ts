@@ -96,14 +96,18 @@ export class JournalEntry extends Model<JournalEntryAttributes, JournalEntryCrea
     return this.status === 'posted' && !this.reversalId;
   }
 
+  private static entrySequence = 0;
+
   /**
    * Generate entry number
    */
   public static generateEntryNumber(date: Date): string {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
-    const timestamp = Date.now().toString().slice(-6);
-    return `JE${year}${month}-${timestamp}`;
+    const suffix = ((Date.now() + ++JournalEntry.entrySequence) % 1000000)
+      .toString()
+      .padStart(6, '0');
+    return `JE${year}${month}-${suffix}`;
   }
 }
 

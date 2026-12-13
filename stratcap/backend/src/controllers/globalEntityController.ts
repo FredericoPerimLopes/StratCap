@@ -28,6 +28,12 @@ const parseIdList = (raw: unknown): number[] => {
   ));
 };
 
+const parsePositiveIntParam = (raw: unknown): number | null => {
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
 type DirectoryEntityType = 'person' | 'corporation' | 'partnership' | 'trust' | 'foundation' | 'government' | 'other';
 
 const INVESTOR_TYPE_MAP: Record<string, DirectoryEntityType> = {
@@ -632,9 +638,24 @@ export class GlobalEntityController {
       );
 
       // Paginate results
-      const pageNum = parseInt(page as string);
-      const pageSize = parseInt(limit as string);
-      const startIndex = (pageNum - 1) * pageSize;
+      const rawPage = req.query.page;
+      const rawLimit = req.query.limit;
+      const rawOffset = req.query.offset;
+      if (rawPage !== undefined && (!/^\d+$/.test(String(rawPage)) || Number(rawPage) < 1)) {
+        res.status(400).json({ success: false, error: 'Invalid page parameter' });
+        return;
+      }
+      if (rawLimit !== undefined && (!/^\d+$/.test(String(rawLimit)) || Number(rawLimit) < 1)) {
+        res.status(400).json({ success: false, error: 'Invalid limit parameter' });
+        return;
+      }
+      if (rawOffset !== undefined && !/^\d+$/.test(String(rawOffset))) {
+        res.status(400).json({ success: false, error: 'Invalid offset parameter' });
+        return;
+      }
+      const pageNum = parseInt(page as string, 10);
+      const pageSize = parseInt(limit as string, 10);
+      const startIndex = rawOffset !== undefined ? parseInt(rawOffset as string, 10) : (pageNum - 1) * pageSize;
       const endIndex = startIndex + pageSize;
 
       const paginatedEntities = entities.slice(startIndex, endIndex);
@@ -780,9 +801,16 @@ export class GlobalEntityController {
    */
   getInvestorSummary = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { investorId } = req.params;
+      const investorIdNum = parsePositiveIntParam(req.params.investorId);
+      if (investorIdNum === null) {
+        res.status(404).json({
+          success: false,
+          error: 'Investor entity not found'
+        });
+        return;
+      }
 
-      const investorEntity = await GlobalEntity.findByEntityReference('investor', parseInt(investorId));
+      const investorEntity = await GlobalEntity.findByEntityReference('investor', investorIdNum);
       
       if (!investorEntity) {
         res.status(404).json({
@@ -885,10 +913,17 @@ export class GlobalEntityController {
    */
   getInvestorPortfolio = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { investorId } = req.params;
+      const investorIdNum = parsePositiveIntParam(req.params.investorId);
       const { includeMetrics = 'true' } = req.query;
+      if (investorIdNum === null) {
+        res.status(404).json({
+          success: false,
+          error: 'Investor entity not found'
+        });
+        return;
+      }
 
-      const investorEntity = await GlobalEntity.findByEntityReference('investor', parseInt(investorId));
+      const investorEntity = await GlobalEntity.findByEntityReference('investor', investorIdNum);
       
       if (!investorEntity) {
         res.status(404).json({
@@ -902,7 +937,7 @@ export class GlobalEntityController {
       const fundRelationships = investorEntity.relationships.filter(rel => rel.entityType === 'fund');
       
       const portfolio = {
-        investorId: parseInt(investorId),
+        investorId: investorIdNum,
         investorName: investorEntity.name,
         funds: [] as any[],
         summary: {
@@ -990,9 +1025,16 @@ export class GlobalEntityController {
    */
   getFundSummary = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { fundId } = req.params;
+      const fundIdNum = parsePositiveIntParam(req.params.fundId);
+      if (fundIdNum === null) {
+        res.status(404).json({
+          success: false,
+          error: 'Fund entity not found'
+        });
+        return;
+      }
 
-      const fundEntity = await GlobalEntity.findByEntityReference('fund', parseInt(fundId));
+      const fundEntity = await GlobalEntity.findByEntityReference('fund', fundIdNum);
       
       if (!fundEntity) {
         res.status(404).json({
@@ -1023,9 +1065,16 @@ export class GlobalEntityController {
    */
   getFundInvestorBase = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { fundId } = req.params;
+      const fundIdNum = parsePositiveIntParam(req.params.fundId);
+      if (fundIdNum === null) {
+        res.status(404).json({
+          success: false,
+          error: 'Fund entity not found'
+        });
+        return;
+      }
 
-      const fundEntity = await GlobalEntity.findByEntityReference('fund', parseInt(fundId));
+      const fundEntity = await GlobalEntity.findByEntityReference('fund', fundIdNum);
       
       if (!fundEntity) {
         res.status(404).json({
@@ -1039,7 +1088,7 @@ export class GlobalEntityController {
       const investorRelationships = fundEntity.relationships.filter(rel => rel.entityType === 'investor');
       
       const investorBase = {
-        fundId: parseInt(fundId),
+        fundId: fundIdNum,
         fundName: fundEntity.name,
         totalInvestors: investorRelationships.length,
         investors: [] as any[],
@@ -1108,9 +1157,16 @@ export class GlobalEntityController {
    */
   getInvestmentSummary = async (req: Request, res: Response): Promise<void> => {
     try {
-      const { investmentId } = req.params;
+      const investmentIdNum = parsePositiveIntParam(req.params.investmentId);
+      if (investmentIdNum === null) {
+        res.status(404).json({
+          success: false,
+          error: 'Investment entity not found'
+        });
+        return;
+      }
 
-      const investmentEntity = await GlobalEntity.findByEntityReference('investment', parseInt(investmentId));
+      const investmentEntity = await GlobalEntity.findByEntityReference('investment', investmentIdNum);
       
       if (!investmentEntity) {
         res.status(404).json({

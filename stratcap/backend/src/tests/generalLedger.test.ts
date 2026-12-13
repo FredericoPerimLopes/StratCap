@@ -1,13 +1,26 @@
 import { GeneralLedgerService, JournalEntryRequest, GLAccountRequest, TrialBalanceOptions } from '../services/GeneralLedgerService';
 import { GLAccount } from '../models/GLAccount';
 import { JournalEntry } from '../models/JournalEntry';
+import { User, sequelize } from '../models';
 import { Decimal } from 'decimal.js';
 
 describe('GeneralLedgerService', () => {
   let generalLedgerService: GeneralLedgerService;
-  const TEST_USER_ID = 1; // Use numeric user ID instead of string
+  let TEST_USER_ID: number;
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await sequelize.query(
+      'TRUNCATE TABLE "JournalEntryLineItems", "JournalEntries", "GLAccounts", "Users" RESTART IDENTITY CASCADE'
+    );
+    const user = await User.create({
+      email: 'gl-test@example.com',
+      password: 'password123',
+      firstName: 'GL',
+      lastName: 'Tester',
+      role: 'admin',
+      isActive: true,
+    });
+    TEST_USER_ID = user.id;
     generalLedgerService = new GeneralLedgerService();
   });
 
@@ -374,19 +387,19 @@ describe('GeneralLedgerService', () => {
       const cashAccount = trialBalance.find(account => account.accountNumber === '1000');
       expect(cashAccount).toBeDefined();
       expect(cashAccount!.accountName).toBe('Cash');
-      expect(cashAccount!.debitBalance).toBe('100000'); // Initial capital investment
+      expect(cashAccount!.debitBalance).toBe('100000.00'); // Initial capital investment
 
       const capitalAccount = trialBalance.find(account => account.accountNumber === '3000');
       expect(capitalAccount).toBeDefined();
-      expect(capitalAccount!.creditBalance).toBe('100000');
+      expect(capitalAccount!.creditBalance).toBe('100000.00');
 
       const revenueAccount = trialBalance.find(account => account.accountNumber === '4000');
       expect(revenueAccount).toBeDefined();
-      expect(revenueAccount!.creditBalance).toBe('25000');
+      expect(revenueAccount!.creditBalance).toBe('25000.00');
 
       const expenseAccount = trialBalance.find(account => account.accountNumber === '5000');
       expect(expenseAccount).toBeDefined();
-      expect(expenseAccount!.debitBalance).toBe('15000');
+      expect(expenseAccount!.debitBalance).toBe('15000.00');
 
       // Verify trial balance is balanced
       const totalDebits = trialBalance.reduce((sum, account) => 

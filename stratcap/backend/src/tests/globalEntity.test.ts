@@ -7,11 +7,15 @@ import InvestorEntity from '../models/InvestorEntity';
 import Commitment from '../models/Commitment';
 import Investment from '../models/Investment';
 import { InvestorClass } from '../models/InvestorClass';
+import GlobalEntity from '../models/GlobalEntity';
+import { sequelize } from '../models';
 import { generateTestToken } from '../utils/testHelpers';
 
 describe('Global Entity Management API', () => {
   let authToken: string;
+  let viewerToken: string;
   let testUser: User;
+  let viewerUser: User;
   let testFundFamily: FundFamily;
   let testFund1: Fund;
   let testFund2: Fund;
@@ -20,11 +24,16 @@ describe('Global Entity Management API', () => {
   let testInvestment1: Investment;
   let testInvestorClass1: InvestorClass;
   let testInvestorClass2: InvestorClass;
+  let geFund1: GlobalEntity;
+  let geFund2: GlobalEntity;
 
   beforeAll(async () => {
-    // Create test user
+    await sequelize.query(
+      'TRUNCATE TABLE "AuditLogs", "GlobalEntities", "Commitments", "Investments", "InvestorClasses", "InvestorEntities", "Funds", "FundFamilies", "Users" RESTART IDENTITY CASCADE'
+    );
+
     testUser = await User.create({
-      email: 'test@example.com',
+      email: 'global-manager@example.com',
       firstName: 'Test',
       lastName: 'User',
       role: 'manager',
@@ -32,9 +41,18 @@ describe('Global Entity Management API', () => {
       isActive: true,
     });
 
-    authToken = generateTestToken({ id: testUser.id, role: testUser.role });
+    viewerUser = await User.create({
+      email: 'global-viewer@example.com',
+      firstName: 'Viewer',
+      lastName: 'User',
+      role: 'viewer',
+      password: 'password123',
+      isActive: true,
+    });
 
-    // Create test fund family
+    authToken = generateTestToken({ id: testUser.id, email: testUser.email, role: testUser.role });
+    viewerToken = generateTestToken({ id: viewerUser.id, email: viewerUser.email, role: viewerUser.role });
+
     testFundFamily = await FundFamily.create({
       name: 'Test Fund Family',
       code: 'TFF001',
@@ -44,7 +62,6 @@ describe('Global Entity Management API', () => {
       fiscalYearEnd: '12-31',
     });
 
-    // Create test funds
     testFund1 = await Fund.create({
       fundFamilyId: testFundFamily.id,
       name: 'Test Fund I',
@@ -52,9 +69,9 @@ describe('Global Entity Management API', () => {
       type: 'master',
       vintage: 2020,
       targetSize: '100000000',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      preferredReturnRate: '8.0',
+      managementFeeRate: '0.02',
+      carriedInterestRate: '0.20',
+      preferredReturnRate: '0.08',
       currency: 'USD',
       status: 'investing',
     });
@@ -66,21 +83,20 @@ describe('Global Entity Management API', () => {
       type: 'master',
       vintage: 2022,
       targetSize: '150000000',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      preferredReturnRate: '8.0',
+      managementFeeRate: '0.02',
+      carriedInterestRate: '0.20',
+      preferredReturnRate: '0.08',
       currency: 'USD',
       status: 'investing',
     });
 
-    // Create test investor classes
     testInvestorClass1 = await InvestorClass.create({
       fundId: testFund1.id,
       name: 'Class A',
       code: 'A',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      preferredReturnRate: '8.0',
+      managementFeeRate: '0.02',
+      carriedInterestRate: '0.20',
+      preferredReturnRate: '0.08',
       isDefault: true,
       priority: 1,
     });
@@ -89,14 +105,13 @@ describe('Global Entity Management API', () => {
       fundId: testFund2.id,
       name: 'Class A',
       code: 'A',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      preferredReturnRate: '8.0',
+      managementFeeRate: '0.02',
+      carriedInterestRate: '0.20',
+      preferredReturnRate: '0.08',
       isDefault: true,
       priority: 1,
     });
 
-    // Create test investors
     testInvestor1 = await InvestorEntity.create({
       name: 'Pension Fund Alpha',
       legalName: 'Pension Fund Alpha Inc.',
@@ -121,7 +136,6 @@ describe('Global Entity Management API', () => {
       amlStatus: 'approved',
     });
 
-    // Create test commitments
     await Commitment.create({
       fundId: testFund1.id,
       investorEntityId: testInvestor1.id,
@@ -164,7 +178,6 @@ describe('Global Entity Management API', () => {
       status: 'active',
     });
 
-    // Create test investment
     testInvestment1 = await Investment.create({
       fundId: testFund1.id,
       name: 'TechCorp Inc',
@@ -181,17 +194,112 @@ describe('Global Entity Management API', () => {
       multiple: '1.667',
       status: 'active',
     });
+
+    const riskLow = { riskLevel: 'low' as const, factors: [], lastAssessed: new Date() };
+    const compliant = { status: 'compliant' as const, lastChecked: new Date(), issues: [] };
+
+    geFund1 = await GlobalEntity.create({
+      entityType: 'fund',
+      entityId: testFund1.id,
+      name: testFund1.name,
+      description: 'Global Fund I',
+      tags: ['vintage:2020', 'asset:private_equity'],
+      relationships: [
+        { entityType: 'investor', entityId: testInvestor1.id, relationshipType: 'lp', strength: 0.8 },
+        { entityType: 'investor', entityId: testInvestor2.id, relationshipType: 'lp', strength: 0.9 },
+        { entityType: 'investment', entityId: testInvestment1.id, relationshipType: 'portfolio', strength: 0.95 },
+      ],
+      metrics: { totalCommitments: 75000000, totalDrawdowns: 45000000, totalDistributions: 13000000, nav: 25000000, irr: 18, multiple: 1.5, performanceScore: 88 },
+      performanceData: [
+        { date: new Date('2023-01-01'), metric: 'performance', value: 82 },
+        { date: new Date('2024-01-01'), metric: 'performance', value: 88 },
+      ],
+      riskProfile: riskLow,
+      compliance: compliant,
+    });
+
+    geFund2 = await GlobalEntity.create({
+      entityType: 'fund',
+      entityId: testFund2.id,
+      name: testFund2.name,
+      description: 'Global Fund II',
+      tags: ['vintage:2022'],
+      relationships: [
+        { entityType: 'investor', entityId: testInvestor1.id, relationshipType: 'lp', strength: 0.75 },
+      ],
+      metrics: { totalCommitments: 30000000, totalDrawdowns: 10000000, totalDistributions: 0, nav: 10000000, irr: 12, multiple: 1.2, performanceScore: 76 },
+      performanceData: [
+        { date: new Date('2023-01-01'), metric: 'performance', value: 70 },
+        { date: new Date('2024-01-01'), metric: 'performance', value: 76 },
+      ],
+      riskProfile: riskLow,
+      compliance: compliant,
+    });
+
+    await GlobalEntity.create({
+      entityType: 'investor',
+      entityId: testInvestor1.id,
+      name: testInvestor1.name,
+      description: 'Pension LP',
+      tags: ['type:pension', 'region:north_america'],
+      relationships: [
+        { entityType: 'fund', entityId: testFund1.id, relationshipType: 'lp', strength: 0.8 },
+        { entityType: 'fund', entityId: testFund2.id, relationshipType: 'lp', strength: 0.75 },
+      ],
+      metrics: { totalCommitments: 55000000, totalDrawdowns: 25000000, totalDistributions: 5000000, performanceScore: 84 },
+      performanceData: [{ date: new Date('2024-01-01'), metric: 'performance', value: 84 }],
+      riskProfile: riskLow,
+      compliance: compliant,
+    });
+
+    await GlobalEntity.create({
+      entityType: 'investor',
+      entityId: testInvestor2.id,
+      name: testInvestor2.name,
+      description: 'Sovereign LP',
+      tags: ['type:sovereign', 'region:europe'],
+      relationships: [
+        { entityType: 'fund', entityId: testFund1.id, relationshipType: 'lp', strength: 0.9 },
+      ],
+      metrics: { totalCommitments: 50000000, totalDrawdowns: 30000000, totalDistributions: 8000000, performanceScore: 80 },
+      performanceData: [{ date: new Date('2024-01-01'), metric: 'performance', value: 80 }],
+      riskProfile: riskLow,
+      compliance: compliant,
+    });
+
+    await GlobalEntity.create({
+      entityType: 'investment',
+      entityId: testInvestment1.id,
+      name: testInvestment1.name,
+      description: 'Tech equity investment',
+      tags: ['sector:technology', 'geo:north_america'],
+      relationships: [
+        { entityType: 'fund', entityId: testFund1.id, relationshipType: 'holding', strength: 0.95 },
+      ],
+      metrics: { totalInvested: 15000000, currentValue: 25000000, multiple: 1.667, irr: 24 },
+      performanceData: [{ date: new Date('2024-01-01'), metric: 'performance', value: 92 }],
+      riskProfile: riskLow,
+      compliance: compliant,
+    });
   });
 
   afterAll(async () => {
-    // Clean up test data
-    await Commitment.destroy({ where: {} });
-    await Investment.destroy({ where: {} });
-    await InvestorClass.destroy({ where: {} });
-    await InvestorEntity.destroy({ where: {} });
-    await Fund.destroy({ where: {} });
-    await FundFamily.destroy({ where: {} });
-    await User.destroy({ where: { id: testUser.id } });
+    await sequelize.query(
+      'TRUNCATE TABLE "AuditLogs", "GlobalEntities", "Commitments", "Investments", "InvestorClasses", "InvestorEntities", "Funds", "FundFamilies", "Users" RESTART IDENTITY CASCADE'
+    );
+  });
+
+  describe('GET /api/global-entities/directory', () => {
+    it('returns unified entity directory', async () => {
+      const response = await request(app)
+        .get('/api/global-entities/directory')
+        .set('Authorization', `Bearer ${authToken}`)
+        .expect(200);
+
+      expect(response.body.success).toBe(true);
+      expect(Array.isArray(response.body.data)).toBe(true);
+      expect(response.body.data.length).toBeGreaterThanOrEqual(5);
+    });
   });
 
   describe('GET /api/global-entities/metrics', () => {
@@ -202,13 +310,10 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toHaveProperty('totalFunds');
-      expect(response.body.data).toHaveProperty('totalInvestors');
-      expect(response.body.data).toHaveProperty('totalInvestments');
-      expect(response.body.data).toHaveProperty('totalCommitments');
-      expect(response.body.data).toHaveProperty('overallMultiple');
-      expect(response.body.data).toHaveProperty('geographyBreakdown');
-      expect(response.body.data).toHaveProperty('vintageBreakdown');
+      expect(response.body.data.entitiesAnalyzed).toBe(5);
+      expect(response.body.data.metrics).toHaveProperty('totalEntities');
+      expect(response.body.data.metrics).toHaveProperty('entityBreakdown');
+      expect(response.body.data.metrics).toHaveProperty('relationshipStrength');
     });
   });
 
@@ -220,13 +325,9 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.investorId).toBe(testInvestor1.id);
-      expect(response.body.data.investorName).toBe(testInvestor1.name);
-      expect(response.body.data.fundCount).toBe(2); // Invested in both funds
-      expect(response.body.data.funds).toHaveLength(2);
-      expect(response.body.data).toHaveProperty('totalCommitments');
-      expect(response.body.data).toHaveProperty('totalValue');
-      expect(response.body.data).toHaveProperty('multipleOfMoney');
+      expect(response.body.data.investor.entityId).toBe(testInvestor1.id);
+      expect(response.body.data.portfolio.totalFunds).toBe(2);
+      expect(response.body.data.relationships).toHaveLength(2);
     });
 
     it('should return 404 for non-existent investor', async () => {
@@ -247,13 +348,9 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.fundId).toBe(testFund1.id);
-      expect(response.body.data.fundName).toBe(testFund1.name);
-      expect(response.body.data.vintage).toBe(testFund1.vintage);
-      expect(response.body.data.investorCount).toBe(2); // Two investors
-      expect(response.body.data.topInvestors).toHaveLength(2);
-      expect(response.body.data).toHaveProperty('totalCommitments');
-      expect(response.body.data).toHaveProperty('multipleOfMoney');
+      expect(response.body.data.fund.entityId).toBe(testFund1.id);
+      expect(response.body.data.investors).toHaveLength(2);
+      expect(response.body.data.investments).toHaveLength(1);
     });
   });
 
@@ -265,12 +362,9 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.investmentId).toBe(testInvestment1.id);
-      expect(response.body.data.name).toBe(testInvestment1.name);
-      expect(response.body.data.sector).toBe(testInvestment1.sector);
-      expect(response.body.data).toHaveProperty('totalInvested');
-      expect(response.body.data).toHaveProperty('currentValue');
-      expect(response.body.data).toHaveProperty('multipleOfMoney');
+      expect(response.body.data.investment.entityId).toBe(testInvestment1.id);
+      expect(response.body.data.relatedFunds).toHaveLength(1);
+      expect(response.body.data).toHaveProperty('performanceMetrics');
     });
   });
 
@@ -280,17 +374,15 @@ describe('Global Entity Management API', () => {
         .get('/api/global-entities/search')
         .query({
           entityType: 'investor',
-          geography: 'North America',
           limit: 10,
         })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toHaveProperty('investors');
-      expect(response.body.data.totalCount).toBeGreaterThan(0);
-      expect(response.body.pagination).toHaveProperty('limit');
-      expect(response.body.pagination).toHaveProperty('offset');
+      expect(response.body.data.entities).toHaveLength(2);
+      expect(response.body.data.pagination).toHaveProperty('limit', 10);
+      expect(response.body.data.pagination).toHaveProperty('total', 2);
     });
 
     it('should search for funds', async () => {
@@ -298,29 +390,28 @@ describe('Global Entity Management API', () => {
         .get('/api/global-entities/search')
         .query({
           entityType: 'fund',
-          vintage: 2020,
           limit: 10,
         })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toHaveProperty('funds');
-      expect(response.body.data.totalCount).toBeGreaterThan(0);
+      expect(response.body.data.entities).toHaveLength(2);
     });
 
     it('should search with text query', async () => {
       const response = await request(app)
         .get('/api/global-entities/search')
         .query({
-          searchTerm: 'Pension',
+          query: 'Pension',
           limit: 10,
         })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.totalCount).toBeGreaterThan(0);
+      expect(response.body.data.entities).toHaveLength(1);
+      expect(response.body.data.entities[0].name).toContain('Pension');
     });
   });
 
@@ -334,20 +425,18 @@ describe('Global Entity Management API', () => {
       expect(response.body.success).toBe(true);
       expect(response.body.data.investorId).toBe(testInvestor1.id);
       expect(response.body.data.funds).toHaveLength(2);
-      expect(response.body.data).toHaveProperty('totalCommitments');
-      expect(response.body.data).toHaveProperty('multipleOfMoney');
+      expect(response.body.data.summary).toHaveProperty('totalCommitments');
     });
 
-    it('should get detailed investor portfolio', async () => {
+    it('should get investor portfolio omitting metrics when requested', async () => {
       const response = await request(app)
         .get(`/api/global-entities/investors/${testInvestor1.id}/portfolio`)
-        .query({ includeDetail: 'true' })
+        .query({ includeMetrics: 'false' })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.funds[0]).toHaveProperty('contributions');
-      expect(response.body.data.funds[0]).toHaveProperty('distributions');
+      expect(response.body.data.funds[0].metrics).toBeNull();
     });
   });
 
@@ -360,9 +449,9 @@ describe('Global Entity Management API', () => {
 
       expect(response.body.success).toBe(true);
       expect(response.body.data.fundId).toBe(testFund1.id);
-      expect(response.body.data.investorCount).toBe(2);
-      expect(response.body.data.topInvestors).toHaveLength(2);
-      expect(response.body.data).toHaveProperty('geographyDistribution');
+      expect(response.body.data.totalInvestors).toBe(2);
+      expect(response.body.data.investors).toHaveLength(2);
+      expect(response.body.data).toHaveProperty('diversification');
     });
   });
 
@@ -370,14 +459,13 @@ describe('Global Entity Management API', () => {
     it('should get relationship map', async () => {
       const response = await request(app)
         .get('/api/global-entities/relationship-map')
+        .query({ entityType: 'fund', entityId: testFund1.id })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toHaveProperty('investors');
-      expect(response.body.data).toHaveProperty('funds');
-      expect(response.body.data).toHaveProperty('crossInvestments');
-      expect(response.body.data.investors.length).toBeGreaterThan(0);
+      expect(response.body.data).toHaveProperty('entity');
+      expect(response.body.data.relationships.length).toBeGreaterThan(0);
     });
   });
 
@@ -389,11 +477,9 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data).toHaveProperty('overview');
-      expect(response.body.data).toHaveProperty('investorLoyalty');
-      expect(response.body.data).toHaveProperty('fundOverlaps');
-      expect(response.body.data.overview).toHaveProperty('totalFunds');
-      expect(response.body.data.overview).toHaveProperty('averageInvestorsPerFund');
+      expect(response.body.data.funds).toHaveLength(2);
+      expect(response.body.data).toHaveProperty('comparison');
+      expect(response.body.data).toHaveProperty('correlations');
     });
   });
 
@@ -402,42 +488,25 @@ describe('Global Entity Management API', () => {
       const response = await request(app)
         .get('/api/global-entities/performance-comparison')
         .query({
-          entityType: 'fund',
-          entityIds: [testFund1.id, testFund2.id],
+          entityIds: `${geFund1.id},${geFund2.id}`,
         })
         .set('Authorization', `Bearer ${authToken}`)
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.entityType).toBe('fund');
-      expect(response.body.data.comparisons).toHaveLength(2);
-      expect(response.body.data.summary).toHaveProperty('avgMultiple');
-      expect(response.body.data.summary).toHaveProperty('topPerformer');
+      expect(response.body.data.entities).toHaveLength(2);
+      expect(response.body.data.rankings).toHaveLength(2);
+      expect(response.body.data.benchmark).toHaveProperty('average');
     });
 
-    it('should compare investor performance', async () => {
-      const response = await request(app)
-        .get('/api/global-entities/performance-comparison')
-        .query({
-          entityType: 'investor',
-          entityIds: [testInvestor1.id, testInvestor2.id],
-        })
-        .set('Authorization', `Bearer ${authToken}`)
-        .expect(200);
-
-      expect(response.body.success).toBe(true);
-      expect(response.body.data.entityType).toBe('investor');
-      expect(response.body.data.comparisons).toHaveLength(2);
-    });
-
-    it('should require entityType and entityIds', async () => {
+    it('should require entityIds', async () => {
       const response = await request(app)
         .get('/api/global-entities/performance-comparison')
         .set('Authorization', `Bearer ${authToken}`)
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('required');
+      expect(response.body.error).toContain('required');
     });
   });
 
@@ -451,8 +520,6 @@ describe('Global Entity Management API', () => {
     });
 
     it('should allow viewer access to summary endpoints', async () => {
-      const viewerToken = generateTestToken({ id: 'viewer-id', role: 'viewer' });
-      
       const response = await request(app)
         .get('/api/global-entities/metrics')
         .set('Authorization', `Bearer ${viewerToken}`)

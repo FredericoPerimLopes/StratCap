@@ -1,6 +1,10 @@
-// Set test environment
+// Set test environment before any app/config module loads
 process.env.NODE_ENV = 'test';
 process.env.DB_NAME = process.env.DB_NAME || 'stratcap_test';
+process.env.RATE_LIMIT_MAX_REQUESTS = process.env.RATE_LIMIT_MAX_REQUESTS || '10000';
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-key-at-least-32-chars';
+process.env.JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'test-jwt-refresh-secret-at-least-32-chars';
+process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-session-secret-key-at-least-32-chars';
 
 // Increase timeout for database operations
 jest.setTimeout(30000);
