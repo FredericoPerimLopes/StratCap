@@ -88,6 +88,9 @@ const InvestmentsPage = lazy(() => import('../pages/investments/InvestmentsPage'
 // Multi-Strategy Operations
 const RealEstatePage = lazy(() => import('../pages/real-estate/RealEstatePage'));
 const HedgeFundPage = lazy(() => import('../pages/hedge-funds/HedgeFundPage'));
+const PrivateCreditPage = lazy(() => import('../pages/private-credit/PrivateCreditPage'));
+const InfrastructurePage = lazy(() => import('../pages/infrastructure/InfrastructurePage'));
+const FXManagementPage = lazy(() => import('../pages/fx/FXManagementPage'));
 
 // LP Portal
 const LpPortalPage = lazy(() => import('../pages/lp-portal/LpPortalPage'));
@@ -218,6 +221,9 @@ const AppRoutes: React.FC = () => {
           {/* Multi-Strategy Operations */}
           <Route path="real-estate" element={<RealEstatePage />} />
           <Route path="hedge-funds" element={<HedgeFundPage />} />
+          <Route path="private-credit" element={<PrivateCreditPage />} />
+          <Route path="infrastructure" element={<InfrastructurePage />} />
+          <Route path="fx" element={<FXManagementPage />} />
 
           {/* LP Portal (investor-scoped; GPs preview any LP) */}
           <Route path="lp-portal" element={<LpPortalPage />} />

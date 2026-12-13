@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "jest --coverage",
-    "test:unit": "jest --coverage=false --testPathPattern='tests/(waterfall|realEstate|hedgeFund|p2Services|p4Institutional|funds|investors|capitalActivity|feeManagement|performance)\\.test\\.ts'",
+    "test:unit": "jest --coverage=false --testPathPattern='tests/(waterfall|realEstate|hedgeFund|p2Services|p4Institutional|p5Features|funds|investors|capitalActivity|feeManagement|performance)\\.test\\.ts'",
     "test:integration": "RUN_DB_TESTS=true jest --coverage=false --runInBand --testPathPattern='(tests/(auth|fundFamily|api\\.integration|integration)|src/tests/(creditFacility|dataAnalysis|generalLedger|globalEntity))\\.test\\.ts'",
     "test:watch": "jest --watch",
     "lint": "eslint src --ext .ts",

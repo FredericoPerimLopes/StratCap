@@ -15,6 +15,9 @@ export interface JournalEntryAttributes {
   reversalId?: number;
   totalDebitAmount: string; // Stored as string for Decimal precision
   totalCreditAmount: string;
+  currency?: string;
+  functionalCurrency?: string;
+  exchangeRate?: string;
   fundId?: number;
   createdBy: number;
   postedBy?: number;
@@ -41,6 +44,9 @@ export class JournalEntry extends Model<JournalEntryAttributes, JournalEntryCrea
   public reversalId?: number;
   public totalDebitAmount!: string;
   public totalCreditAmount!: string;
+  public currency!: string;
+  public functionalCurrency!: string;
+  public exchangeRate!: string;
   public fundId?: number;
   public createdBy!: number;
   public postedBy?: number;
@@ -118,6 +124,8 @@ export interface JournalEntryLineItemAttributes {
   glAccountId: number;
   debitAmount: string;
   creditAmount: string;
+  functionalDebitAmount?: string | null;
+  functionalCreditAmount?: string | null;
   description?: string;
   reference?: string;
   fundId?: number;
@@ -137,6 +145,8 @@ export class JournalEntryLineItem extends Model<JournalEntryLineItemAttributes, 
   public glAccountId!: number;
   public debitAmount!: string;
   public creditAmount!: string;
+  public functionalDebitAmount?: string | null;
+  public functionalCreditAmount?: string | null;
   public description?: string;
   public reference?: string;
   public fundId?: number;
@@ -258,6 +268,27 @@ JournalEntry.init(
       },
       set(value: string | number | Decimal) {
         this.setDataValue('totalCreditAmount', new Decimal(value).toString());
+      },
+    },
+    currency: {
+      type: DataTypes.STRING(3),
+      allowNull: false,
+      defaultValue: 'USD',
+    },
+    functionalCurrency: {
+      type: DataTypes.STRING(3),
+      allowNull: false,
+      defaultValue: 'USD',
+    },
+    exchangeRate: {
+      type: DataTypes.DECIMAL(18, 8),
+      allowNull: false,
+      defaultValue: '1.00000000',
+      get() {
+        return this.getDataValue('exchangeRate')?.toString() || '1';
+      },
+      set(value: string | number | Decimal) {
+        this.setDataValue('exchangeRate', new Decimal(value ?? 1).toString());
       },
     },
     fundId: {
@@ -384,6 +415,28 @@ JournalEntryLineItem.init(
       },
       set(value: string | number | Decimal) {
         this.setDataValue('creditAmount', new Decimal(value).toString());
+      },
+    },
+    functionalDebitAmount: {
+      type: DataTypes.DECIMAL(20, 4),
+      allowNull: true,
+      get() {
+        const val = this.getDataValue('functionalDebitAmount');
+        return val === null || val === undefined ? null : val.toString();
+      },
+      set(value: string | number | Decimal | null | undefined) {
+        this.setDataValue('functionalDebitAmount', value === null || value === undefined ? null : new Decimal(value).toString());
+      },
+    },
+    functionalCreditAmount: {
+      type: DataTypes.DECIMAL(20, 4),
+      allowNull: true,
+      get() {
+        const val = this.getDataValue('functionalCreditAmount');
+        return val === null || val === undefined ? null : val.toString();
+      },
+      set(value: string | number | Decimal | null | undefined) {
+        this.setDataValue('functionalCreditAmount', value === null || value === undefined ? null : new Decimal(value).toString());
       },
     },
     description: {

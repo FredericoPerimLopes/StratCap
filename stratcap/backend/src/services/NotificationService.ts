@@ -1,9 +1,15 @@
+import nodemailer from 'nodemailer';
+import PDFDocument from 'pdfkit';
 import CapitalActivity from '../models/CapitalActivity';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import NotificationTemplate from '../models/NotificationTemplate';
+import NotificationQueue from '../models/NotificationQueue';
 import InvestorEntity from '../models/InvestorEntity';
 import Fund from '../models/Fund';
+import Commitment from '../models/Commitment';
+import investorStatementService from './InvestorStatementService';
+import { AppError } from '../middleware/errorHandler';
 
 export interface NotificationRecipient {
   email: string;
@@ -429,21 +435,26 @@ class NotificationService {
     recipients: string[];
     metadata?: Record<string, any>;
   }): Promise<void> {
-    // Handle both full NotificationData and simple notification objects
     if ('subject' in notificationDataOrSimple) {
-      // Full NotificationData
       const notificationData = notificationDataOrSimple as NotificationData;
-      // This would integrate with an actual email service like SendGrid, AWS SES, etc.
-      console.log('Sending notification:', {
-        to: notificationData.recipients.filter(r => r.type === 'primary').map(r => r.email),
-        cc: notificationData.recipients.filter(r => r.type === 'cc').map(r => r.email),
-        bcc: notificationData.recipients.filter(r => r.type === 'bcc').map(r => r.email),
-        subject: notificationData.subject,
-        bodyLength: notificationData.body.length,
-        attachmentCount: notificationData.attachments?.length || 0,
-      });
+      const { transporter } = this.createMailTransporter();
+      const primary = notificationData.recipients.filter((r) => r.type === 'primary').map((r) => r.email);
+      if (primary.length > 0) {
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || 'notices@stratcap.local',
+          to: primary.join(','),
+          cc: notificationData.recipients.filter((r) => r.type === 'cc').map((r) => r.email).join(',') || undefined,
+          bcc: notificationData.recipients.filter((r) => r.type === 'bcc').map((r) => r.email).join(',') || undefined,
+          subject: notificationData.subject,
+          text: notificationData.body,
+          attachments: notificationData.attachments?.map((a) => ({
+            filename: a.filename,
+            content: a.content,
+            contentType: a.contentType,
+          })),
+        });
+      }
     } else {
-      // Simple notification object
       const notification = notificationDataOrSimple;
       console.log('Sending simple notification:', {
         type: notification.type,
@@ -453,9 +464,367 @@ class NotificationService {
         metadata: notification.metadata,
       });
     }
+  }
 
-    // For now, just log that notification would be sent
-    // In production, implement actual email sending logic
+  private createMailTransporter() {
+    if (process.env.SMTP_HOST && process.env.SMTP_HOST.trim() && process.env.NODE_ENV !== 'test') {
+      return {
+        transportMode: 'smtp' as const,
+        transporter: nodemailer.createTransport({
+          host: process.env.SMTP_HOST.trim(),
+          port: Number(process.env.SMTP_PORT || 587),
+          secure: process.env.SMTP_SECURE === 'true',
+          ...(process.env.SMTP_USER
+            ? {
+                auth: {
+                  user: process.env.SMTP_USER,
+                  pass: process.env.SMTP_PASS || '',
+                },
+              }
+            : {}),
+        }),
+      };
+    }
+
+    return {
+      transportMode: 'json' as const,
+      transporter: nodemailer.createTransport({ jsonTransport: true }),
+    };
+  }
+
+  /** Render an official Capital Call / Distribution Notice PDF buffer via pdfkit. */
+  async renderCapitalCallNoticePdf(data: {
+    fundName: string;
+    fundCode: string;
+    currency: string;
+    eventType: string;
+    eventNumber: string;
+    eventDate: string;
+    dueDate?: string;
+    description: string;
+    totalAmount: string;
+    investorName: string;
+    allocationAmount: string;
+    unfundedCommitment?: string;
+  }): Promise<Buffer> {
+    return new Promise<Buffer>((resolve, reject) => {
+      const title =
+        data.eventType === 'distribution' ? 'Distribution Notice' : 'Capital Call Notice';
+      const doc = new PDFDocument({
+        size: 'LETTER',
+        margin: 50,
+        info: {
+          Title: `${title} ${data.eventNumber} - ${data.investorName}`,
+          Author: 'StratCap',
+        },
+      });
+      const chunks: Buffer[] = [];
+      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+
+      doc.font('Helvetica-Bold').fontSize(18).text(data.fundName, { align: 'left' });
+      doc.font('Helvetica').fontSize(12).text(`${title} #${data.eventNumber} (${data.fundCode})`);
+      doc.moveDown(0.5);
+      doc.moveTo(50, doc.y).lineTo(560, doc.y).stroke();
+      doc.moveDown(0.8);
+
+      const line = (label: string, value: string) => {
+        doc.font('Helvetica-Bold').fontSize(10).text(`${label}: `, { continued: true });
+        doc.font('Helvetica').text(value);
+      };
+
+      line('Investor', data.investorName);
+      line('Event Date', data.eventDate);
+      if (data.dueDate) line('Due Date', data.dueDate);
+      line('Currency', data.currency);
+      line('Total Event Amount', `${data.currency} ${data.totalAmount}`);
+      line('Investor Allocation', `${data.currency} ${data.allocationAmount}`);
+      if (data.unfundedCommitment !== undefined) {
+        line('Remaining Unfunded Commitment', `${data.currency} ${data.unfundedCommitment}`);
+      }
+      doc.moveDown(0.8);
+      doc.font('Helvetica-Bold').text('Purpose / Description');
+      doc.font('Helvetica').text(data.description || title);
+      doc.moveDown(1.5);
+      doc.fontSize(9).text('Issued via StratCap Institutional Platform.', { align: 'left' });
+
+      doc.end();
+    });
+  }
+
+  /** Persist a NotificationQueue entry and dispatch email (with optional PDF attachments). */
+  async dispatchEmailWithQueue(params: {
+    recipientId: number;
+    recipientType?: 'user' | 'investor' | 'group';
+    toEmail: string;
+    subject: string;
+    textBody: string;
+    attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
+    createdBy: number;
+    entityType?: string;
+    entityId?: number;
+    metadata?: Record<string, any>;
+  }) {
+    const queueItem = await NotificationQueue.createEmailNotification(
+      params.recipientId,
+      params.recipientType || 'investor',
+      params.toEmail,
+      params.subject,
+      params.textBody,
+      params.createdBy,
+      {
+        priority: 'high',
+        entityType: params.entityType,
+        entityId: params.entityId,
+        metadata: params.metadata,
+      }
+    );
+
+    const { transporter, transportMode } = this.createMailTransporter();
+    try {
+      const info: any = await transporter.sendMail({
+        from: process.env.SMTP_FROM || 'notices@stratcap.local',
+        to: params.toEmail,
+        subject: params.subject,
+        text: params.textBody,
+        attachments: params.attachments?.map((a) => ({
+          filename: a.filename,
+          content: a.content,
+          contentType: a.contentType,
+        })),
+      });
+
+      await queueItem.update({
+        status: 'sent',
+        sentAt: new Date(),
+        metadata: {
+          ...(queueItem.metadata || {}),
+          transportMode,
+          messageId: info?.messageId || null,
+          attachmentFilenames: params.attachments?.map((a) => a.filename) || [],
+        },
+      });
+
+      return {
+        queueId: queueItem.id,
+        status: 'sent' as const,
+        transportMode,
+        messageId: info?.messageId || null,
+      };
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      await queueItem.markAsFailed(reason);
+      return {
+        queueId: queueItem.id,
+        status: 'failed' as const,
+        transportMode,
+        error: reason,
+      };
+    }
+  }
+
+  /** Generate PDF notices for every investor allocation on a capital activity and email them. */
+  async dispatchCapitalActivityNotices(activityId: number, createdBy: number) {
+    const activity = await CapitalActivity.findByPk(activityId, {
+      include: [
+        { model: Fund, as: 'fund' },
+        {
+          model: CapitalAllocation,
+          as: 'capitalAllocations',
+          include: [
+            { model: InvestorEntity, as: 'investorEntity' },
+            { model: Commitment, as: 'commitment' },
+          ],
+        },
+        {
+          model: DistributionAllocation,
+          as: 'distributionAllocations',
+          include: [
+            { model: InvestorEntity, as: 'investorEntity' },
+            { model: Commitment, as: 'commitment' },
+          ],
+        },
+      ],
+    });
+
+    if (!activity) {
+      throw new AppError('Capital activity not found', 404);
+    }
+
+    const fund = (activity as any).fund as Fund | undefined;
+    const isDistribution = activity.eventType === 'distribution';
+    const allocations: any[] = isDistribution
+      ? (activity as any).distributionAllocations || []
+      : (activity as any).capitalAllocations || [];
+
+    let dispatched = 0;
+    let skipped = 0;
+    let failed = 0;
+    const records: any[] = [];
+
+    for (const allocation of allocations) {
+      const investor: InvestorEntity | undefined = allocation.investorEntity;
+      const commitment: Commitment | undefined = allocation.commitment;
+      if (!investor || !investor.primaryEmail) {
+        skipped += 1;
+        records.push({
+          allocationId: allocation.id,
+          investorId: allocation.investorEntityId,
+          investorName: investor?.name || 'Unknown Investor',
+          status: 'skipped',
+          reason: 'Missing investor primaryEmail',
+        });
+        continue;
+      }
+
+      const amount = String(
+        isDistribution ? allocation.netDistribution || allocation.totalDistribution : allocation.allocationAmount
+      );
+      const eventDate = new Date(activity.eventDate).toISOString().split('T')[0];
+      const dueDate = activity.dueDate ? new Date(activity.dueDate).toISOString().split('T')[0] : undefined;
+      const currency = fund?.currency || activity.currency || 'USD';
+
+      const pdf = await this.renderCapitalCallNoticePdf({
+        fundName: fund?.name || `Fund #${activity.fundId}`,
+        fundCode: fund?.code || String(activity.fundId),
+        currency,
+        eventType: activity.eventType,
+        eventNumber: activity.eventNumber,
+        eventDate,
+        dueDate,
+        description: activity.description,
+        totalAmount: String(activity.totalAmount),
+        investorName: investor.legalName || investor.name,
+        allocationAmount: amount,
+        unfundedCommitment: commitment ? String(commitment.unfundedCommitment) : undefined,
+      });
+
+      const noticeTitle = isDistribution ? 'Distribution Notice' : 'Capital Call Notice';
+      const subject = `${fund?.code || 'Fund'} - ${noticeTitle} ${activity.eventNumber}`;
+      const filename = `${(fund?.code || 'fund').toLowerCase()}-${activity.eventNumber}-inv-${investor.id}.pdf`;
+
+      const dispatchRes = await this.dispatchEmailWithQueue({
+        recipientId: investor.id,
+        recipientType: 'investor',
+        toEmail: investor.primaryEmail,
+        subject,
+        textBody: `Dear ${investor.name},\n\nAttached please find your ${noticeTitle} (${activity.eventNumber}) for ${fund?.name || 'the fund'} in the amount of ${currency} ${amount}.\n\nStratCap Operations`,
+        attachments: [{ filename, content: pdf, contentType: 'application/pdf' }],
+        createdBy,
+        entityType: 'capital_activity',
+        entityId: activity.id,
+        metadata: {
+          activityId: activity.id,
+          allocationId: allocation.id,
+          eventNumber: activity.eventNumber,
+          eventType: activity.eventType,
+        },
+      });
+
+      if (dispatchRes.status === 'sent') {
+        dispatched += 1;
+        const sentLog = { ...(allocation.notificationsSent || {}) };
+        sentLog[`dispatch_${Date.now()}`] = {
+          sentAt: new Date().toISOString(),
+          recipient: investor.primaryEmail,
+          queueId: dispatchRes.queueId,
+          transportMode: dispatchRes.transportMode,
+          filename,
+        };
+        await allocation.update({ notificationsSent: sentLog });
+      } else {
+        failed += 1;
+      }
+
+      records.push({
+        allocationId: allocation.id,
+        investorId: investor.id,
+        investorName: investor.name,
+        email: investor.primaryEmail,
+        ...dispatchRes,
+      });
+    }
+
+    return { activityId: activity.id, dispatched, skipped, failed, records };
+  }
+
+  /** Render Schedule K-1 PDFs for active investors in a fund and email them. */
+  async dispatchFundK1Packages(fundId: number, taxYear: number, createdBy: number) {
+    const fund = await Fund.findByPk(fundId);
+    if (!fund) {
+      throw new AppError('Fund not found', 404);
+    }
+
+    const commitments = await Commitment.findAll({
+      where: { fundId, status: ['active', 'pending'] },
+      include: [{ model: InvestorEntity, as: 'investorEntity' }],
+    });
+
+    const seenInvestors = new Set<number>();
+    let dispatched = 0;
+    let skipped = 0;
+    let failed = 0;
+    const records: any[] = [];
+
+    for (const c of commitments) {
+      const investor = (c as any).investorEntity as InvestorEntity | undefined;
+      if (!investor || seenInvestors.has(investor.id)) continue;
+      seenInvestors.add(investor.id);
+
+      if (!investor.primaryEmail) {
+        skipped += 1;
+        records.push({
+          investorId: investor.id,
+          investorName: investor.name,
+          status: 'skipped',
+          reason: 'Missing investor primaryEmail',
+        });
+        continue;
+      }
+
+      const k1 = await investorStatementService.generateScheduleK1Package(investor.id, fundId, taxYear);
+      const pdf = await investorStatementService.renderScheduleK1Pdf(k1);
+      const filename = `k1-${fund.code.toLowerCase()}-${taxYear}-inv-${investor.id}.pdf`;
+      const subject = `${fund.code} - Schedule K-1 Package (Tax Year ${taxYear})`;
+
+      const dispatchRes = await this.dispatchEmailWithQueue({
+        recipientId: investor.id,
+        recipientType: 'investor',
+        toEmail: investor.primaryEmail,
+        subject,
+        textBody: `Dear ${investor.name},\n\nAttached is your Tax Year ${taxYear} Schedule K-1 (Form 1065) tax package for ${fund.name}.\n\nStratCap Tax & Reporting`,
+        attachments: [{ filename, content: pdf, contentType: 'application/pdf' }],
+        createdBy,
+        entityType: 'schedule_k1',
+        entityId: fund.id,
+        metadata: { fundId: fund.id, fundCode: fund.code, investorId: investor.id, taxYear },
+      });
+
+      if (dispatchRes.status === 'sent') dispatched += 1;
+      else failed += 1;
+
+      records.push({
+        investorId: investor.id,
+        investorName: investor.name,
+        email: investor.primaryEmail,
+        ...dispatchRes,
+      });
+    }
+
+    return { fundId: fund.id, fundCode: fund.code, taxYear, dispatched, skipped, failed, records };
+  }
+
+  /** Fetch audit history of dispatched notices and K-1 emails. */
+  async getDispatchHistory(filters?: { entityType?: string; entityId?: number; limit?: number }) {
+    const where: Record<string, any> = { type: 'email' };
+    if (filters?.entityType) where.entityType = filters.entityType;
+    if (filters?.entityId) where.entityId = filters.entityId;
+    return NotificationQueue.findAll({
+      where,
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      limit: Math.min(200, Math.max(1, Number(filters?.limit || 50))),
+    });
   }
 
   /**
@@ -596,3 +965,4 @@ class NotificationService {
 }
 
 export default NotificationService;
+export const notificationService = new NotificationService();

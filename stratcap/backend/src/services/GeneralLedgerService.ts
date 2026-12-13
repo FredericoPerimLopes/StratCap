@@ -32,7 +32,11 @@ export type OperationalEventType =
   | 're_distribution'
   | 'hedge_subscription'
   | 'hedge_redemption'
-  | 'hedge_performance_fee';
+  | 'hedge_performance_fee'
+  | 'credit_interest_accrual'
+  | 'credit_principal_payment'
+  | 'infrastructure_cashflow'
+  | 'fx_translation_adjustment';
 
 export const OPERATIONAL_EVENT_TYPES: OperationalEventType[] = [
   'capital_call',
@@ -45,12 +49,19 @@ export const OPERATIONAL_EVENT_TYPES: OperationalEventType[] = [
   'hedge_subscription',
   'hedge_redemption',
   'hedge_performance_fee',
+  'credit_interest_accrual',
+  'credit_principal_payment',
+  'infrastructure_cashflow',
+  'fx_translation_adjustment',
 ];
 
 export interface OperationalEventRequest {
   eventType: OperationalEventType;
   fundId: number;
   amount: string | number | Decimal;
+  currency?: string;
+  functionalCurrency?: string;
+  exchangeRate?: string | number | Decimal;
   entryDate?: Date | string;
   reference?: string;
   description?: string;
@@ -84,6 +95,9 @@ export const STANDARD_ACCOUNTS: Record<string, StandardAccountDefinition> = {
   PERFORMANCE_FEE_PAYABLE: { accountNumber: '2250', accountName: 'Performance Fee Payable', accountType: 'liability', category: 'current_liabilities', normalBalance: 'credit', description: 'Crystallized performance / incentive fees payable to the manager' },
   PARTNERS_CAPITAL_CONTRIBUTIONS: { accountNumber: '3000', accountName: 'Partners Capital - Contributions', accountType: 'equity', category: 'equity', normalBalance: 'credit', description: 'Cumulative LP/GP capital contributions' },
   PARTNERS_CAPITAL_DISTRIBUTIONS: { accountNumber: '3100', accountName: 'Partners Capital - Distributions', accountType: 'equity', category: 'equity', normalBalance: 'debit', description: 'Cumulative distributions to partners (contra-equity)' },
+  CTA_EQUITY: { accountNumber: '3200', accountName: 'Cumulative Translation Adjustment', accountType: 'equity', category: 'equity', normalBalance: 'credit', description: 'Multi-currency foreign exchange translation reserve' },
+  INTEREST_INCOME: { accountNumber: '4100', accountName: 'Interest Income', accountType: 'revenue', category: 'operating_revenue', normalBalance: 'credit', description: 'Private credit and cash interest income' },
+  INFRASTRUCTURE_REVENUE: { accountNumber: '4300', accountName: 'Infrastructure Operating Revenue', accountType: 'revenue', category: 'operating_revenue', normalBalance: 'credit', description: 'Infrastructure asset cash distributions and operating revenue' },
   MANAGEMENT_FEE_EXPENSE: { accountNumber: '5100', accountName: 'Management Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Management fees charged to the fund' },
   PERFORMANCE_FEE_EXPENSE: { accountNumber: '5150', accountName: 'Performance Fee Expense', accountType: 'expense', category: 'operating_expenses', normalBalance: 'debit', description: 'Performance / incentive fees charged to the fund' },
   INTEREST_EXPENSE: { accountNumber: '5200', accountName: 'Interest and Financing Expense', accountType: 'expense', category: 'non_operating_expenses', normalBalance: 'debit', description: 'Credit facility interest and fees' },
@@ -98,6 +112,9 @@ export interface JournalEntryRequest {
   sourceType: 'manual' | 'automated' | 'import' | 'closing' | 'adjustment';
   sourceId?: string;
   fundId?: number;
+  currency?: string;
+  functionalCurrency?: string;
+  exchangeRate?: string | number | Decimal;
   lineItems: JournalEntryLineItemRequest[];
   metadata?: Record<string, any>;
 }
@@ -269,6 +286,16 @@ export class GeneralLedgerService {
         throw new Error(`Journal entry is not balanced. Debits: ${totalDebit.toString()}, Credits: ${totalCredit.toString()}`);
       }
 
+      const currency = String(request.currency || 'USD').trim().toUpperCase();
+      const functionalCurrency = String(request.functionalCurrency || currency).trim().toUpperCase();
+      let exchangeRate = new Decimal(1);
+      if (request.exchangeRate !== undefined && request.exchangeRate !== null && request.exchangeRate !== '') {
+        exchangeRate = new Decimal(request.exchangeRate);
+        if (!exchangeRate.isFinite() || exchangeRate.lte(0)) {
+          throw new AppError('exchangeRate must be a positive finite number', 400);
+        }
+      }
+
       // Generate entry number. The model helper only uses the last 6 digits of Date.now(),
       // so add a random suffix: automated flows can post several entries in the same millisecond.
       const entryNumber = `${JournalEntry.generateEntryNumber(new Date(request.entryDate))}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -284,6 +311,9 @@ export class GeneralLedgerService {
         status: 'draft',
         totalDebitAmount: totalDebit.toString(),
         totalCreditAmount: totalCredit.toString(),
+        currency,
+        functionalCurrency,
+        exchangeRate: exchangeRate.toFixed(8),
         fundId: request.fundId,
         createdBy,
         metadata: request.metadata,
@@ -292,12 +322,16 @@ export class GeneralLedgerService {
       // Create line items
       for (let i = 0; i < request.lineItems.length; i++) {
         const lineItem = request.lineItems[i];
+        const debitDec = new Decimal(lineItem.debitAmount?.toString() || '0');
+        const creditDec = new Decimal(lineItem.creditAmount?.toString() || '0');
         await JournalEntryLineItem.create({
           journalEntryId: journalEntry.id,
           lineNumber: i + 1,
           glAccountId: lineItem.glAccountId,
-          debitAmount: lineItem.debitAmount?.toString() || '0',
-          creditAmount: lineItem.creditAmount?.toString() || '0',
+          debitAmount: debitDec.toString(),
+          creditAmount: creditDec.toString(),
+          functionalDebitAmount: debitDec.times(exchangeRate).toDecimalPlaces(4).toFixed(4),
+          functionalCreditAmount: creditDec.times(exchangeRate).toDecimalPlaces(4).toFixed(4),
           description: lineItem.description,
           reference: lineItem.reference,
           fundId: lineItem.fundId,
@@ -740,6 +774,9 @@ export class GeneralLedgerService {
         sourceType: 'automated',
         sourceId: request.sourceId !== undefined ? String(request.sourceId) : undefined,
         fundId,
+        currency: request.currency,
+        functionalCurrency: request.functionalCurrency,
+        exchangeRate: request.exchangeRate,
         lineItems: lines.map(line => ({
           ...line,
           fundId,
@@ -871,6 +908,33 @@ export class GeneralLedgerService {
           dr(accounts.PERFORMANCE_FEE_EXPENSE, amount, 'Performance fee crystallized'),
           cr(accounts.PERFORMANCE_FEE_PAYABLE, amount, 'Performance fee payable'),
         ];
+      case 'credit_interest_accrual':
+        return [
+          dr(accounts.CAPITAL_CALL_RECEIVABLE, amount, 'Private credit interest accrued'),
+          cr(accounts.INTEREST_INCOME, amount, 'Private credit interest income'),
+        ];
+      case 'credit_principal_payment':
+        return [
+          dr(accounts.CASH, amount, 'Private credit payment received'),
+          cr(accounts.CAPITAL_CALL_RECEIVABLE, amount, 'Private credit loan principal/interest settled'),
+        ];
+      case 'infrastructure_cashflow':
+        return [
+          dr(accounts.CASH, amount, 'Infrastructure asset cash distribution received'),
+          cr(accounts.INFRASTRUCTURE_REVENUE, amount, 'Infrastructure operating revenue'),
+        ];
+      case 'fx_translation_adjustment': {
+        const isLoss = request.breakdown?.direction === 'loss';
+        return isLoss
+          ? [
+              dr(accounts.CTA_EQUITY, amount, 'FX translation adjustment (loss)'),
+              cr(accounts.CASH, amount, 'Cash remeasurement offset'),
+            ]
+          : [
+              dr(accounts.CASH, amount, 'Cash remeasurement offset'),
+              cr(accounts.CTA_EQUITY, amount, 'FX translation adjustment (gain)'),
+            ];
+      }
       default:
         throw new AppError(`Unsupported operational event type "${request.eventType}"`, 400);
     }

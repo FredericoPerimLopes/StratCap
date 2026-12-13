@@ -35,6 +35,9 @@ import configurationRoutes from './routes/configuration';
 import realEstateRoutes from './routes/realEstate';
 import hedgeFundRoutes from './routes/hedgeFund';
 import lpPortalRoutes from './routes/lpPortal';
+import fxRoutes from './routes/fx';
+import privateCreditRoutes from './routes/privateCredit';
+import infrastructureRoutes from './routes/infrastructure';
 
 const app: Application = express();
 
@@ -125,6 +128,9 @@ app.use('/api/configuration', configurationRoutes);
 app.use('/api/real-estate', protect, realEstateRoutes);
 app.use('/api/hedge-funds', protect, hedgeFundRoutes);
 app.use('/api/lp-portal', protect, lpPortalRoutes);
+app.use('/api/fx', protect, fxRoutes);
+app.use('/api/private-credit', protect, privateCreditRoutes);
+app.use('/api/infrastructure', protect, infrastructureRoutes);
 
 // Error handling
 app.use(notFound);

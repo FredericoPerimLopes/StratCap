@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import reportController from '../controllers/ReportController';
 import { validateParams, validateQuery } from '../middleware/validation';
+import { authorize } from '../middleware/auth';
 import Joi from 'joi';
 
 const router = Router();
@@ -78,6 +79,17 @@ router.get('/fund/:fundId/fees',
 // Export endpoints
 router.get('/export/:reportType', 
   reportController.exportReport
+);
+
+// Institutional dispatch & audit history endpoints
+router.post('/funds/:fundId/k1/dispatch',
+  authorize('admin', 'manager'),
+  validateParams(fundIdParams),
+  reportController.dispatchFundK1Packages
+);
+
+router.get('/dispatch-history',
+  reportController.getDispatchHistory
 );
 
 export default router;

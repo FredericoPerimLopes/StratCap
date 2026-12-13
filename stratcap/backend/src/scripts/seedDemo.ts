@@ -9,6 +9,9 @@ import {
   Commitment,
   RealEstateProperty,
   HedgeShareClass,
+  FXRate,
+  PrivateCreditLoan,
+  InfrastructureAsset,
 } from '../models';
 import { GeneralLedgerService } from '../services/GeneralLedgerService';
 
@@ -280,6 +283,162 @@ export async function runDemoSeed(): Promise<{
     },
   });
   track('hedgeShareClasses', hscCreated);
+
+  // 9. P5 FX baseline rates (spot, closing, average)
+  const fxEffectiveDate = '2025-12-31';
+  for (const [baseCurrency, quoteCurrency, rateType, rate] of [
+    ['EUR', 'USD', 'spot', '1.08500000'],
+    ['EUR', 'USD', 'closing', '1.09000000'],
+    ['EUR', 'USD', 'average', '1.07500000'],
+    ['GBP', 'USD', 'spot', '1.26500000'],
+    ['GBP', 'USD', 'closing', '1.27000000'],
+    ['GBP', 'USD', 'average', '1.25800000'],
+    ['USD', 'EUR', 'spot', '0.92165899'],
+    ['USD', 'GBP', 'spot', '0.79051383'],
+  ] as const) {
+    const [, fxCreated] = await FXRate.findOrCreate({
+      where: { baseCurrency, quoteCurrency, rateType, effectiveDate: fxEffectiveDate },
+      defaults: {
+        baseCurrency,
+        quoteCurrency,
+        rateType,
+        effectiveDate: fxEffectiveDate,
+        rate,
+        source: 'demo-seed',
+      },
+    });
+    track('fxRates', fxCreated);
+  }
+
+  // 10. P5 Private Credit fund & sample loan
+  const [pcFund, pcFundCreated] = await Fund.findOrCreate({
+    where: { code: 'SC-PC1' },
+    defaults: {
+      fundFamilyId: fundFamily.id,
+      name: 'StratCap Senior Direct Lending I',
+      code: 'SC-PC1',
+      type: 'master',
+      assetClass: 'credit',
+      liquidityStructure: 'closed_end',
+      taxStructure: 'partnership',
+      vintage: 2025,
+      targetSize: '200000000.00',
+      managementFeeRate: '0.0150',
+      carriedInterestRate: '0.1500',
+      preferredReturnRate: '0.0700',
+      currency: 'USD',
+      status: 'investing',
+    },
+  });
+  track('funds', pcFundCreated);
+
+  const [, pcClassCreated] = await InvestorClass.findOrCreate({
+    where: { fundId: pcFund.id, code: 'CLASS-A' },
+    defaults: {
+      fundId: pcFund.id,
+      name: 'Class A Institutional',
+      code: 'CLASS-A',
+      managementFeeRate: pcFund.managementFeeRate,
+      carriedInterestRate: pcFund.carriedInterestRate,
+      preferredReturnRate: pcFund.preferredReturnRate,
+      isDefault: true,
+      priority: 1,
+    },
+  });
+  track('investorClasses', pcClassCreated);
+
+  const [, loanCreated] = await PrivateCreditLoan.findOrCreate({
+    where: { fundId: pcFund.id, loanCode: 'PC-LN-001' },
+    defaults: {
+      fundId: pcFund.id,
+      loanCode: 'PC-LN-001',
+      borrowerName: 'Apex Industrial Systems LLC',
+      facilityType: 'senior_secured',
+      currency: 'USD',
+      commitmentAmount: '25000000.00',
+      fundedPrincipal: '20000000.00',
+      pikAccrued: '0.00',
+      rateType: 'floating',
+      baseRate: '0.0450',
+      spread: '0.0525',
+      pikRate: '0.0100',
+      floorRate: '0.0300',
+      dayCountConvention: 'ACT/360',
+      originationDate: '2025-01-15',
+      maturityDate: '2030-01-15',
+      paymentFrequency: 'quarterly',
+      ltvRatio: '0.4800',
+      covenants: { minDscr: 1.35, actualDscr: 1.75, maxLeverage: 5.5, actualLeverage: 4.2, maxLtv: 0.65 },
+      status: 'active',
+    },
+  });
+  track('privateCreditLoans', loanCreated);
+
+  // 11. P5 Infrastructure fund & sample solar asset
+  const [infFund, infFundCreated] = await Fund.findOrCreate({
+    where: { code: 'SC-INF1' },
+    defaults: {
+      fundFamilyId: fundFamily.id,
+      name: 'StratCap Sustainable Infrastructure I',
+      code: 'SC-INF1',
+      type: 'master',
+      assetClass: 'infrastructure',
+      liquidityStructure: 'closed_end',
+      taxStructure: 'partnership',
+      vintage: 2025,
+      targetSize: '300000000.00',
+      managementFeeRate: '0.0150',
+      carriedInterestRate: '0.2000',
+      preferredReturnRate: '0.0800',
+      currency: 'USD',
+      status: 'investing',
+    },
+  });
+  track('funds', infFundCreated);
+
+  const [, infClassCreated] = await InvestorClass.findOrCreate({
+    where: { fundId: infFund.id, code: 'CLASS-A' },
+    defaults: {
+      fundId: infFund.id,
+      name: 'Class A Institutional',
+      code: 'CLASS-A',
+      managementFeeRate: infFund.managementFeeRate,
+      carriedInterestRate: infFund.carriedInterestRate,
+      preferredReturnRate: infFund.preferredReturnRate,
+      isDefault: true,
+      priority: 1,
+    },
+  });
+  track('investorClasses', infClassCreated);
+
+  const [, infraCreated] = await InfrastructureAsset.findOrCreate({
+    where: { fundId: infFund.id, assetCode: 'INF-SOL-01' },
+    defaults: {
+      fundId: infFund.id,
+      assetCode: 'INF-SOL-01',
+      name: 'Sonora Grid Solar Portfolio',
+      sector: 'renewable_energy',
+      country: 'US',
+      currency: 'USD',
+      acquisitionDate: '2025-02-01',
+      concessionExpiryDate: '2050-02-01',
+      ownershipPercentage: '0.8000',
+      acquisitionCost: '60000000.00',
+      currentValuation: '68500000.00',
+      annualRevenue: '14200000.00',
+      annualOpex: '3100000.00',
+      annualCapex: '1200000.00',
+      annualDebtService: '3400000.00',
+      inflationLinked: true,
+      inflationIndex: 'US-CPI',
+      capacityMw: '185.00',
+      availabilityRate: '0.9850',
+      contractedRevenuePct: '0.9200',
+      esgMetrics: { scope2OffsetTons: 95000, ppaCounterpartyRating: 'A+' },
+      status: 'operational',
+    },
+  });
+  track('infrastructureAssets', infraCreated);
 
   return { created, existing };
 }

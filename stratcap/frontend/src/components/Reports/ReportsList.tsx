@@ -8,15 +8,17 @@ import {
   CardContent,
   Chip,
   CircularProgress,
+  Stack,
   Table,
   TableBody,
   TableCell,
   TableContainer,
   TableHead,
   TableRow,
+  TextField,
   Typography,
 } from '@mui/material';
-import { Add as AddIcon, Assessment as ReportIcon } from '@mui/icons-material';
+import { Add as AddIcon, MailOutline as DispatchIcon, Assessment as ReportIcon } from '@mui/icons-material';
 import { fundAPI, reportAPI } from '../../services/api';
 import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 
@@ -26,18 +28,51 @@ const ReportsList: React.FC = () => {
   const navigate = useNavigate();
   const [dashboard, setDashboard] = useState<any>(null);
   const [funds, setFunds] = useState<any[]>([]);
+  const [dispatchHistory, setDispatchHistory] = useState<any[]>([]);
+  const [taxYear, setTaxYear] = useState<number>(new Date().getUTCFullYear() - 1);
+  const [dispatchingFundId, setDispatchingFundId] = useState<number | null>(null);
+  const [dispatchStatus, setDispatchStatus] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const loadReports = async () => {
+    try {
+      const [dashRes, fundRes, historyRes] = await Promise.all([
+        reportAPI.getDashboard(),
+        fundAPI.getAll({ limit: 100 }),
+        reportAPI.getDispatchHistory({ limit: 25 }),
+      ]);
+      setDashboard(asRecord(dashRes.data) || {});
+      setFunds(asList(fundRes.data));
+      setDispatchHistory(asList(historyRes.data));
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to load reporting data'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    Promise.all([reportAPI.getDashboard(), fundAPI.getAll({ limit: 100 })])
-      .then(([dashRes, fundRes]) => {
-        setDashboard(asRecord(dashRes.data) || {});
-        setFunds(asList(fundRes.data));
-      })
-      .catch((err) => setError(apiErrorMessage(err, 'Failed to load reporting data')))
-      .finally(() => setLoading(false));
+    loadReports();
   }, []);
+
+  const handleDispatchK1 = async (fund: any) => {
+    setDispatchingFundId(fund.id);
+    setError(null);
+    setDispatchStatus(null);
+    try {
+      const res = await reportAPI.dispatchFundK1(fund.id, taxYear);
+      const data = asRecord<any>(res.data);
+      setDispatchStatus(
+        `${fund.code} K-1 (${taxYear}): dispatched ${data?.dispatched ?? 0}, skipped ${data?.skipped ?? 0}, failed ${data?.failed ?? 0}.`
+      );
+      await loadReports();
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to dispatch K-1 packages'));
+    } finally {
+      setDispatchingFundId(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -76,6 +111,7 @@ const ReportsList: React.FC = () => {
       </Box>
 
       {error && <Alert severity="error" sx={{ mb: 3 }}>{error}</Alert>}
+      {dispatchStatus && <Alert severity="success" sx={{ mb: 3 }}>{dispatchStatus}</Alert>}
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr 1fr', md: 'repeat(4, 1fr)' }, gap: 2, mb: 3 }}>
         {tiles.map((tile) => (
@@ -98,7 +134,17 @@ const ReportsList: React.FC = () => {
 
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Typography variant="h6" gutterBottom>Fund Performance Reports</Typography>
+          <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 2 }}>
+            <Typography variant="h6">Fund Performance Reports &amp; Schedule K-1 Dispatch</Typography>
+            <TextField
+              label="K-1 Tax Year"
+              type="number"
+              size="small"
+              sx={{ width: 130 }}
+              value={taxYear}
+              onChange={(e) => setTaxYear(Number(e.target.value) || new Date().getUTCFullYear() - 1)}
+            />
+          </Stack>
           {funds.length === 0 ? (
             <Alert severity="info">No funds yet. Create a fund to generate its performance report.</Alert>
           ) : (
@@ -121,9 +167,20 @@ const ReportsList: React.FC = () => {
                       <TableCell>{fund.status ? label(fund.status) : '—'}</TableCell>
                       <TableCell align="right">{formatMoney(fund.targetSize, fund.currency || 'USD', { compact: true })}</TableCell>
                       <TableCell align="right">
-                        <Button size="small" startIcon={<ReportIcon />} onClick={() => navigate(`/reports/preview?fundId=${fund.id}`)}>
-                          View Report
-                        </Button>
+                        <Stack direction="row" spacing={1} justifyContent="flex-end">
+                          <Button size="small" startIcon={<ReportIcon />} onClick={() => navigate(`/reports/preview?fundId=${fund.id}`)}>
+                            View Report
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<DispatchIcon />}
+                            disabled={dispatchingFundId === fund.id}
+                            onClick={() => handleDispatchK1(fund)}
+                          >
+                            {dispatchingFundId === fund.id ? 'Sending…' : 'Dispatch K-1s'}
+                          </Button>
+                        </Stack>
                       </TableCell>
                     </TableRow>
                   ))}
@@ -186,6 +243,48 @@ const ReportsList: React.FC = () => {
           </CardContent>
         </Card>
       </Box>
+
+      <Card sx={{ mt: 3 }}>
+        <CardContent>
+          <Typography variant="h6" gutterBottom>
+            Notice &amp; K-1 Dispatch History
+          </Typography>
+          {dispatchHistory.length === 0 ? (
+            <Typography color="text.secondary">No PDF notices or K-1 packages dispatched yet.</Typography>
+          ) : (
+            <TableContainer>
+              <Table size="small">
+                <TableHead>
+                  <TableRow>
+                    <TableCell>Sent At</TableCell>
+                    <TableCell>Type</TableCell>
+                    <TableCell>Recipient</TableCell>
+                    <TableCell>Subject</TableCell>
+                    <TableCell>Status</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {dispatchHistory.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell>{formatDateShort(item.sentAt || item.createdAt)}</TableCell>
+                      <TableCell>{label(String(item.entityType || item.type || 'email'))}</TableCell>
+                      <TableCell>{item.channel?.email || `ID #${item.recipientId}`}</TableCell>
+                      <TableCell>{item.subject || '—'}</TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          label={item.status}
+                          color={item.status === 'sent' ? 'success' : item.status === 'failed' ? 'error' : 'default'}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+          )}
+        </CardContent>
+      </Card>
     </Box>
   );
 };
