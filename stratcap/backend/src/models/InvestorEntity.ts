@@ -6,7 +6,7 @@ const ENCRYPTED_PREFIX = 'enc:';
 
 /**
  * taxId is encrypted at rest with FieldEncryption (AES-256-GCM, key from FIELD_ENCRYPTION_KEY)
- * and stored as `enc:<iv>:<tag>:<ciphertext>`. The getter decrypts transparently. Rows written
+ * and stored as `enc:<iv>:<tag>:<ciphertext>`. The getter returns it masked; revealTaxId() decrypts. Rows written
  * before encryption hold plaintext and are returned as-is; they are encrypted on their next save
  * of taxId. A value that cannot be decrypted (for example after a key change) is returned in its
  * stored `enc:` form, so a client that echoes it back does not overwrite or re-encrypt it.
@@ -21,6 +21,16 @@ const decryptTaxId = (stored: string | null | undefined): string | undefined => 
     return stored;
   }
 };
+
+/** Last four characters only, e.g. `*****6789`. Shorter identifiers are fully masked. */
+export const maskTaxId = (value: string | null | undefined): string | undefined => {
+  if (value === null || value === undefined || value === '') return undefined;
+  const text = String(value);
+  return text.length <= 4 ? '*'.repeat(text.length) : `${'*'.repeat(text.length - 4)}${text.slice(-4)}`;
+};
+
+const isMaskedTaxId = (value: string | null | undefined): boolean =>
+  typeof value === 'string' && value.includes('*');
 
 const encryptTaxId = (value: string | null | undefined): string | null => {
   if (value === null || value === undefined) return null;
@@ -90,6 +100,11 @@ class InvestorEntity extends Model<InvestorEntityAttributes, InvestorEntityCreat
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
 
+  /** The full, decrypted tax ID. Never put the result in an API response or a log line. */
+  public revealTaxId(): string | undefined {
+    return decryptTaxId(this.getDataValue('taxId') as string | null | undefined);
+  }
+
   // Associations
   static associate(models: any) {
     InvestorEntity.hasMany(models.Commitment, {
@@ -127,10 +142,14 @@ InvestorEntity.init(
       // for long identifiers.
       type: DataTypes.TEXT,
       allowNull: true,
+      // Masked wherever the model is read or serialized (API responses, includes, exports).
+      // Code with a legitimate need for the full identifier calls revealTaxId().
       get(this: InvestorEntity): string | undefined {
-        return decryptTaxId(this.getDataValue('taxId') as string | null | undefined);
+        return maskTaxId(decryptTaxId(this.getDataValue('taxId') as string | null | undefined));
       },
       set(this: InvestorEntity, value: string | null | undefined): void {
+        // API responses carry the masked form; a client echoing it back must not overwrite the real value.
+        if (isMaskedTaxId(value)) return;
         this.setDataValue('taxId', encryptTaxId(value) as string | undefined);
       },
     },

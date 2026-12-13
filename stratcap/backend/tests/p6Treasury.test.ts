@@ -8,7 +8,7 @@ import {
   proposeAllocationMatches,
   proposeInstructionMatches,
 } from '../src/services/banking/reconciliation/matchingEngine';
-import { applyTargetsToLine, unapplyLine } from '../src/services/banking/reconciliation/applyMatches';
+import { applyTargetsToLine, returnReasonCode, unapplyLine } from '../src/services/banking/reconciliation/applyMatches';
 import { agingBucket } from '../src/services/banking/reconciliation/summaryService';
 import BankStatementMapping from '../src/models/BankStatementMapping';
 import BankStatement from '../src/models/BankStatement';
@@ -229,6 +229,34 @@ describe('P6 treasury: bank reconciliation and accounting export', () => {
       expect(noId.some((x) => x.autoConfirmable)).toBe(false);
       const ret = proposeInstructionMatches({ ...debit, direction: 'credit' }, instr);
       expect(ret[0]).toMatchObject({ targets: [{ targetId: 5, action: 'return' }], autoConfirmable: false });
+    });
+
+    it('matches ACH payments and ACH returns by the NACHA trace number like an EndToEndId', () => {
+      const instr = [
+        { instructionId: 5, endToEndId: 'SCAAA', traceNumber: '021000020000001', amount: '75.00', currency: 'USD', status: 'sent', beneficiaryName: 'Beta LP' },
+        { instructionId: 6, endToEndId: 'SCBBB', traceNumber: '021000020000002', amount: '75.00', currency: 'USD', status: 'sent', beneficiaryName: 'Gamma Holdings' },
+      ];
+      // A US bank CSV: no EndToEndId, the trace number sits in the description text.
+      const paid = { amount: '75.00', direction: 'debit' as const, currency: 'USD', bookingDate: '2026-12-16', remittanceInfo: 'ACH DEBIT PPD TRACE# 021000020000002 GAMMA' };
+      const s = proposeInstructionMatches(paid, instr);
+      expect(s[0]).toMatchObject({ autoConfirmable: true, confidence: 100, targets: [{ targetId: 6, action: 'settle' }] });
+      expect(s[0].reasons[0]).toMatch(/trace number 021000020000002/);
+      const ret = proposeInstructionMatches({ ...paid, direction: 'credit', remittanceInfo: 'ACH RETURN R03 NO ACCOUNT ORIG TRACE 021000020000002' }, instr);
+      expect(ret).toHaveLength(1);
+      expect(ret[0]).toMatchObject({ confidence: 100, targets: [{ targetId: 6, action: 'return' }] });
+      // camt.053: the trace number arrives as ClrSysRef; a longer number containing it is not a hit.
+      expect(proposeInstructionMatches({ ...paid, remittanceInfo: null, clearingRef: '021000020000001' }, instr)[0].targets[0].targetId).toBe(5);
+      expect(proposeInstructionMatches({ ...paid, remittanceInfo: 'REF 9021000020000002' }, instr).some((x) => x.autoConfirmable)).toBe(false);
+    });
+
+    it('reads the bank return reason from camt.053 RtrInf or an ACH code in the text', () => {
+      const xml = camt.replace('<EndToEndId>E2E-77</EndToEndId>', '<EndToEndId>E2E-77</EndToEndId><ClrSysRef>021000020000009</ClrSysRef>')
+        .replace('<Cdtr><Nm>Beta LP</Nm></Cdtr></RltdPties>', '<Cdtr><Nm>Beta LP</Nm></Cdtr></RltdPties><RtrInf><Rsn><Cd>AC04</Cd></Rsn></RtrInf>');
+      const line = parseCamt053(xml)[0].lines[1];
+      expect(line.rawData).toMatchObject({ clearingRef: '021000020000009', returnReasonCode: 'AC04' });
+      expect(returnReasonCode(line as any)).toBe('AC04');
+      expect(returnReasonCode({ rawData: {}, remittanceInfo: 'ACH RETURN R03 ORIG TRACE 1', reference: null } as any)).toBe('R03');
+      expect(returnReasonCode({ rawData: {}, remittanceInfo: 'wire returned', reference: null } as any)).toBeNull();
     });
 
     it('ages receivables by days past due', () => {

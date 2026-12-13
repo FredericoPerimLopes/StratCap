@@ -139,7 +139,15 @@ export function parseCamt053(xml: string): ParsedStatement[] {
           counterpartyName: clip(partyName(counterparty), 140),
           counterpartyAccountLast4: last4(accountId(counterpartyAcct)),
           isReversal,
-          rawData: { statementId: stmtId, entry: eIdx + 1, tx: uIdx + 1, bankTxCode: text(entry.BkTxCd?.Domn?.Cd) },
+          rawData: {
+            statementId: stmtId,
+            entry: eIdx + 1,
+            tx: uIdx + 1,
+            bankTxCode: text(entry.BkTxCd?.Domn?.Cd),
+            // ACH trace numbers travel in ClrSysRef / Prtry refs; returns carry RtrInf/Rsn.
+            clearingRef: clip(text(tx?.Refs?.ClrSysRef) ?? text(tx?.Refs?.Prtry?.Ref), 140),
+            returnReasonCode: clip(text(tx?.RtrInf?.Rsn?.Cd) ?? text(tx?.RtrInf?.Rsn?.Prtry), 10),
+          },
         });
       });
     });

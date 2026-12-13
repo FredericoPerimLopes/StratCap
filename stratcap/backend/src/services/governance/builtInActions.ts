@@ -5,6 +5,7 @@ import WaterfallCalculation from '../../models/WaterfallCalculation';
 import DistributionEvent from '../../models/DistributionEvent';
 import { JournalEntry } from '../../models/JournalEntry';
 import type { ApprovalService } from './approvalService';
+import { registerFxExecutors } from './fxActions';
 import type { ExecutionContext, SubmitInput } from './types';
 
 /**
@@ -216,4 +217,5 @@ export const registerBuiltInExecutors = (service: ApprovalService): void => {
   service.registerExecutor('waterfall_distribution_paid', wrap(executeDistributionPaid));
   service.registerExecutor('journal_entry_post', wrap(executeJournalEntry('post')));
   service.registerExecutor('journal_entry_reverse', wrap(executeJournalEntry('reverse')));
+  registerFxExecutors(service);
 };

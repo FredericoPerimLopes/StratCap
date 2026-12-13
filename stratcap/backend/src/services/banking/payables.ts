@@ -55,10 +55,16 @@ export async function capitalActivityPayables(capitalActivityId: number): Promis
   }
   const allocations = await DistributionAllocation.findAll({ where: { capitalActivityId }, order: [['id', 'ASC']] });
   const investors = await investorsById(allocations.map((a) => a.investorEntityId));
-  const byInvestor = new Map<number, { amount: Decimal; refs: number[]; blocked: string[] }>();
+  // Only approved allocations are owed. Paid ones (by an earlier batch or by hand through
+  // process-distribution-payments) and anything on a completed distribution are already paid.
+  const completed = activity.status === 'completed';
+  const byInvestor = new Map<number, { amount: Decimal; refs: number[]; blocked: string[]; paid: string[] }>();
   for (const a of allocations) {
-    const entry = byInvestor.get(a.investorEntityId) ?? { amount: new Decimal(0), refs: [], blocked: [] };
-    if (a.status === 'approved' || a.status === 'paid') {
+    const entry = byInvestor.get(a.investorEntityId) ?? { amount: new Decimal(0), refs: [], blocked: [], paid: [] };
+    if (a.status === 'paid' || (completed && a.status === 'approved')) {
+      const when = a.paymentDate ? ` on ${new Date(a.paymentDate).toISOString().slice(0, 10)}` : '';
+      entry.paid.push(`allocation ${a.id} was already paid${when}`);
+    } else if (a.status === 'approved') {
       const net = new Decimal(a.netDistribution || 0).minus(new Decimal(a.taxWithholding || 0));
       entry.amount = entry.amount.plus(cents(net));
       entry.refs.push(a.id);
@@ -78,7 +84,11 @@ export async function capitalActivityPayables(capitalActivityId: number): Promis
     currency: activity.currency,
     remittanceInfo: `${label}`,
     sourceRefs: { distributionAllocationIds: e.refs },
-    blockedReason: e.refs.length === 0 ? { reason: 'not_payable', detail: e.blocked.join('; ') } : null,
+    blockedReason: e.refs.length > 0
+      ? null
+      : e.paid.length > 0
+        ? { reason: 'already_paid', detail: `${e.paid.join('; ')} (recorded as paid outside this batch; not paid again)` }
+        : { reason: 'not_payable', detail: e.blocked.join('; ') },
   }));
   return { fundId: activity.fundId, currency: activity.currency, label, payables };
 }

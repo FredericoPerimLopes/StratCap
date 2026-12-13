@@ -11,6 +11,8 @@ export interface SsoProvider {
 export interface SsoPublicConfig {
   enabled: boolean;
   providers: SsoProvider[];
+  /** False when the server refuses anonymous self-registration (the production default). */
+  registrationOpen?: boolean;
 }
 
 export interface SsoSession {
@@ -40,7 +42,11 @@ export const ssoApi = {
   async getConfig(): Promise<SsoPublicConfig> {
     const response = await api.get('/auth/sso/config');
     const data = response.data?.data as SsoPublicConfig | undefined;
-    return { enabled: !!data?.enabled, providers: Array.isArray(data?.providers) ? data!.providers : [] };
+    return {
+      enabled: !!data?.enabled,
+      providers: Array.isArray(data?.providers) ? data!.providers : [],
+      registrationOpen: data?.registrationOpen === true,
+    };
   },
 
   async exchange(code: string): Promise<SsoSession> {

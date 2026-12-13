@@ -18,7 +18,7 @@ const BankingPage: React.FC = () => {
   const canRelease = role === 'admin' || role === 'manager';
 
   return (
-    <Box>
+    <Box sx={{ p: 3 }}>
       <Typography variant="h4" gutterBottom>Banking &amp; Payments</Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         Verified LP wire instructions (callback + four-eyes approval + cooling-off) and approved bank files (NACHA, ISO 20022 pain.001).

@@ -386,3 +386,95 @@ describe('P6 FX feeds and period-end revaluation', () => {
     });
   });
 });
+
+describe('P6 FX and automated postings go through the journal entry posting policy', () => {
+  /* eslint-disable @typescript-eslint/no-var-requires */
+  const { approvalService } = require('../src/services/governance');
+  const { policyKeyFor } = require('../src/services/governance/approvalService');
+  const { registerFxExecutors } = require('../src/services/governance/fxActions');
+  const fxController = require('../src/controllers/FXController').default;
+  const fxService = require('../src/services/fx/FxRevaluationService').default;
+  const { GeneralLedgerController } = require('../src/controllers/generalLedgerController');
+  const { GeneralLedgerService } = require('../src/services/GeneralLedgerService');
+  const { JournalEntry } = require('../src/models/JournalEntry');
+  /* eslint-enable @typescript-eslint/no-var-requires */
+  const enabled = { actionType: 'journal_entry_post', enabled: true, mandatory: false, thresholdAmount: null, approverRoles: ['admin'], requiredApprovals: 1, expiryHours: 72 };
+  const makeRes = () => {
+    const res: any = {};
+    res.status = jest.fn(() => res);
+    res.json = jest.fn(() => res);
+    return res;
+  };
+  const preview = { fundId: 1, fundName: 'PE', periodEndDate: '2026-11-30', functionalCurrency: 'USD', maxRateAgeDays: 5, netGainLoss: '-1250.00', canPost: true };
+  afterEach(() => jest.restoreAllMocks());
+
+  it('aliases FX revaluation post and reverse to journal_entry_post', () => {
+    expect(policyKeyFor('fx_revaluation_post')).toBe('journal_entry_post');
+    expect(policyKeyFor('fx_revaluation_reverse')).toBe('journal_entry_post');
+  });
+
+  it('holds a revaluation for a second user when the policy is on, and posts directly when it is off', async () => {
+    jest.spyOn(fxService, 'preview').mockResolvedValue(preview);
+    const post = jest.spyOn(fxService, 'post').mockResolvedValue({ id: 9 });
+    const create = jest.spyOn(approvalService, 'createPendingRequest').mockResolvedValue({ id: 31, status: 'pending' });
+    const req: any = { user: { id: 5, role: 'manager' }, body: { fundId: 1, periodEndDate: '2026-11-30' }, params: {} };
+
+    jest.spyOn(approvalService, 'resolvePolicy').mockResolvedValue(enabled);
+    let res = makeRes();
+    await fxController.postRevaluation(req, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect(res.json.mock.calls[0][0]).toMatchObject({ approvalRequired: true, approvalRequestId: 31 });
+    expect((create.mock.calls[0] as any[])[0]).toMatchObject({ actionType: 'fx_revaluation_post', amount: '1250.00', payload: { fundId: 1, periodEndDate: '2026-11-30', netGainLoss: '-1250.00', autoReverse: false } });
+    expect(post).not.toHaveBeenCalled();
+
+    jest.spyOn(approvalService, 'resolvePolicy').mockResolvedValue({ ...enabled, enabled: false });
+    res = makeRes();
+    await fxController.postRevaluation(req, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('executors post / reverse in the approval savepoint and refuse if the figure moved', async () => {
+    const executors: Record<string, any> = {};
+    registerFxExecutors({ registerExecutor: (type: string, fn: any) => { executors[type] = fn; } });
+    const ctx = { transaction: { id: 'sp' }, actor: { id: 8, role: 'admin' }, makerId: 5, approverIds: [8], approvalRequestId: 31 };
+    jest.spyOn(fxService, 'preview').mockResolvedValue(preview);
+    const post = jest.spyOn(fxService, 'post').mockResolvedValue({ id: 9, journalEntryId: 70 });
+    const payload = { fundId: 1, periodEndDate: '2026-11-30', maxRateAgeDays: 5, autoReverse: false, netGainLoss: '-1250.00' };
+    await expect(executors.fx_revaluation_post({ payload }, ctx)).resolves.toMatchObject({ runId: 9, journalEntryId: 70 });
+    expect(post).toHaveBeenCalledWith(1, '2026-11-30', { maxRateAgeDays: 5, autoReverse: false, userId: 8 }, ctx.transaction);
+    await expect(executors.fx_revaluation_post({ payload: { ...payload, netGainLoss: '-1.00' } }, ctx)).rejects.toThrow(/changed since approval/);
+
+    jest.spyOn(FXRevaluationRun, 'findByPk').mockResolvedValue({ id: 9, netGainLoss: '-1250.00' } as any);
+    const reverse = jest.spyOn(fxService, 'reverse').mockResolvedValue({ id: 9, reversalJournalEntryId: 71 });
+    await expect(executors.fx_revaluation_reverse({ payload: { runId: 9, netGainLoss: '-1250.00', reason: 'wrong rate', reversalDate: null } }, ctx))
+      .resolves.toMatchObject({ reversalJournalEntryId: 71 });
+    expect(reverse).toHaveBeenCalledWith(9, { reversalDate: undefined, reason: 'wrong rate', userId: 8 }, ctx.transaction);
+  });
+
+  it('creates an auto-posting automated entry as a draft and holds its posting when the policy is on', async () => {
+    const controller = new GeneralLedgerController();
+    jest.spyOn(sequelize, 'transaction').mockImplementation((async (fn: any) => (typeof fn === 'function' ? fn({}) : { commit: jest.fn(), rollback: jest.fn() })) as any);
+    const auto = jest.spyOn(GeneralLedgerService.prototype, 'createAutomatedJournalEntry').mockResolvedValue({ id: 40 });
+    const postJe = jest.spyOn(GeneralLedgerService.prototype, 'postJournalEntry').mockResolvedValue({ id: 40, status: 'posted' });
+    jest.spyOn(JournalEntry, 'findByPk').mockResolvedValue({
+      id: 40, entryNumber: 'JE-40', totalDebitAmount: '500.00', fundId: 1, description: 'fee', canPost: () => true,
+    });
+    const create = jest.spyOn(approvalService, 'createPendingRequest').mockResolvedValue({ id: 32, status: 'pending' });
+    const req: any = { user: { id: 5, role: 'manager' }, body: { sourceSystem: 'stratcap', sourceType: 'fee', entryDate: '2026-12-01', description: 'fee', fundId: 1, sourceData: {} } };
+
+    jest.spyOn(approvalService, 'resolvePolicy').mockResolvedValue(enabled);
+    let res = makeRes();
+    await controller.createAutomatedJournalEntry(req, res);
+    expect((auto.mock.calls[0] as any[])[2]).toEqual({ autoPost: false });
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect((create.mock.calls[0] as any[])[0]).toMatchObject({ actionType: 'journal_entry_post', entityId: 40, amount: '500.00' });
+    expect(postJe).not.toHaveBeenCalled();
+
+    jest.spyOn(approvalService, 'resolvePolicy').mockResolvedValue({ ...enabled, enabled: false });
+    res = makeRes();
+    await controller.createAutomatedJournalEntry(req, res);
+    expect((auto.mock.calls[1] as any[])[2]).toBeUndefined();
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+});

@@ -255,6 +255,19 @@ describe('P6 outbox', () => {
     expect(s('sent', 1)).toBe('sent');
   });
 
+  it('never shows live invitation tokens to queue viewers', () => {
+    const token = 'a'.repeat(64);
+    const row = {
+      id: 9, status: 'sent', retryCount: 1, maxRetries: 5,
+      message: `Accept: https://app.example.com/accept-invitation?token=${token}\nThanks`,
+      htmlMessage: `<a href="https://app.example.com/accept-invitation?token=${token}">Accept</a>`,
+    } as any;
+    const view = outbox.serializeQueueItem(row);
+    expect(JSON.stringify(view)).not.toContain(token);
+    expect(view.message).toContain('accept-invitation?token=[redacted]');
+    expect(view.message).toContain('Thanks');
+  });
+
   it('does not enqueue the same notice twice unless forced, including when two inserts race', async () => {
     const existing = { id: 5, status: 'sent' } as any;
     const findOne = jest.spyOn(NotificationQueue, 'findOne').mockResolvedValueOnce(existing);

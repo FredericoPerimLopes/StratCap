@@ -63,7 +63,8 @@ const clearAuthCookies = (res: Response): void => {
 export class AuthController {
   async register(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const user = await authService.register(req.body);
+      const caller = (req as Request & { user?: { id: number; role: string } }).user;
+      const user = await authService.register(req.body, caller ? { id: Number(caller.id), role: caller.role } : null);
       
       res.status(201).json({
         success: true,

@@ -27,7 +27,19 @@ import {
 } from '../src/services/banking/wireChangeRules';
 import { executeWireChange } from '../src/services/banking/wireChangeService';
 import { executeRelease } from '../src/services/banking/paymentBatchService';
-import { markInstructionReturned, markInstructionSettled } from '../src/services/banking/paymentSettlement';
+import { batchStatusFor, markInstructionReturned, markInstructionSettled } from '../src/services/banking/paymentSettlement';
+import sequelize from '../src/db/database';
+import * as distributionPayments from '../src/services/distributionPayments';
+import * as cashRecorder from '../src/services/CashTransactionRecorder';
+import { capitalActivityPayables } from '../src/services/banking/payables';
+import { createWireChangeRequest } from '../src/services/banking/wireChangeService';
+import { GeneralLedgerService } from '../src/services/GeneralLedgerService';
+import { JournalEntry } from '../src/models/JournalEntry';
+import CapitalActivity from '../src/models/CapitalActivity';
+import Commitment from '../src/models/Commitment';
+import DistributionAllocation from '../src/models/DistributionAllocation';
+import CashTransaction from '../src/models/Transaction';
+import User from '../src/models/User';
 import { notifyWireChange } from '../src/services/banking/wireChangeNotifications';
 import { ApprovalService } from '../src/services/governance/approvalService';
 import type { ApprovalStore, NewRequestRecord, PolicyRecord, RequestRecord } from '../src/services/governance/types';
@@ -544,7 +556,13 @@ describe('payment release: snapshot, file, hash', () => {
   });
 });
 
+const fakeT: any = { LOCK: { UPDATE: 'UPDATE' } };
+const useFakeTransaction = () => jest.spyOn(sequelize, 'transaction').mockImplementation((async (fn: any) => fn(fakeT)) as any);
+const row = (fields: Record<string, any>): any => ({ ...fields, update: jest.fn(async function (this: any, v: any) { Object.assign(this, v); return this; }) });
+
 describe('settlement contract (used by reconciliation)', () => {
+  beforeEach(() => { useFakeTransaction(); });
+
   it('settles sent instructions and rolls the batch forward; returns release the payable', async () => {
     const instruction: any = { id: 1, batchId: 7, status: 'sent', update: jest.fn(async function (this: any, v: any) { Object.assign(this, v); return this; }) };
     const batch: any = { id: 7, status: 'sent', update: jest.fn(async function (this: any, v: any) { Object.assign(this, v); return this; }) };
@@ -560,5 +578,146 @@ describe('settlement contract (used by reconciliation)', () => {
     expect(instruction.claimActive).toBe(false);
     instruction.status = 'cancelled';
     await expect(markInstructionSettled(1, { settledAt: new Date() })).rejects.toThrow(/cancelled/);
+  });
+});
+
+describe('settlement pays the distribution (and a return undoes it)', () => {
+  beforeEach(() => { useFakeTransaction(); });
+
+  it('batch is settled only when every instruction settled; returns give closed_with_returns', () => {
+    expect(batchStatusFor('sent', ['settled', 'settled', 'cancelled'])).toBe('settled');
+    expect(batchStatusFor('sent', ['settled', 'returned'])).toBe('closed_with_returns');
+    expect(batchStatusFor('sent', ['failed'])).toBe('closed_with_returns');
+    expect(batchStatusFor('sent', ['settled', 'sent'])).toBe('partially_settled');
+    expect(batchStatusFor('released', ['included'])).toBe('released');
+  });
+
+  it('settling pays the allocations once at the bank date; a return reverses it and keeps the reason code', async () => {
+    const instruction = row({ id: 1, batchId: 7, status: 'sent', endToEndId: 'SC1', sourceType: 'capital_activity', sourceId: 9, sourceRefs: { distributionAllocationIds: [11, 12] }, metadata: { investorName: 'LP' } });
+    const batch = row({ id: 7, status: 'sent' });
+    jest.spyOn(PaymentInstruction, 'findByPk').mockResolvedValue(instruction);
+    jest.spyOn(PaymentBatch, 'findByPk').mockResolvedValue(batch);
+    jest.spyOn(PaymentInstruction, 'findAll').mockImplementation(async () => [instruction] as any);
+    const record = { capitalActivityId: 9, paymentDate: '2026-12-16T00:00:00.000Z', allocationIds: [11, 12], capitalReturned: {}, unfundedRestored: {}, cashTransactionIds: [77], journalEntryId: 55, totalPaid: '150', completedActivity: true, previousActivityStatus: 'approved' };
+    const pay = jest.spyOn(distributionPayments, 'payDistributionAllocations').mockResolvedValue(record);
+    const undo = jest.spyOn(distributionPayments, 'reverseDistributionPayment').mockResolvedValue({ reversalJournalEntryId: 56, reversalCashTransactionIds: [78] });
+    const settledAt = new Date('2026-12-16T00:00:00Z');
+
+    await markInstructionSettled(1, { settledAt });
+    await markInstructionSettled(1, { settledAt }); // confirmed twice: no second payment
+    expect(pay).toHaveBeenCalledTimes(1);
+    expect(pay).toHaveBeenCalledWith(9, settledAt, { allocationIds: [11, 12], transaction: fakeT });
+    expect(instruction.metadata.distributionPayment).toEqual(record);
+    expect(batch.status).toBe('settled');
+
+    await markInstructionReturned(1, { returnedAt: new Date('2026-12-18T00:00:00Z'), reason: 'ACH RETURN R03', reasonCode: 'R03' });
+    expect(undo).toHaveBeenCalledWith(record, expect.stringContaining('(R03)'), null, fakeT, new Date('2026-12-18T00:00:00Z'));
+    expect(instruction).toMatchObject({ status: 'returned', returnReasonCode: 'R03', claimActive: false });
+    expect(instruction.metadata.distributionPayment).toMatchObject({ reversalJournalEntryId: 56, reversedAt: expect.any(String) });
+    expect(batch.status).toBe('closed_with_returns');
+  });
+
+  it('payDistributionAllocations books allocation, commitment, ledger and GL once; reversal restores them', async () => {
+    const activity = row({ id: 9, fundId: 1, eventType: 'distribution', status: 'approved', eventNumber: 'D-1', approvedBy: 3, metadata: {} });
+    const allocation = row({ id: 11, capitalActivityId: 9, commitmentId: 21, investorEntityId: 31, status: 'approved', totalDistribution: '150.00', returnOfCapital: '100.00' });
+    const commitment = row({ id: 21, capitalReturned: '0', commitmentAmount: '1000', unfundedCommitment: '0', metadata: {} });
+    jest.spyOn(CapitalActivity, 'findByPk').mockResolvedValue(activity);
+    const findAll = jest.spyOn(DistributionAllocation, 'findAll').mockResolvedValueOnce([allocation] as any).mockResolvedValueOnce([] as any);
+    jest.spyOn(DistributionAllocation, 'count').mockResolvedValue(0 as any);
+    jest.spyOn(Commitment, 'findByPk').mockResolvedValue(commitment);
+    const cash = jest.spyOn(cashRecorder, 'safeRecordCashTransaction').mockResolvedValue({ id: 77 } as any);
+    const post = jest.spyOn(GeneralLedgerService.prototype, 'safePostOperationalEvent').mockResolvedValue({ id: 55 } as any);
+    const paidOn = new Date('2026-12-16T00:00:00Z');
+
+    const record = await distributionPayments.payDistributionAllocations(9, paidOn, { allocationIds: [11], transaction: fakeT });
+    expect(findAll.mock.calls[0][0]).toMatchObject({ where: { capitalActivityId: 9, status: 'approved', id: [11] } });
+    expect(allocation).toMatchObject({ status: 'paid', paymentDate: paidOn });
+    expect(commitment.capitalReturned).toBe('100');
+    expect(cash.mock.calls[0][0]).toMatchObject({ transactionCode: 'DIST-9-A11', amount: '150.00', transactionDate: paidOn });
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ eventType: 'distribution', amount: '150', entryDate: paidOn }), fakeT);
+    expect(activity.status).toBe('completed');
+    expect(record).toMatchObject({ allocationIds: [11], journalEntryId: 55, cashTransactionIds: [77], completedActivity: true, previousActivityStatus: 'approved' });
+
+    const again = await distributionPayments.payDistributionAllocations(9, paidOn, { allocationIds: [11], transaction: fakeT });
+    expect(again.allocationIds).toEqual([]);
+    expect(post).toHaveBeenCalledTimes(1);
+
+    jest.spyOn(DistributionAllocation, 'findByPk').mockResolvedValue(allocation);
+    const original = row({ id: 77, fundId: 1, commitmentId: 21, capitalActivityId: 9, transactionType: 'distribution', transactionCode: 'DIST-9-A11', description: 'Distribution D-1 paid', amount: '150.00', currency: 'USD', direction: 'debit', isReversed: false });
+    jest.spyOn(CashTransaction, 'findByPk').mockResolvedValue(original);
+    const contra = jest.spyOn(CashTransaction, 'create').mockResolvedValue({ id: 78 } as any);
+    jest.spyOn(JournalEntry, 'findByPk').mockResolvedValue({ id: 55, postedBy: 3 } as any);
+    const reverse = jest.spyOn(GeneralLedgerService.prototype, 'reverseJournalEntry').mockResolvedValue({ id: 56 } as any);
+    const reopen = jest.spyOn(CapitalActivity, 'update').mockResolvedValue([1] as any);
+
+    const returnedOn = new Date('2026-12-18T00:00:00Z');
+    const undone = await distributionPayments.reverseDistributionPayment(record, 'Returned R03', null, fakeT, returnedOn);
+    expect(allocation).toMatchObject({ status: 'approved', paymentDate: null });
+    expect(commitment.capitalReturned).toBe('0');
+    expect((contra.mock.calls[0][0] as any)).toMatchObject({ reversalOfId: 77, direction: 'credit', amount: '150.00', transactionDate: returnedOn });
+    expect(original.isReversed).toBe(true);
+    expect(reverse).toHaveBeenCalledWith(55, 'Returned R03', 3, fakeT, { entryDate: returnedOn });
+    expect(reopen.mock.calls[0][0]).toMatchObject({ status: 'approved' });
+    expect(undone).toEqual({ reversalJournalEntryId: 56, reversalCashTransactionIds: [78] });
+  });
+});
+
+describe('batch builder: already-paid payables and returned accounts', () => {
+  const activity = (status: string): any => ({ id: 5, fundId: 1, eventType: 'distribution', status, currency: 'USD', eventNumber: 'D-5' });
+  const allocations: any[] = [
+    { id: 1, investorEntityId: 1, status: 'approved', netDistribution: '100.00', taxWithholding: '0' },
+    { id: 2, investorEntityId: 2, status: 'paid', paymentDate: new Date('2026-12-10T00:00:00Z'), netDistribution: '50.00', taxWithholding: '0' },
+    { id: 3, investorEntityId: 3, status: 'cancelled', netDistribution: '20.00', taxWithholding: '0' },
+  ];
+
+  it('treats only approved allocations as payable; paid by hand is an explicit already_paid exception', async () => {
+    jest.spyOn(CapitalActivity, 'findByPk').mockResolvedValue(activity('approved'));
+    jest.spyOn(DistributionAllocation, 'findAll').mockResolvedValue(allocations as any);
+    jest.spyOn(InvestorEntity, 'findAll').mockResolvedValue([] as any);
+    const { payables } = await capitalActivityPayables(5);
+    expect(payables.map((p) => [p.investorEntityId, p.amount, p.blockedReason?.reason ?? null])).toEqual([[1, '100.00', null], [2, '0.00', 'already_paid'], [3, '0.00', 'not_payable']]);
+    expect(payables[1].blockedReason!.detail).toMatch(/already paid on 2026-12-10/);
+  });
+
+  it('pays nothing on a completed distribution', async () => {
+    jest.spyOn(CapitalActivity, 'findByPk').mockResolvedValue(activity('completed'));
+    jest.spyOn(DistributionAllocation, 'findAll').mockResolvedValue(allocations as any);
+    jest.spyOn(InvestorEntity, 'findAll').mockResolvedValue([] as any);
+    const { payables } = await capitalActivityPayables(5);
+    expect(payables[0].blockedReason?.reason).toBe('already_paid');
+    expect(payables.every((p) => p.blockedReason)).toBe(true);
+  });
+
+  it('flags an account a previous payment bounced off unless explicitly overridden', () => {
+    const base = {
+      payables: [{ sourceType: 'capital_activity' as const, sourceId: 5, sourceKey: 'capital_activity:5:1', investorEntityId: 1, investorName: 'LP 1', amount: '100.00', currency: 'USD', remittanceInfo: 'D', sourceRefs: {} }],
+      activeAccounts: [{ id: 201, investorEntityId: 1, currency: 'USD', paymentRail: 'ach', status: 'active', activatedAt: new Date('2026-11-01T00:00:00Z') }],
+      format: 'nacha' as const, currency: 'USD', now: new Date('2026-12-15T00:00:00Z'), coolingOffHours: 48,
+      liveClaims: new Map<string, number>(),
+      returnedAccounts: new Map([[201, 'SC123 on 2026-12-12, R03']]),
+    };
+    const blocked = classifyPayables(base);
+    expect(blocked.included).toEqual([]);
+    expect(blocked.exceptions[0]).toMatchObject({ reason: 'previous_payment_returned', bankAccountId: 201, detail: expect.stringMatching(/Previous payment to this account was returned \(SC123.*R03\)/) });
+    const overridden = classifyPayables({ ...base, allowPreviouslyReturned: true });
+    expect(overridden.included).toHaveLength(1);
+    expect(overridden.overriddenReturns.map((o) => o.account.id)).toEqual([201]);
+  });
+});
+
+describe('wire change without a phone on file', () => {
+  it('is refused at request time with an actionable message (nothing created)', async () => {
+    useFakeTransaction();
+    jest.spyOn(InvestorEntity, 'findByPk').mockResolvedValue({ id: 4, name: 'Apex', primaryEmail: 'lp@example.com', primaryPhone: null, metadata: {} } as any);
+    jest.spyOn(WireChangeRequest, 'findOne').mockResolvedValue(null);
+    jest.spyOn(InvestorBankAccount, 'findOne').mockResolvedValue(null);
+    jest.spyOn(User, 'findAll').mockResolvedValue([] as any);
+    const create = jest.spyOn(InvestorBankAccount, 'create');
+    const details = { currency: 'USD', paymentRail: 'ach', accountHolderName: 'Apex', bankName: 'Chase', bankCountry: 'US', routingNumber: '021000021', accountNumber: '123456789', accountType: 'checking' };
+    await expect(createWireChangeRequest({ actor: { id: 2, role: 'manager' } as any, investorEntityId: 4, details, reason: 'New bank' }))
+      .rejects.toMatchObject({ statusCode: 422, message: expect.stringMatching(/No phone number on file.*Add a phone number to the investor record/) });
+    await expect(createWireChangeRequest({ actor: { id: 9, role: 'viewer' } as any, investorEntityId: 4, details, reason: 'New bank' }))
+      .rejects.toThrow(/contact your fund administrator/);
+    expect(create).not.toHaveBeenCalled();
   });
 });

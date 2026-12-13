@@ -8,6 +8,7 @@ import { registerShutdownHook, runShutdownHooks } from './utils/shutdown';
 import { flushAlerts, sendAlert } from './utils/alerting';
 import { startFxFeedScheduler } from './services/fx/FxFeedScheduler';
 import { startNotificationWorker } from './services/notifications/worker';
+import { ensureBootstrapAdmin } from './services/bootstrapAdmin';
 
 // Hooks run in reverse order: anything registered later (background workers) stops before
 // Redis and the database pool are closed.
@@ -69,6 +70,7 @@ const startServer = async () => {
 
     // Connect to database
     await connectDatabase();
+    await ensureBootstrapAdmin();
     getRedis();
 
     // Start background workers here and pair each with registerShutdownHook(stopFn).

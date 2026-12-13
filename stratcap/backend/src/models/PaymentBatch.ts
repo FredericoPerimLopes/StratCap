@@ -9,6 +9,8 @@ export const PAYMENT_BATCH_STATUSES = [
   'sent',
   'partially_settled',
   'settled',
+  /** Every payment finished, at least one returned or failed: not shown as settled. */
+  'closed_with_returns',
   'cancelled',
 ] as const;
 export type PaymentBatchStatus = typeof PAYMENT_BATCH_STATUSES[number];

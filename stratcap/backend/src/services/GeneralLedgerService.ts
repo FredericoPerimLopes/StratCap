@@ -215,7 +215,7 @@ export interface GLAccountBalance {
 export class GeneralLedgerService {
   
   // System user ID for automated operations
-  private static readonly SYSTEM_USER_ID = 1;
+  static readonly SYSTEM_USER_ID = 1;
   
   /**
    * Create a new GL account
@@ -363,7 +363,11 @@ export class GeneralLedgerService {
   /**
    * Create automated journal entry from system transaction
    */
-  async createAutomatedJournalEntry(request: AutoJournalEntryRequest, transaction?: Transaction): Promise<JournalEntry> {
+  async createAutomatedJournalEntry(
+    request: AutoJournalEntryRequest,
+    transaction?: Transaction,
+    options: { autoPost?: boolean } = {},
+  ): Promise<JournalEntry> {
     const t = transaction || await sequelize.transaction();
 
     try {
@@ -405,7 +409,8 @@ export class GeneralLedgerService {
       const journalEntry = await this.createJournalEntry(journalEntryRequest, GeneralLedgerService.SYSTEM_USER_ID, t);
 
       // Auto-post if configured
-      if (this.shouldAutoPost(request.sourceSystem, request.sourceType)) {
+      // autoPost: false leaves a draft (a maker-checker gate then decides who posts it).
+      if (options.autoPost !== false && this.shouldAutoPost(request.sourceSystem, request.sourceType)) {
         await this.postJournalEntry(journalEntry.id, GeneralLedgerService.SYSTEM_USER_ID, t);
       }
 
@@ -1282,7 +1287,7 @@ export class GeneralLedgerService {
     }
   }
 
-  private shouldAutoPost(_sourceSystem: string, sourceType: string): boolean {
+  shouldAutoPost(_sourceSystem: string, sourceType: string): boolean {
     // Configuration would determine which automated entries should be auto-posted
     const autoPostTypes = ['capital_activity', 'fee', 'distribution'];
     return autoPostTypes.includes(sourceType);

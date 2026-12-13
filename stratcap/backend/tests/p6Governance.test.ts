@@ -457,3 +457,31 @@ describe('P6 governance: audit trail', () => {
     expect(line).toContain('"{""a"":1}"');
   });
 });
+
+describe('P6 governance: distribution allocations cannot be paid around approval', () => {
+  /* eslint-disable @typescript-eslint/no-var-requires */
+  const { default: AllocationService } = require('../src/services/AllocationService');
+  const { default: DistributionAllocation } = require('../src/models/DistributionAllocation');
+  const { default: Commitment } = require('../src/models/Commitment');
+  /* eslint-enable @typescript-eslint/no-var-requires */
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each(['pending', 'paid', 'cancelled'])('refuses a %s allocation and changes nothing', async (status) => {
+    const allocation = { id: 3, status, commitmentId: 1, returnOfCapital: '100.00', update: jest.fn() };
+    jest.spyOn(DistributionAllocation, 'findByPk').mockResolvedValue(allocation as any);
+    const commitmentLookup = jest.spyOn(Commitment, 'findByPk');
+    await expect(new AllocationService().updateDistributionAllocationPayment(3, new Date('2026-12-12'))).rejects.toMatchObject({ statusCode: 409 });
+    expect(allocation.update).not.toHaveBeenCalled();
+    expect(commitmentLookup).not.toHaveBeenCalled();
+  });
+
+  it('pays an approved allocation once and books its return of capital', async () => {
+    const allocation = { id: 3, status: 'approved', commitmentId: 1, returnOfCapital: '100.00', update: jest.fn() };
+    const commitment = { capitalReturned: '50.00', update: jest.fn() };
+    jest.spyOn(DistributionAllocation, 'findByPk').mockResolvedValue(allocation as any);
+    jest.spyOn(Commitment, 'findByPk').mockResolvedValue(commitment as any);
+    await new AllocationService().updateDistributionAllocationPayment(3, new Date('2026-12-12'));
+    expect(allocation.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'paid' }));
+    expect(commitment.update).toHaveBeenCalledWith(expect.objectContaining({ capitalReturned: '150' }));
+  });
+});

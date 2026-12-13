@@ -50,6 +50,10 @@ export interface ClassificationInput {
   pendingWireChanges?: Set<string>;
   now: Date;
   coolingOffHours: number;
+  /** Bank account id -> what came back (an earlier payment to that account was returned). */
+  returnedAccounts?: Map<number, string>;
+  /** Explicit, recorded override: pay accounts with an earlier return anyway. */
+  allowPreviouslyReturned?: boolean;
 }
 
 export const RAILS_BY_FORMAT: Record<PaymentFileFormat, string[]> = {
@@ -59,8 +63,14 @@ export const RAILS_BY_FORMAT: Record<PaymentFileFormat, string[]> = {
 
 export const NACHA_MAX_ENTRY = new Decimal('99999999.99');
 
-export function classifyPayables(input: ClassificationInput): { included: ClassifiedPayable[]; exceptions: PaymentException[] } {
+export function classifyPayables(input: ClassificationInput): {
+  included: ClassifiedPayable[];
+  exceptions: PaymentException[];
+  /** Included only because of allowPreviouslyReturned. */
+  overriddenReturns: ClassifiedPayable[];
+} {
   const included: ClassifiedPayable[] = [];
+  const overriddenReturns: ClassifiedPayable[] = [];
   const exceptions: PaymentException[] = [];
   const allowedRails = RAILS_BY_FORMAT[input.format];
 
@@ -125,7 +135,17 @@ export function classifyPayables(input: ClassificationInput): { included: Classi
       except('amount_exceeds_format_limit', 'Amount exceeds the NACHA single-entry limit', { bankAccountId: account.id });
       continue;
     }
+    const returned = input.returnedAccounts?.get(account.id);
+    if (returned) {
+      if (!input.allowPreviouslyReturned) {
+        except('previous_payment_returned', `Previous payment to this account was returned (${returned}). Verify new wire instructions, or include it with an explicit override and reason`, {
+          bankAccountId: account.id,
+        });
+        continue;
+      }
+      overriddenReturns.push({ payable, account });
+    }
     included.push({ payable, account });
   }
-  return { included, exceptions };
+  return { included, exceptions, overriddenReturns };
 }

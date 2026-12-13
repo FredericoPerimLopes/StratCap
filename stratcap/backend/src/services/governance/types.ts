@@ -9,6 +9,8 @@ export const KNOWN_ACTION_TYPES = [
   'waterfall_distribution_paid',
   'journal_entry_post',
   'journal_entry_reverse',
+  'fx_revaluation_post',
+  'fx_revaluation_reverse',
   'wire_instruction_change',
   'payment_batch_release',
 ] as const;
@@ -16,6 +18,9 @@ export const KNOWN_ACTION_TYPES = [
 /** Actions governed by another action's policy (one toggle covers both). */
 export const POLICY_ALIASES: Record<string, string> = {
   journal_entry_reverse: 'journal_entry_post',
+  // Every route that posts to the GL answers to the one journal entry posting policy.
+  fx_revaluation_post: 'journal_entry_post',
+  fx_revaluation_reverse: 'journal_entry_post',
   waterfall_distribution_paid: 'waterfall_approval',
 };
 
@@ -40,7 +45,7 @@ export const DEFAULT_POLICIES: Record<string, PolicyRecord> = {
   capital_call_approval: { actionType: 'capital_call_approval', description: 'Capital call approval / issuance', enabled: false, mandatory: false, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 72 },
   distribution_approval: { actionType: 'distribution_approval', description: 'Distribution approval', enabled: false, mandatory: false, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 72 },
   waterfall_approval: { actionType: 'waterfall_approval', description: 'Waterfall calculation approval and marking distributions paid', enabled: false, mandatory: false, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 72 },
-  journal_entry_post: { actionType: 'journal_entry_post', description: 'Manual journal entry posting and reversal', enabled: false, mandatory: false, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 72 },
+  journal_entry_post: { actionType: 'journal_entry_post', description: 'Journal entry posting and reversal (manual, automated and FX revaluation)', enabled: false, mandatory: false, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 72 },
   wire_instruction_change: { actionType: 'wire_instruction_change', description: 'Change of bank / wire instructions', enabled: true, mandatory: true, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 48 },
   payment_batch_release: { actionType: 'payment_batch_release', description: 'Release of a payment batch', enabled: true, mandatory: true, thresholdAmount: null, approverRoles: ['admin', 'manager'], requiredApprovals: 1, expiryHours: 24 },
 };

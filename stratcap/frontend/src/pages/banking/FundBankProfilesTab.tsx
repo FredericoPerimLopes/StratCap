@@ -39,7 +39,7 @@ const FundBankProfilesTab: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
 
   const load = useCallback(async () => {
     try {
-      const [f, p] = await Promise.all([fundAPI.getAll({ limit: 200 } as any).then((r) => asList(r.data)), bankingAPI.listProfiles()]);
+      const [f, p] = await Promise.all([fundAPI.getAll({ limit: 100 } as any).then((r) => asList(r.data)), bankingAPI.listProfiles()]);
       setFunds(f);
       setProfiles(p);
     } catch (e) {

@@ -386,3 +386,76 @@ A coordinated P0/P1/core-P2 remediation pass was implemented across backend, fro
 - Backend DB Integration Tests: `8/8` suites, `141/141` tests passing against Postgres 15 (`test:integration` enforced in CI).
 - Frontend Unit Tests: `3/3` suites, `71/71` tests passing (`npm run test:unit -w frontend`).
 - Playwright E2E: `2` specs in `stratcap/frontend/e2e/smoke.spec.ts` (`npx playwright test --list` verified locally; browser execution runs in CI where Playwright Chromium is installed).
+
+---
+
+## 10. Production Hardening & P6 Institutional Expansion (2026-12-13)
+
+Branch `feat/prod-hardening-p6`. Migrations `20261214000500` – `20261215001300` (nine files). Every item below was exercised against a real server and a throwaway Postgres unless it says otherwise.
+
+### 10.1 Production hardening
+
+| Area | What changed | Where |
+|---|---|---|
+| Redis | Shared `ioredis` client; the API runs without Redis and says so in `/ready` | `backend/src/utils/redis.ts` |
+| Rate limiting | Redis-backed store shared across replicas, in-memory fallback, API keeps answering if Redis drops | `backend/src/middleware/rateLimiter.ts`, `backend/src/app.ts` |
+| Session revocation | `jti` on access and refresh tokens; logout, `POST /api/auth/logout-all`, admin `POST /api/auth/users/:id/revoke-sessions`; password change, reset and deactivation revoke everything | `backend/src/services/TokenRevocationService.ts`, `backend/src/middleware/auth.ts` |
+| Probes and metrics | `/health` (liveness), `/ready` (database, Redis, storage, notification worker), Prometheus `/metrics` (token or private network only) | `backend/src/routes/platform.ts`, `backend/src/utils/health.ts`, `backend/src/utils/metrics.ts` |
+| Alerting and shutdown | Throttled webhook for 5xx and crashes (`ALERT_WEBHOOK_URL`); graceful shutdown with hooks | `backend/src/utils/alerting.ts`, `backend/src/utils/shutdown.ts` |
+| Object storage | Local or S3/MinIO driver, signed downloads, magic-byte upload validation | `backend/src/services/storage/` |
+| Notification outbox | Notices are queued in Postgres and sent by a worker (`FOR UPDATE SKIP LOCKED`), with backoff, dead-letter, retry and duplicate-send protection. Dispatch endpoints now answer `202` | `backend/src/services/notifications/` |
+| Backups | `scripts/backup/pg-backup.sh`, `scripts/backup/pg-restore-test.sh`, compose `backup` service | `scripts/backup/`, `docker-compose.yml` |
+| Accounts | Anonymous self-registration is closed in production (`ALLOW_PUBLIC_REGISTRATION`); first admin via `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`; admins create staff through `POST /api/auth/register` | `backend/src/services/authService.ts`, `backend/src/services/bootstrapAdmin.ts` |
+| Investor logins | A `viewer` tied to an investor entity can reach only its own API areas; everything GP-facing answers `403`, and the UI keeps it inside `/lp-portal` | `backend/src/middleware/accessBoundary.ts` |
+| Tax IDs | Masked on every read of the investor model; `revealTaxId()` for code that needs the full value | `backend/src/models/InvestorEntity.ts` |
+
+### 10.2 P6 product
+
+| Capability | Summary | Entry points |
+|---|---|---|
+| FX feeds | ECB reference rates (no key) and Open Exchange Rates; scheduler with one-replica-per-tick locking; manual rates are never overwritten | `/api/fx/feeds/*`, `backend/src/services/fx/` |
+| Period-end FX revaluation | Preview, post, reverse and auto-reverse of unrealized gains/losses on foreign-currency monetary balances (accounts `4900` / `5900`); CTA `3200` stays translation-only | `/api/fx/revaluations*`, FX page |
+| Maker-checker | Approval policies and requests. Capital call approval, distribution approval, waterfall approval and journal posting ship **disabled**; wire-instruction changes and payment batch release are always four-eyes | `/api/governance/*`, `/governance` |
+| Audit trail | Hash-chained rows, `GET /api/audit/verify`, CSV/JSONL export | `/api/audit/*`, `/governance` |
+| Single sign-on | OIDC (code flow with PKCE) and SAML 2.0, account linking by provider subject, optional just-in-time provisioning | `/api/auth/sso/*`, login page |
+| Investor bank accounts | Encrypted wire instructions; changes need a callback to a number already on file plus an independent approver, then a cooling-off period | `/api/banking/*`, `/banking`, LP portal |
+| Payment files | Batches from distributions, NACHA and ISO 20022 pain.001, released only by a second approver, file hash recorded. Bank settlement pays the distribution through the same path as manual payment (allocation, commitment, investor ledger, GL); a bank return reverses it and closes the batch as `closed_with_returns` | `/api/banking/payment-batches*` |
+| Bank reconciliation | CSV (saved mappings) and camt.053 import, matching by reference, `EndToEndId` and ACH trace number, receipts applied through the existing capital call payment path, reversible unmatch | `/api/reconciliation/*`, `/treasury` |
+| Accounting export | Journal import files for QuickBooks Online, Xero and NetSuite with account mapping and export-once tracking | `/api/accounting-export/*`, `/treasury` |
+| Subscription onboarding | Invitation, multi-step application, eligibility checks, KYC uploads, GP review, commitment created on countersignature | `/api/subscriptions/*`, `/subscriptions`, LP portal |
+| E-signature | Built-in signing with re-authentication, executed PDF with certificate page, hash verification | `backend/src/services/esign/` |
+| Notice preferences | Per-investor contacts and categories, honoured by notice dispatch | `/api/lp-portal/notice-preferences`, LP portal |
+
+### 10.3 Defects fixed along the way
+
+- Trial balance counted a reversal without its reversed original; reversals now keep the original currency and rate.
+- Partial capital call payments failed on an allocation status that is not in the enum.
+- Investor logins could read GP data (`/api/investors`, funds, ledger) and internal documents by id.
+- A generic `PUT /api/capital-activities/:id` could set `status` and `approvedBy` directly, bypassing approval; distribution allocations could be marked paid before approval.
+- Capital activity and investor write routes had no role check.
+- Live invitation links were readable through the notification queue API.
+- A distribution already paid by hand could be paid again through a bank batch.
+- FX revaluation posting and automated journal entries skipped the journal-posting approval policy.
+- Anyone could self-register as a `manager`; investor tax IDs were returned in full by the investor API.
+
+### 10.4 Not built, or built with limits
+
+- Direct API push to QuickBooks, Xero or NetSuite (needs vendor developer credentials). Export is by import file; the Xero column layout and the QuickBooks currency columns come from secondary sources and should be checked against a real import.
+- No external e-signature vendor (DocuSign, Dropbox Sign) and no sanctions-screening vendor: the reviewer records that screening was done.
+- Open Exchange Rates parsing is unit-tested only (no API key).
+- The S3 driver was proven against MinIO in isolation; the local single-host stack runs the local driver on a named volume.
+- Roles for existing GP endpoints were not audited one by one: a staff `viewer` can still call some older write endpoints outside capital activities and investors.
+- Audit chain: deletion of the newest rows cannot be detected without anchoring the head hash externally.
+- Re-paying an account whose last payment was returned needs `includePreviouslyReturned` plus a reason; the API enforces it but the batch screen has no control for it yet.
+- NACHA trace numbers restart in every file, so a trace match is only auto-confirmed together with an exact amount and a single candidate. Bank returns are suggested, never auto-confirmed.
+- The GP user who approves a subscription may also countersign it.
+- The reworked bulk status menu on capital activities was type-checked and linted, not clicked through in a browser.
+
+### 10.5 Verification status (2026-12-13)
+
+- Backend unit tests: `20/20` suites, `499/499` tests (`npm run test:unit -w backend`).
+- Backend DB integration tests: `8/8` suites, `141/141` tests against Postgres 15.
+- Frontend unit tests: `3/3` suites, `71/71` tests. ESLint: `0` errors in both workspaces.
+- Migrations: all 13 files apply to an empty Postgres 15, re-run as a no-op, undo and re-apply; the nine P6 files were also rehearsed on a restored copy of the local stack's database before it was upgraded.
+- Cross-track journeys driven on one production-mode server: wire change → payment batch → NACHA file → bank statement → settlement and return; subscription → commitment → capital call → notices → bank receipt → balanced trial balance; four-eyes on each gated action; token revocation and investor-login confinement on every new router; audit chain intact at the end.
+- New pages (`/governance`, `/treasury`, `/banking`, `/fx`, `/subscriptions`, `/lp-portal`) open in a headless browser with no API or JavaScript errors.

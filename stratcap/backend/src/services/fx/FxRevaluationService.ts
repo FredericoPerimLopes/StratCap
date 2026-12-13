@@ -40,6 +40,10 @@ const entryDateOf = (iso: string) => new Date(`${iso}T12:00:00Z`);
 
 const lockKey = (fundId: number, periodEndDate: string) => `stratcap:fx-reval:${fundId}:${periodEndDate}`;
 
+/** Run in the caller's transaction (an approval executor's savepoint) or a new one. */
+const inTransaction = <T>(outer: Transaction | undefined, fn: (t: Transaction) => Promise<T>): Promise<T> =>
+  outer ? fn(outer) : sequelize.transaction(fn);
+
 export interface RevaluationOptions {
   maxRateAgeDays?: number;
 }
@@ -191,10 +195,11 @@ export class FxRevaluationService {
   async post(
     fundId: number,
     rawPeriodEnd: unknown,
-    options: RevaluationOptions & { autoReverse?: boolean; userId: number }
+    options: RevaluationOptions & { autoReverse?: boolean; userId: number },
+    outer?: Transaction
   ) {
     const periodEndDate = parseIsoDate(rawPeriodEnd, 'periodEndDate');
-    return sequelize.transaction(async (t) => {
+    return inTransaction(outer, async (t) => {
       await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {
         replacements: { key: lockKey(fundId, periodEndDate) }, transaction: t,
       });
@@ -266,9 +271,9 @@ export class FxRevaluationService {
     });
   }
 
-  async reverse(runId: number, options: { reversalDate?: unknown; reason?: string; userId: number }) {
+  async reverse(runId: number, options: { reversalDate?: unknown; reason?: string; userId: number }, outer?: Transaction) {
     if (!Number.isInteger(runId) || runId <= 0) throw new AppError('Valid run id is required', 400);
-    return sequelize.transaction(async (t) => {
+    return inTransaction(outer, async (t) => {
       const probe = await FXRevaluationRun.findByPk(runId, { transaction: t });
       if (!probe) throw new AppError('FX revaluation run not found', 404);
       await sequelize.query('SELECT pg_advisory_xact_lock(hashtext(:key))', {

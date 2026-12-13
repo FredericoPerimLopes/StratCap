@@ -39,6 +39,10 @@ const parseId = (raw: unknown): number | null => {
   return Number.isInteger(id) && id > 0 ? id : null;
 };
 
+export const PROTECTED_ACTIVITY_FIELDS = [
+  'id', 'fundId', 'eventType', 'status', 'approvedBy', 'approvedAt', 'completedAt', 'metadata', 'createdAt', 'updatedAt',
+];
+
 const COMMITMENT_INCLUDE = {
   model: Commitment,
   as: 'commitments',
@@ -546,6 +550,15 @@ class CapitalActivityController {
 
       if (activity.status === 'completed') {
         return res.status(400).json({ error: 'Cannot update completed activity' });
+      }
+
+      // Status and approval fields only change through /approve, /cancel and payment processing,
+      // so a generic edit cannot skip the maker-checker gate or forge a governance stamp.
+      const protectedFields = Object.keys(updates || {}).filter((key) => PROTECTED_ACTIVITY_FIELDS.includes(key));
+      if (protectedFields.length) {
+        return res.status(400).json({
+          error: `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`,
+        });
       }
 
       await activity.update(updates);

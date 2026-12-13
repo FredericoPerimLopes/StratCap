@@ -55,6 +55,7 @@ export async function loadInstructionCandidates(fundId: number): Promise<Instruc
   return rows.map((p) => ({
     instructionId: p.id,
     endToEndId: p.endToEndId,
+    traceNumber: p.traceNumber ?? null,
     amount: new Decimal(p.amount).toFixed(2),
     currency: String(p.currency).toUpperCase(),
     status: p.status,
@@ -73,6 +74,8 @@ const factsOf = (line: BankStatementLine): LineFacts => ({
   remittanceInfo: line.remittanceInfo,
   counterpartyName: line.counterpartyName,
   isReversal: line.isReversal,
+  bankReference: line.bankReference,
+  clearingRef: typeof line.rawData?.clearingRef === 'string' ? line.rawData.clearingRef : null,
 });
 
 export function suggestFor(line: BankStatementLine, allocations: AllocationCandidate[], instructions: InstructionCandidate[]): MatchSuggestion[] {

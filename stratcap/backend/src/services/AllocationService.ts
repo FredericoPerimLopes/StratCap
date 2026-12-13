@@ -5,6 +5,7 @@ import DistributionAllocation from '../models/DistributionAllocation';
 import Commitment from '../models/Commitment';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
+import { AppError } from '../middleware/errorHandler';
 
 export interface AllocationSummary {
   totalAllocated: string;
@@ -275,6 +276,11 @@ class AllocationService {
     const allocation = await DistributionAllocation.findByPk(allocationId);
     if (!allocation) {
       throw new Error('Distribution allocation not found');
+    }
+    // Only an approved allocation can be paid: a pending one belongs to an unapproved distribution
+    // (maker-checker), and repeating the call on a paid one would add its return of capital twice.
+    if (allocation.status !== 'approved') {
+      throw new AppError(`Only approved distribution allocations can be marked paid (this one is ${allocation.status})`, 409);
     }
 
     await allocation.update({

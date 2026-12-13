@@ -16,6 +16,9 @@ export interface LineFacts {
   remittanceInfo?: string | null;
   counterpartyName?: string | null;
   isReversal?: boolean;
+  bankReference?: string | null;
+  /** camt.053 ClrSysRef / proprietary reference (where banks put the ACH trace number). */
+  clearingRef?: string | null;
 }
 
 export interface AllocationCandidate {
@@ -35,6 +38,8 @@ export interface AllocationCandidate {
 export interface InstructionCandidate {
   instructionId: number;
   endToEndId: string;
+  /** NACHA entry trace number (ACH files carry this, not the EndToEndId). */
+  traceNumber?: string | null;
   amount: string;
   currency: string;
   status: string;
@@ -213,6 +218,14 @@ export function proposeAllocationMatches(line: LineFacts, candidates: Allocation
   return suggestions.sort((a, b) => b.confidence - a.confidence).slice(0, MAX_SUGGESTIONS);
 }
 
+/** The 15-digit ACH trace number appears as a whole number anywhere in the line's references or text. */
+export function mentionsTrace(line: LineFacts, trace: string | null | undefined): boolean {
+  const t = String(trace || '').trim();
+  if (!/^\d{15}$/.test(t)) return false;
+  const text = [line.endToEndId, line.reference, line.bankReference, line.clearingRef, line.remittanceInfo].filter(Boolean).join(' ');
+  return (text.match(/\d+/g) ?? ([] as string[])).includes(t);
+}
+
 export function proposeInstructionMatches(line: LineFacts, candidates: InstructionCandidate[]): MatchSuggestion[] {
   const amount = new Decimal(line.amount);
   const e2e = (line.endToEndId || '').trim().toLowerCase();
@@ -225,13 +238,19 @@ export function proposeInstructionMatches(line: LineFacts, candidates: Instructi
   for (const c of candidates) {
     if (!eligible(c.status) || c.currency !== line.currency) continue;
     const sameAmount = amount.equals(c.amount);
-    const e2eHit = e2e !== '' && e2e === c.endToEndId.trim().toLowerCase();
+    const idHit = e2e !== '' && e2e === c.endToEndId.trim().toLowerCase();
+    const traceHit = !idHit && mentionsTrace(line, c.traceNumber);
+    // An ACH trace number identifies the entry as precisely as an EndToEndId does.
+    const e2eHit = idHit || traceHit;
     if (action === 'return' && !e2eHit) continue;
     const reasons: string[] = [];
     let score = 0;
-    if (e2eHit) {
+    if (idHit) {
       score += 55;
       reasons.push(`EndToEndId ${c.endToEndId} matches the payment instruction`);
+    } else if (traceHit) {
+      score += 55;
+      reasons.push(`ACH trace number ${c.traceNumber} matches the payment instruction`);
     }
     if (sameAmount) {
       score += 45;
@@ -259,7 +278,7 @@ export function proposeInstructionMatches(line: LineFacts, candidates: Instructi
         }
       }
     }
-    if (action === 'return') reasons.push('Inbound line carries an outbound EndToEndId: payment returned');
+    if (action === 'return') reasons.push(`Inbound line carries the outbound ${idHit ? 'EndToEndId' : 'trace number'}: payment returned`);
     out.push({
       targets: [{ targetType: 'payment_instruction', targetId: c.instructionId, amount: amount.toFixed(2), action, label: c.endToEndId }],
       confidence: Math.max(0, Math.min(100, score)),

@@ -8,8 +8,7 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
 import { toDecimalRate } from './PreferredReturnService';
-import { GeneralLedgerService } from './GeneralLedgerService';
-import { safeRecordCashTransaction } from './CashTransactionRecorder';
+import { payDistributionAllocations } from './distributionPayments';
 import { AppError } from '../middleware/errorHandler';
 import logger from '../utils/logger';
 
@@ -65,11 +64,9 @@ export interface DistributionResult {
 
 class DistributionService {
   private notificationService: NotificationService;
-  private generalLedgerService: GeneralLedgerService;
 
   constructor() {
     this.notificationService = new NotificationService();
-    this.generalLedgerService = new GeneralLedgerService();
   }
 
   /**
@@ -462,113 +459,7 @@ class DistributionService {
     capitalActivityId: number,
     paymentDate: Date
   ): Promise<void> {
-    const capitalActivity = await CapitalActivity.findByPk(capitalActivityId);
-    if (!capitalActivity) {
-      throw new AppError('Capital activity not found', 404);
-    }
-
-    const allocations = await DistributionAllocation.findAll({
-      where: { 
-        capitalActivityId,
-        status: 'approved'
-      },
-    });
-
-    const isRecallable = Boolean(capitalActivity.metadata?.isRecallable);
-    let totalPaid = new Decimal(0);
-    let totalRecalled = new Decimal(0);
-
-    for (const allocation of allocations) {
-      await allocation.update({
-        status: 'paid',
-        paymentDate,
-      });
-      totalPaid = totalPaid.add(new Decimal(allocation.totalDistribution || 0));
-
-      // Investor ledger row for the distribution paid on this allocation.
-      await safeRecordCashTransaction({
-        fundId: capitalActivity.fundId,
-        commitmentId: allocation.commitmentId,
-        capitalActivityId: capitalActivity.id,
-        transactionType: 'distribution',
-        amount: allocation.totalDistribution || 0,
-        transactionDate: paymentDate,
-        effectiveDate: paymentDate,
-        description: `Distribution ${capitalActivity.eventNumber} paid`,
-        transactionCode: `DIST-${capitalActivity.id}-A${allocation.id}`,
-        batchId: capitalActivity.eventNumber,
-        referenceNumber: capitalActivity.eventNumber,
-        metadata: {
-          allocationId: allocation.id,
-          investorEntityId: allocation.investorEntityId,
-          returnOfCapital: allocation.returnOfCapital,
-          gain: allocation.gain,
-          netDistribution: allocation.netDistribution,
-        },
-      });
-
-      // Update commitment balances
-      const commitment = await Commitment.findByPk(allocation.commitmentId);
-      if (commitment) {
-        const currentCapitalReturned = new Decimal(commitment.capitalReturned || 0);
-        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital || 0));
-        const updates: Record<string, any> = {
-          capitalReturned: newCapitalReturned.toString(),
-          lastUpdated: new Date(),
-        };
-
-        // Recallable distributions restore unfunded commitment, never above the commitment amount.
-        const recallableShare = new Decimal(allocation.waterfallCalculations?.recallableAmount || 0);
-        if (isRecallable && recallableShare.gt(0)) {
-          const commitmentAmount = new Decimal(commitment.commitmentAmount || 0);
-          const currentUnfunded = new Decimal(commitment.unfundedCommitment || 0);
-          const restoredUnfunded = Decimal.min(commitmentAmount, currentUnfunded.add(recallableShare));
-          const restored = Decimal.max(restoredUnfunded.sub(currentUnfunded), 0);
-          updates.unfundedCommitment = restoredUnfunded.toString();
-          updates.metadata = {
-            ...(commitment.metadata || {}),
-            recallableCapitalRestored: new Decimal(commitment.metadata?.recallableCapitalRestored || 0)
-              .add(restored).toString(),
-          };
-          totalRecalled = totalRecalled.add(restored);
-        }
-
-        await commitment.update(updates);
-      }
-    }
-
-    if (isRecallable) {
-      await capitalActivity.update({
-        metadata: {
-          ...(capitalActivity.metadata || {}),
-          recallableCapitalRestored: totalRecalled.toString(),
-        },
-      });
-    }
-
-    // Post the cash distribution: Dr Partners Capital - Distributions / Cr Cash. Best effort.
-    if (totalPaid.gt(0)) {
-      await this.generalLedgerService.safePostOperationalEvent({
-        eventType: 'distribution',
-        fundId: capitalActivity.fundId,
-        amount: totalPaid.toString(),
-        entryDate: paymentDate,
-        reference: capitalActivity.eventNumber,
-        description: `Distribution ${capitalActivity.eventNumber} paid`,
-        userId: capitalActivity.approvedBy,
-        sourceId: capitalActivity.id,
-        breakdown: { recallableCapitalRestored: totalRecalled.toString() },
-      });
-    }
-
-    // Update capital activity status
-    await CapitalActivity.update(
-      { 
-        status: 'completed',
-        completedAt: new Date(),
-      },
-      { where: { id: capitalActivityId } }
-    );
+    await payDistributionAllocations(capitalActivityId, paymentDate);
   }
 
   /**

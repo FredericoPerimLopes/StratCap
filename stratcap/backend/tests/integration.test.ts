@@ -390,7 +390,8 @@ describe('Integration Tests', () => {
           lastName: 'Actor',
           role: 'admin',
         })
-        .expect(400);
+        // Refused by the registration policy (only an authenticated admin may create an admin).
+        .expect(403);
 
       await request(app)
         .post('/api/funds')

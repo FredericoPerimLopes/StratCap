@@ -1,12 +1,13 @@
 import { Router } from 'express';
 import authController from '../controllers/authController';
-import { protect, authorize } from '../middleware/auth';
+import { protect, authorize, optionalAuth } from '../middleware/auth';
 import { validate, schemas } from '../middleware/validation';
 
 const router = Router();
 
 // Public routes
-router.post('/register', validate(schemas.register), authController.register);
+// optionalAuth: an admin token turns this into staff provisioning; anonymous callers are subject to the registration policy.
+router.post('/register', optionalAuth, validate(schemas.register), authController.register);
 router.post('/login', validate(schemas.login), authController.login);
 router.post('/logout', authController.logout);
 router.post('/refresh-token', authController.refreshToken);

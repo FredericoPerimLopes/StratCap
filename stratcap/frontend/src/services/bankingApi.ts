@@ -3,7 +3,7 @@ import api from './api';
 export type PaymentRail = 'ach' | 'wire' | 'sepa' | 'swift';
 export type BankAccountStatus = 'pending_verification' | 'active' | 'superseded' | 'rejected';
 export type WireChangeStatus = 'pending_callback' | 'pending_approval' | 'approval_failed' | 'activated' | 'rejected' | 'cancelled';
-export type PaymentBatchStatus = 'draft' | 'pending_approval' | 'released' | 'sent' | 'partially_settled' | 'settled' | 'cancelled';
+export type PaymentBatchStatus = 'draft' | 'pending_approval' | 'released' | 'sent' | 'partially_settled' | 'settled' | 'closed_with_returns' | 'cancelled';
 export type PaymentFileFormat = 'nacha' | 'pain001';
 export type PaymentSourceType = 'capital_activity' | 'waterfall_calculation' | 'ad_hoc';
 
@@ -151,6 +151,9 @@ export interface BatchRequest {
   requestedExecutionDate?: string;
   description?: string;
   items?: Array<{ investorEntityId: number; amount: string; reference: string; remittanceInfo?: string }>;
+  /** Pay accounts whose previous payment was returned anyway (recorded on the batch with the reason). */
+  includePreviouslyReturned?: boolean;
+  overrideReason?: string;
 }
 
 export interface BatchPreview {

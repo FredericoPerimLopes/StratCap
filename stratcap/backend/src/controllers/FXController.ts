@@ -4,6 +4,8 @@ import fxFeedService from '../services/fx/FxFeedService';
 import fxFeedScheduler from '../services/fx/FxFeedScheduler';
 import fxRevaluationService from '../services/fx/FxRevaluationService';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { fxRevaluationPostInput, fxRevaluationReverseInput } from '../services/governance/fxActions';
 
 const parsePositiveId = (raw: unknown, label = 'id'): number => {
   const n = Number(raw);
@@ -137,9 +139,14 @@ export class FXController {
   postRevaluation = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const fundId = parsePositiveId(req.body?.fundId, 'fundId');
+      const autoReverse = optionalBoolean(req.body?.autoReverse, 'autoReverse');
+      // Maker-checker: with the journal entry posting policy on, park it for a second user (202).
+      if (await holdForApproval(req as any, res, 'fx_revaluation_post', () => fxRevaluationPostInput({
+        fundId, periodEndDate: req.body?.periodEndDate, maxRateAgeDays: req.body?.maxRateAgeDays, autoReverse,
+      }))) return;
       const data = await fxRevaluationService.post(fundId, req.body?.periodEndDate, {
         maxRateAgeDays: req.body?.maxRateAgeDays,
-        autoReverse: optionalBoolean(req.body?.autoReverse, 'autoReverse'),
+        autoReverse,
         userId: requireUserId(req),
       });
       res.status(201).json({ success: true, data });
@@ -154,6 +161,7 @@ export class FXController {
       if (req.body?.reason !== undefined && typeof req.body.reason !== 'string') {
         throw new AppError('reason must be a string', 400);
       }
+      if (await holdForApproval(req as any, res, 'fx_revaluation_reverse', () => fxRevaluationReverseInput(runId, req.body ?? {}))) return;
       const data = await fxRevaluationService.reverse(runId, {
         reversalDate: req.body?.reversalDate,
         reason: req.body?.reason,

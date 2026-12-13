@@ -207,6 +207,16 @@ export async function createWireChangeRequest(input: CreateWireChangeInput) {
         transaction: t,
       });
       const contacts = await collectContactsOnFile(investor, t);
+      // Verification is a callback to a phone already on file; without one the request could
+      // never be verified and would only block payments to this investor. Refuse it up front.
+      if (!contacts.some((c) => c.kind === 'phone')) {
+        throw new AppError(
+          actor.role === 'viewer'
+            ? 'We cannot verify a change of bank details without a phone number on file. Please contact your fund administrator to add one, then submit the change again.'
+            : 'No phone number on file for this investor, so the change cannot be verified by callback. Add a phone number to the investor record (primary phone or a contact), then submit the change again.',
+          422,
+        );
+      }
       const account = await InvestorBankAccount.create({
         investorEntityId: investor.id,
         currency: details.currency,
@@ -238,12 +248,9 @@ export async function createWireChangeRequest(input: CreateWireChangeInput) {
       await notify('requested', request, account, actor.id, t);
       return { request, account, previous };
     });
-    const warnings = result.request.contactsOnFile.some((c) => c.kind === 'phone')
-      ? []
-      : ['No phone number is on file for this investor: the request cannot be verified by callback until one is added and the request is resubmitted.'];
     return {
       request: serializeWireChange(result.request, { newAccount: result.account, previousAccount: result.previous }, actor.role === 'viewer'),
-      warnings,
+      warnings: [] as string[],
     };
   } catch (error) {
     if (error instanceof UniqueConstraintError) throw new AppError('A wire change for this investor and currency is already in progress', 409);

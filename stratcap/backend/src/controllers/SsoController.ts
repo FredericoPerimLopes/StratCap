@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { toPublicUser } from '../services/authService';
+import { isPublicRegistrationAllowed, toPublicUser } from '../services/authService';
 import logger from '../utils/logger';
 import { resolveSsoUser, SsoErrorCategory, SsoLoginError } from '../services/sso/accountLinking';
 import { issueLoginCode } from '../services/sso/oneTimeStore';
@@ -77,7 +77,8 @@ const finishLogin = async (
 export class SsoController {
   config(_req: Request, res: Response): void {
     res.set('Cache-Control', 'no-store');
-    res.status(200).json({ success: true, data: getPublicSsoConfig() });
+    // registrationOpen lets the login page hide its sign-up link when self-registration is closed.
+    res.status(200).json({ success: true, data: { ...getPublicSsoConfig(), registrationOpen: isPublicRegistrationAllowed() } });
   }
 
   async oidcLogin(req: Request, res: Response): Promise<void> {

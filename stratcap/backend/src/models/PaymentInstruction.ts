@@ -46,6 +46,7 @@ export interface PaymentInstructionAttributes {
   snapshotTakenAt?: Date | null;
   returnedAt?: Date | null;
   returnReason?: string | null;
+  returnReasonCode?: string | null;
   statementLineId?: number | null;
   metadata?: Record<string, unknown> | null;
   createdAt?: Date;
@@ -68,6 +69,7 @@ export type PaymentInstructionCreationAttributes = Optional<
   | 'snapshotTakenAt'
   | 'returnedAt'
   | 'returnReason'
+  | 'returnReasonCode'
   | 'statementLineId'
   | 'metadata'
   | 'createdAt'
@@ -102,6 +104,7 @@ class PaymentInstruction
   public snapshotTakenAt?: Date | null;
   public returnedAt?: Date | null;
   public returnReason?: string | null;
+  public returnReasonCode?: string | null;
   public statementLineId?: number | null;
   public metadata?: Record<string, unknown> | null;
   public readonly createdAt!: Date;
@@ -176,6 +179,7 @@ PaymentInstruction.init(
     snapshotTakenAt: { type: DataTypes.DATE, allowNull: true },
     returnedAt: { type: DataTypes.DATE, allowNull: true },
     returnReason: { type: DataTypes.STRING(500), allowNull: true },
+    returnReasonCode: { type: DataTypes.STRING(10), allowNull: true },
     statementLineId: { type: DataTypes.INTEGER, allowNull: true },
     metadata: { type: DataTypes.JSONB, allowNull: true, defaultValue: {} },
   },

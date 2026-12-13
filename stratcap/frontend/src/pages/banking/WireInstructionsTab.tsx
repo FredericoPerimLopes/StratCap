@@ -51,7 +51,7 @@ const WireInstructionsTab: React.FC<Props> = ({ canDecide }) => {
     setError(null);
     try {
       const [inv, accts, reqs] = await Promise.all([
-        investorAPI.getAll({ limit: 500 }).then((r) => asList(r.data)),
+        investorAPI.getAll({ limit: 100 }).then((r) => asList(r.data)),
         bankingAPI.listAccounts(),
         bankingAPI.listWireChanges(),
       ]);

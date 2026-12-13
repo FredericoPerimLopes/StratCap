@@ -35,6 +35,9 @@ export interface BatchRequest {
   format: unknown;
   requestedExecutionDate?: unknown;
   description?: unknown;
+  /** Pay accounts whose previous payment was returned anyway; needs overrideReason. */
+  includePreviouslyReturned?: unknown;
+  overrideReason?: unknown;
 }
 
 const positiveInt = (v: unknown, label: string): number => {
@@ -52,7 +55,12 @@ function parseRequest(body: BatchRequest) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(Date.parse(date))) throw new AppError('requestedExecutionDate must be YYYY-MM-DD', 400);
   if (date < todayUtc()) throw new AppError('requestedExecutionDate cannot be in the past', 400);
   const description = typeof body.description === 'string' ? body.description.trim().slice(0, 140) : null;
-  return { format, date, description };
+  const allowPreviouslyReturned = body.includePreviouslyReturned === true;
+  const overrideReason = typeof body.overrideReason === 'string' ? body.overrideReason.trim().slice(0, 500) : '';
+  if (allowPreviouslyReturned && overrideReason.length < 10) {
+    throw new AppError('overrideReason (at least 10 characters) is required to include payables whose previous payment was returned', 400);
+  }
+  return { format, date, description, allowPreviouslyReturned, overrideReason };
 }
 
 async function loadPayables(body: BatchRequest): Promise<PayableSet> {
@@ -71,7 +79,25 @@ async function loadPayables(body: BatchRequest): Promise<PayableSet> {
   }
 }
 
-async function classify(set: PayableSet, format: PaymentFileFormat, transaction?: Transaction) {
+/** Active accounts that an earlier payment bounced off; a new verified account gets a new id. */
+async function returnedAccountsOf(accountIds: number[], transaction?: Transaction): Promise<Map<number, string>> {
+  if (!accountIds.length) return new Map();
+  const rows = await PaymentInstruction.findAll({
+    where: { bankAccountId: accountIds, status: 'returned' },
+    attributes: ['bankAccountId', 'endToEndId', 'returnReasonCode', 'returnReason', 'returnedAt'],
+    order: [['returnedAt', 'DESC']],
+    transaction,
+  });
+  const out = new Map<number, string>();
+  for (const r of rows) {
+    if (r.bankAccountId == null || out.has(r.bankAccountId)) continue;
+    const when = r.returnedAt ? ` on ${new Date(r.returnedAt).toISOString().slice(0, 10)}` : '';
+    out.set(r.bankAccountId, `${r.endToEndId}${when}${r.returnReasonCode ? `, ${r.returnReasonCode}` : ''}`);
+  }
+  return out;
+}
+
+async function classify(set: PayableSet, format: PaymentFileFormat, transaction?: Transaction, allowPreviouslyReturned = false) {
   const investorIds = [...new Set(set.payables.map((p) => p.investorEntityId))];
   const keys = set.payables.map((p) => p.sourceKey);
   const [claims, accounts, openChanges] = await Promise.all([
@@ -83,7 +109,10 @@ async function classify(set: PayableSet, format: PaymentFileFormat, transaction?
       transaction,
     }),
   ]);
+  const returnedAccounts = await returnedAccountsOf(accounts.map((a) => a.id), transaction);
   return classifyPayables({
+    returnedAccounts,
+    allowPreviouslyReturned,
     payables: set.payables,
     activeAccounts: accounts.map((a) => ({ id: a.id, investorEntityId: a.investorEntityId, currency: a.currency, paymentRail: a.paymentRail, status: a.status, activatedAt: a.activatedAt ?? null })),
     format,
@@ -96,10 +125,10 @@ async function classify(set: PayableSet, format: PaymentFileFormat, transaction?
 }
 
 export async function previewBatch(body: BatchRequest) {
-  const { format } = parseRequest(body);
+  const { format, allowPreviouslyReturned } = parseRequest(body);
   const set = await loadPayables(body);
   if (format === 'nacha' && set.currency !== 'USD') throw new AppError('NACHA files carry USD only', 400);
-  const { included, exceptions } = await classify(set, format);
+  const { included, exceptions, overriddenReturns } = await classify(set, format, undefined, allowPreviouslyReturned);
   const total = included.reduce((s, i) => s.plus(i.payable.amount), new Decimal(0));
   return {
     fundId: set.fundId,
@@ -107,7 +136,14 @@ export async function previewBatch(body: BatchRequest) {
     label: set.label,
     format,
     totalAmount: total.toFixed(2),
-    included: included.map((i) => ({ investorEntityId: i.payable.investorEntityId, investorName: i.payable.investorName, amount: i.payable.amount, bankAccountId: i.account.id, paymentRail: i.account.paymentRail })),
+    included: included.map((i) => ({
+      investorEntityId: i.payable.investorEntityId,
+      investorName: i.payable.investorName,
+      amount: i.payable.amount,
+      bankAccountId: i.account.id,
+      paymentRail: i.account.paymentRail,
+      ...(overriddenReturns.includes(i) ? { previousPaymentReturned: true } : {}),
+    })),
     exceptions,
   };
 }
@@ -116,12 +152,12 @@ const newReference = (): string => `PB${new Date().toISOString().slice(2, 10).re
 const newEndToEndId = (): string => `SC${crypto.randomBytes(15).toString('hex').toUpperCase()}`;
 
 export async function createBatch(actor: Actor, body: BatchRequest) {
-  const { format, date, description } = parseRequest(body);
+  const { format, date, description, allowPreviouslyReturned, overrideReason } = parseRequest(body);
   const set = await loadPayables(body);
   if (format === 'nacha' && set.currency !== 'USD') throw new AppError('NACHA files carry USD only', 400);
   try {
     return await sequelize.transaction(async (t) => {
-      const { included, exceptions } = await classify(set, format, t);
+      const { included, exceptions, overriddenReturns } = await classify(set, format, t, allowPreviouslyReturned);
       if (!included.length) {
         const claimed = exceptions.filter((e) => e.reason === 'already_in_batch');
         if (claimed.length) {
@@ -151,6 +187,17 @@ export async function createBatch(actor: Actor, body: BatchRequest) {
         requestedExecutionDate: date,
         description: description || set.label,
         createdBy: actor.id,
+        ...(overriddenReturns.length ? {
+          metadata: {
+            returnedOverride: {
+              by: actor.id,
+              at: new Date().toISOString(),
+              reason: overrideReason,
+              investorEntityIds: overriddenReturns.map((o) => o.payable.investorEntityId),
+              bankAccountIds: overriddenReturns.map((o) => o.account.id),
+            },
+          },
+        } : {}),
       }, { transaction: t });
       for (const { payable, account } of included) {
         const acct = accountMap.get(account.id)!;

@@ -58,6 +58,9 @@ export function deliveryState(row: Pick<NotificationQueue, 'status' | 'retryCoun
 }
 
 /** API view of a row: no storage keys, plus derived delivery fields. */
+export const redactLinkTokens = (text: string): string =>
+  text.replace(/([?&](?:token|code|key)=)[^&\s"'<>)]+/gi, '$1[redacted]');
+
 export function serializeQueueItem(row: NotificationQueue) {
   const json: any = typeof row.toJSON === 'function' ? row.toJSON() : { ...row };
   const attachments: NotificationAttachmentRef[] = Array.isArray(json.attachments) ? json.attachments : [];
@@ -65,6 +68,8 @@ export function serializeQueueItem(row: NotificationQueue) {
   delete json.lockedBy;
   return {
     ...json,
+    // Invitation links carry a live single-use credential; queue viewers see the email, not the key.
+    message: typeof json.message === 'string' ? redactLinkTokens(json.message) : json.message,
     attachments: attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.size })),
     deliveryState: deliveryState(row),
     attempts: Number(row.retryCount || 0),

@@ -51,6 +51,11 @@ test.describe('StratCap Institutional Smoke Flows', () => {
     await signIn(page, LP_EMAIL, LP_PASSWORD);
     await page.goto('/lp-portal');
     await expect(page.getByText(/Apex Pension Fund/i).first()).toBeVisible();
+
+    // Investor logins are confined to their portal: GP pages redirect back to it.
+    await page.goto('/investors');
+    await expect(page).toHaveURL(/\/lp-portal/);
+    await expect(page.getByText(/Apex Pension Fund/i).first()).toBeVisible();
     expect(pageErrors).toEqual([]);
   });
 });

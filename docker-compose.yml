@@ -60,6 +60,11 @@ services:
       UPLOAD_DIR: /tmp/uploads
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
       RUN_DEMO_SEED: ${RUN_DEMO_SEED:-false}
+      # Accounts: self-registration is closed in production. Create the first administrator by setting
+      # both BOOTSTRAP_ADMIN_* values for one boot (ignored once an admin exists), then remove the password.
+      ALLOW_PUBLIC_REGISTRATION: ${ALLOW_PUBLIC_REGISTRATION:-false}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       # Observability: /metrics needs this bearer token when set (otherwise private-network callers only).
       METRICS_TOKEN: ${METRICS_TOKEN:-}
       ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}

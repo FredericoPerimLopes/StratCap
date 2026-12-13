@@ -23,6 +23,14 @@ const capitalCallService = new CapitalCallService();
 const allocationService = new AllocationService();
 const generalLedgerService = new GeneralLedgerService();
 
+/** Bank return reason: camt.053 RtrInf/Rsn (kept in rawData) or an ACH code (R01..R99) in the text. */
+export const returnReasonCode = (line: Pick<BankStatementLine, 'rawData' | 'remittanceInfo' | 'reference'>): string | null => {
+  const raw = (line.rawData as Record<string, unknown> | null)?.returnReasonCode;
+  if (typeof raw === 'string' && raw.trim()) return raw.trim().slice(0, 10);
+  const m = `${line.remittanceInfo || ''} ${line.reference || ''}`.match(/\bR\d{2}\b/);
+  return m ? m[0] : null;
+};
+
 const lineDate = (line: BankStatementLine) => new Date(`${line.bookingDate}T00:00:00Z`);
 
 export async function applyTargetsToLine(
@@ -124,7 +132,7 @@ async function applyToInstruction(line: BankStatementLine, target: MatchTargetRe
   if (action === 'settle') {
     await markInstructionSettled(instruction.id, { settledAt: lineDate(line), bankReference: line.bankReference || undefined, statementLineId: line.id }, transaction);
   } else {
-    await markInstructionReturned(instruction.id, { returnedAt: lineDate(line), reason: line.remittanceInfo || 'Returned per bank statement', statementLineId: line.id }, transaction);
+    await markInstructionReturned(instruction.id, { returnedAt: lineDate(line), reason: line.remittanceInfo || 'Returned per bank statement', reasonCode: returnReasonCode(line), statementLineId: line.id, userId }, transaction);
   }
   return BankLineApplication.create({
     statementLineId: line.id,
