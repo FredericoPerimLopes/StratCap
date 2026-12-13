@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { Op } from 'sequelize';
 import { AppError } from '../middleware/errorHandler';
 import CapitalActivity from '../models/CapitalActivity';
 import CapitalAllocation from '../models/CapitalAllocation';
@@ -128,7 +129,7 @@ class CapitalCallService {
     }
 
     switch (request.allocationMethod) {
-      case 'pro_rata':
+      case 'pro_rata': {
         const proRataResult = await this.generateProRataAllocations(
           capitalActivity,
           commitments,
@@ -138,8 +139,9 @@ class CapitalCallService {
         totalAllocated = proRataResult.totalAllocated;
         errors.push(...proRataResult.errors);
         break;
+      }
 
-      case 'custom':
+      case 'custom': {
         if (!request.customAllocations) {
           throw new Error('Custom allocations required for custom allocation method');
         }
@@ -152,8 +154,9 @@ class CapitalCallService {
         totalAllocated = customResult.totalAllocated;
         errors.push(...customResult.errors);
         break;
+      }
 
-      case 'class_based':
+      case 'class_based': {
         const classBasedResult = await this.generateClassBasedAllocations(
           capitalActivity,
           commitments,
@@ -163,6 +166,7 @@ class CapitalCallService {
         totalAllocated = classBasedResult.totalAllocated;
         errors.push(...classBasedResult.errors);
         break;
+      }
 
       default:
         throw new Error('Invalid allocation method');
@@ -194,7 +198,7 @@ class CapitalCallService {
 
     if (excludeInvestors && excludeInvestors.length > 0) {
       whereClause.investorEntityId = {
-        [require('sequelize').Op.notIn]: excludeInvestors,
+        [Op.notIn]: excludeInvestors,
       };
     }
 
@@ -417,7 +421,7 @@ class CapitalCallService {
     const baseAmountPerClass = targetTotal.div(numberOfClasses).toDecimalPlaces(2, Decimal.ROUND_DOWN);
     let classIndex = 0;
 
-    for (const [_classId, classCommitments] of commitmentsByClass) {
+    for (const classCommitments of commitmentsByClass.values()) {
       classIndex++;
       // Last class absorbs the cent remainder so class amounts sum to the call total
       const amountPerClass = classIndex === numberOfClasses

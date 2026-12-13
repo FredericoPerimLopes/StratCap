@@ -1,5 +1,5 @@
 import { Decimal } from 'decimal.js';
-import { Investor, WaterfallTier, WaterfallTierResult } from '../../types/capital-activity';
+import { Investor, WaterfallTierResult } from '../../types/capital-activity';
 
 // Configure Decimal.js for financial precision
 Decimal.set({ precision: 28, rounding: Decimal.ROUND_HALF_UP });
@@ -69,7 +69,7 @@ export const calculateIRR = (
     let npv = new Decimal(0);
     let dnpv = new Decimal(0);
     
-    sortedFlows.forEach((flow, index) => {
+    sortedFlows.forEach((flow) => {
       const years = new Decimal(
         (flow.date.getTime() - startDate.getTime()) / (365.25 * 24 * 60 * 60 * 1000)
       );
@@ -130,7 +130,7 @@ export const calculateAmericanWaterfall = (
 ): WaterfallTierResult[] => {
   const tiers: WaterfallTierResult[] = [];
   let remainingAmount = totalDistribution;
-  let cumulativeDistributions = previousDistributions.plus(totalDistribution);
+  const cumulativeDistributions = previousDistributions.plus(totalDistribution);
   
   // Tier 1: Return of Capital
   const unpaidCapital = totalContributions.minus(previousDistributions);

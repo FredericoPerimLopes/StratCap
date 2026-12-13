@@ -234,14 +234,12 @@ export class CommitmentController {
       }
 
       // Don't allow updating critical financial fields directly
-      const { 
-        capitalCalled, 
-        capitalReturned, 
-        unfundedCommitment, 
-        preferredReturn, 
-        carriedInterest,
-        ...updateData 
-      } = req.body;
+      const updateData = { ...req.body };
+      delete updateData.capitalCalled;
+      delete updateData.capitalReturned;
+      delete updateData.unfundedCommitment;
+      delete updateData.preferredReturn;
+      delete updateData.carriedInterest;
 
       await commitment.update(updateData);
 

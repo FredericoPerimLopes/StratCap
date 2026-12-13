@@ -46,7 +46,10 @@ import {
   Balance as TrialBalanceIcon,
   Apartment as RealEstateIcon,
   CandlestickChart as HedgeFundIcon,
-  AccountBox as LpPortalIcon
+  AccountBox as LpPortalIcon,
+  RequestQuote as PrivateCreditIcon,
+  Factory as InfrastructureIcon,
+  CurrencyExchange as FxIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -73,6 +76,8 @@ const navigation: NavigationItem[] = [
       { name: 'Investments', href: '/investments', icon: InvestmentsIcon },
       { name: 'Real Estate', href: '/real-estate', icon: RealEstateIcon },
       { name: 'Hedge Funds', href: '/hedge-funds', icon: HedgeFundIcon },
+      { name: 'Private Credit', href: '/private-credit', icon: PrivateCreditIcon },
+      { name: 'Infrastructure', href: '/infrastructure', icon: InfrastructureIcon },
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
@@ -91,6 +96,7 @@ const navigation: NavigationItem[] = [
     children: [
       { name: 'Journal Entries', href: '/general-ledger/journal-entries', icon: JournalEntriesIcon },
       { name: 'Trial Balance', href: '/general-ledger/trial-balance', icon: TrialBalanceIcon },
+      { name: 'FX & Multi-Currency', href: '/fx', icon: FxIcon },
     ]
   },
   { name: 'Documents', href: '/documents', icon: DocumentsIcon },

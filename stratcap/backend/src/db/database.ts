@@ -48,7 +48,7 @@ export const connectDatabase = async (): Promise<void> => {
     const models = await import('../models');
     console.log(`✅ ${Object.keys(models.default).length} models registered successfully`);
     
-    if (config.env === 'development') {
+    if (config.env === 'development' && process.env.DB_AUTO_SYNC !== 'false') {
       // CRITICAL: Drop all tables first to eliminate UUID schema corruption
       console.log('🗑️  Dropping all existing tables to clear UUID corruption...');
       await sequelize.drop({ cascade: true });

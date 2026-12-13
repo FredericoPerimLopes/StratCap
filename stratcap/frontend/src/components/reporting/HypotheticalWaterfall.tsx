@@ -6,7 +6,6 @@ import {
   Typography,
   Grid,
   Button,
-  IconButton,
   Tabs,
   Tab,
   Alert,
@@ -16,8 +15,7 @@ import {
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Divider,
-  Tooltip
+  Divider
 } from '@mui/material';
 import {
   PlayArrow,
@@ -35,13 +33,9 @@ import { DataGrid, GridColDef, GridActionsCellItem } from '@mui/x-data-grid';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer } from 'recharts';
 
 import type { 
-  HypotheticalScenario, 
-  ScenarioResults, 
-  WaterfallStep,
-  AllocationResult 
+  HypotheticalScenario
 } from '../../types/reporting';
 import { hypotheticalAPI } from '../../services/reporting/reportingAPI';
-import { useAppDispatch, useAppSelector } from '../../hooks/redux';
 
 interface TabPanelProps {
   children?: React.ReactNode;
@@ -238,12 +232,14 @@ export default function HypotheticalWaterfall({
       width: 80,
       getActions: (params) => [
         <GridActionsCellItem
+          key="calculate"
           icon={<PlayArrow />}
           label="Calculate"
           onClick={() => handleCalculateScenario(params.id as string)}
           disabled={params.row.status === 'calculating'}
         />,
         <GridActionsCellItem
+          key="more"
           icon={<MoreVert />}
           label="More"
           onClick={(event) => handleActionMenuOpen(event, params.id as string)}
@@ -560,7 +556,7 @@ export default function HypotheticalWaterfall({
                   </>
                 ) : (
                   <Alert severity="info">
-                    Click "Calculate" to run the waterfall analysis for this scenario.
+                    Click &quot;Calculate&quot; to run the waterfall analysis for this scenario.
                   </Alert>
                 )}
               </CardContent>

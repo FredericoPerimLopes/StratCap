@@ -1219,8 +1219,9 @@ class RealEstateService {
   }
 
   private stripProperty<T extends { property: unknown }>(metrics: T): Omit<T, 'property'> {
-    const { property: _property, ...rest } = metrics;
-    return rest;
+    const copy = { ...metrics };
+    delete (copy as { property?: unknown }).property;
+    return copy;
   }
 
   /** Validates and normalizes the property fields present in the request body. */

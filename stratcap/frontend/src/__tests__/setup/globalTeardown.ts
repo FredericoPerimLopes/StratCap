@@ -1,6 +1,6 @@
 import { GlobalConfig } from '@jest/types';
 
-export default async function globalTeardown(globalConfig: GlobalConfig): Promise<void> {
+export default async function globalTeardown(_globalConfig: GlobalConfig): Promise<void> {
   console.log('\n🧹 Starting test environment cleanup...');
 
   // Clean up any global test artifacts

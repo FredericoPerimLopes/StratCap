@@ -38,20 +38,53 @@ const getSecureConfig = () => {
   };
 };
 
+const parseDatabaseUrl = () => {
+  if (!process.env.DATABASE_URL) return null;
+  try {
+    const parsed = new URL(process.env.DATABASE_URL);
+    return {
+      host: parsed.hostname || undefined,
+      port: parsed.port ? parseInt(parsed.port, 10) : undefined,
+      name: parsed.pathname ? parsed.pathname.replace(/^\/+/, '') || undefined : undefined,
+      user: parsed.username ? decodeURIComponent(parsed.username) : undefined,
+      password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const parsedDatabaseUrl = parseDatabaseUrl();
+
+const parseCorsOrigins = (): string[] => {
+  const extra = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return Array.from(
+    new Set([
+      'http://localhost:3000',
+      'http://localhost:5173',
+      process.env.FRONTEND_URL || 'http://localhost:3000',
+      ...extra,
+    ])
+  );
+};
+
 export const config = {
   env: process.env.NODE_ENV || 'development',
   port: parseInt(process.env.PORT || '5000', 10),
   
   database: {
-    host: process.env.DB_HOST || 'localhost',
-    port: parseInt(process.env.DB_PORT || '5432', 10),
-    name: process.env.DB_NAME || 'stratcap_db',
-    user: process.env.DB_USER || 'stratcap_user',
+    host: process.env.DB_HOST || parsedDatabaseUrl?.host || 'localhost',
+    port: parseInt(process.env.DB_PORT || String(parsedDatabaseUrl?.port || 5432), 10),
+    name: process.env.DB_NAME || parsedDatabaseUrl?.name || 'stratcap_db',
+    user: process.env.DB_USER || parsedDatabaseUrl?.user || 'stratcap_user',
     get password() {
       try {
         return getSecureConfig().database.password;
       } catch {
-        return process.env.DB_PASSWORD || '';
+        return process.env.DB_PASSWORD || parsedDatabaseUrl?.password || '';
       }
     },
   },
@@ -86,11 +119,7 @@ export const config = {
   },
   
   cors: {
-    origin: [
-      'http://localhost:3000',
-      'http://localhost:5173', 
-      process.env.FRONTEND_URL || 'http://localhost:3000'
-    ],
+    origin: parseCorsOrigins(),
     credentials: true,
   },
   

@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   Box,
   Typography,
-  Paper,
   Grid2 as Grid,
   Card,
   CardContent,
@@ -20,7 +19,6 @@ import {
   DialogActions,
   TextField,
   Alert,
-  Divider,
   List,
   ListItem,
   ListItemText,
@@ -31,9 +29,7 @@ import {
   Cancel as RejectIcon,
   Send as SendIcon,
   Edit as EditIcon,
-  History as HistoryIcon,
-  AttachFile as AttachFileIcon,
-  Visibility as ViewIcon
+  History as HistoryIcon
 } from '@mui/icons-material';
 import { format } from 'date-fns';
 import { Decimal } from 'decimal.js';

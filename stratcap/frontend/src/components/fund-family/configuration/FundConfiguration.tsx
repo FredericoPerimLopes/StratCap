@@ -15,7 +15,6 @@ import {
   LinearProgress
 } from '@mui/material';
 import {
-  Settings as SettingsIcon,
   AccountTree as AccountTreeIcon,
   Class as ClassIcon,
   Code as CodeIcon,
@@ -232,7 +231,7 @@ const FundConfiguration: React.FC = () => {
             </Button>
           }
         >
-          You have unsaved changes. Don't forget to save your configuration.
+          You have unsaved changes. Don&apos;t forget to save your configuration.
         </Alert>
       )}
 

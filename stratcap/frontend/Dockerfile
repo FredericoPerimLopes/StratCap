@@ -1,35 +1,32 @@
-# Build stage
-FROM node:18-alpine AS builder
+# syntax=docker/dockerfile:1
 
-WORKDIR /app
+FROM node:20-alpine AS builder
+WORKDIR /workspace
 
-# Copy package files
-COPY package*.json ./
+COPY package.json package-lock.json ./
+COPY backend/package.json ./backend/package.json
+COPY frontend/package.json ./frontend/package.json
 
-# Install dependencies
-RUN npm ci --only=production
+RUN npm ci --workspace=frontend --include-workspace-root
 
-# Copy source code
-COPY . .
+COPY frontend ./frontend
 
-# Build the application
-RUN npm run build
+ARG VITE_API_URL=/api
+ENV VITE_API_URL=$VITE_API_URL
 
-# Production stage
-FROM nginx:alpine
+RUN npm run build -w frontend
 
-# Copy custom nginx config if needed
-COPY --from=builder /app/nginx.conf /etc/nginx/conf.d/default.conf 2>/dev/null || true
+FROM nginx:alpine AS runner
 
-# Copy built application from builder stage
-COPY --from=builder /app/dist /usr/share/nginx/html
+ENV API_UPSTREAM=backend:8000
+ENV NGINX_ENVSUBST_FILTER=^API_UPSTREAM$
 
-# Expose port
+COPY --from=builder /workspace/frontend/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=builder /workspace/frontend/dist /usr/share/nginx/html
+
 EXPOSE 80
 
-# Add healthcheck
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost/ || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://127.0.0.1/ || exit 1
 
-# Start nginx
 CMD ["nginx", "-g", "daemon off;"]

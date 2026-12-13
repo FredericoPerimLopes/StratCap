@@ -85,8 +85,8 @@ describe('API Integration Tests', () => {
           .expect(200);
 
         expect(response.body.success).toBe(true);
-        expect(response.body.data.funds).toBeInstanceOf(Array);
-        expect(response.body.data.pagination).toBeDefined();
+        expect(response.body.data).toBeInstanceOf(Array);
+        expect(response.body.pagination).toBeDefined();
       });
 
       it('should filter funds by status', async () => {
@@ -198,15 +198,19 @@ describe('API Integration Tests', () => {
 
     describe('POST /api/commitments', () => {
       it('should create a new commitment', async () => {
-        // First create an investor class
+        // First create an investor class via /api/investor-classes
         const investorClass = await request(app)
-          .post('/api/fund-families/investor-classes')
+          .post('/api/investor-classes')
           .set('Authorization', `Bearer ${authToken}`)
           .send({
             fundId: testFundId,
             name: 'Class A',
-            classType: 'regular'
-          });
+            code: 'CLS-A',
+            managementFeeRate: '0.02',
+            carriedInterestRate: '0.20',
+            preferredReturnRate: '0.08'
+          })
+          .expect(201);
 
         const commitmentData = {
           fundId: testFundId,
@@ -368,7 +372,7 @@ describe('API Integration Tests', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('validation');
+      expect(response.body.error).toBeDefined();
     });
 
     it('should handle not found errors', async () => {

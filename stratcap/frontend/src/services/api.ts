@@ -295,6 +295,8 @@ export const capitalActivityAPI = {
     api.post<APIResponse<any>>(`/capital-activities/capital-calls/allocations`, { fundId, amount }),
   sendNotifications: (id: number, options: any) => 
     api.post<APIResponse<any>>(`/capital-activities/${id}/notifications`, options),
+  dispatchNotices: (id: number) =>
+    api.post<APIResponse<any>>(`/capital-activities/${id}/dispatch-notices`),
   
   // Distribution specific endpoints
   createDistribution: (data: {
@@ -499,6 +501,12 @@ export const reportAPI = {
 
   exportReport: (reportType: string, params: { format: 'csv' | 'xlsx' | 'pdf' | 'json'; fundId?: number; investorId?: number; startDate?: string; endDate?: string }) =>
     api.get<Blob>(`/reports/export/${reportType}`, { params, responseType: 'blob' }),
+
+  dispatchFundK1: (fundId: number, taxYear?: number) =>
+    api.post<APIResponse<any>>(`/reports/funds/${fundId}/k1/dispatch`, { taxYear }),
+
+  getDispatchHistory: (params?: { entityType?: string; entityId?: number; limit?: number }) =>
+    api.get<APIResponse<any[]>>('/reports/dispatch-history', { params }),
 };
 
 // Investor Transfer API
@@ -1480,6 +1488,74 @@ export const configurationAPI = {
 
   getSystemMetrics: (timeRange?: string) =>
     api.get<APIResponse<any>>('/configuration/metrics', { params: { timeRange } }),
+};
+
+export const fxAPI = {
+  listRates: (params?: { baseCurrency?: string; quoteCurrency?: string; rateType?: string }) =>
+    api.get<APIResponse<any[]>>('/fx/rates', { params }),
+
+  upsertRate: (data: {
+    baseCurrency: string;
+    quoteCurrency: string;
+    rate: string | number;
+    rateType?: 'spot' | 'closing' | 'average';
+    effectiveDate: string;
+    source?: string;
+  }) => api.post<APIResponse<any>>('/fx/rates', data),
+
+  convert: (data: {
+    amount: string | number;
+    fromCurrency: string;
+    toCurrency: string;
+    rateType?: 'spot' | 'closing' | 'average';
+    asOfDate?: string;
+  }) => api.post<APIResponse<any>>('/fx/convert', data),
+
+  getTranslatedTrialBalance: (fundId: number, params?: { targetCurrency?: string; asOfDate?: string }) =>
+    api.get<APIResponse<any>>(`/fx/funds/${fundId}/trial-balance`, { params }),
+};
+
+export const privateCreditAPI = {
+  getLoans: (params?: { fundId?: number; status?: string }) =>
+    api.get<APIResponse<any[]>>('/private-credit/loans', { params }),
+
+  createLoan: (data: Record<string, any>) =>
+    api.post<APIResponse<any>>('/private-credit/loans', data),
+
+  updateLoan: (id: number, data: Record<string, any>) =>
+    api.put<APIResponse<any>>(`/private-credit/loans/${id}`, data),
+
+  accrueInterest: (id: number, data: { startDate?: string; endDate: string }) =>
+    api.post<APIResponse<any>>(`/private-credit/loans/${id}/accrue`, data),
+
+  repayLoan: (id: number, data: { principalAmount?: string | number; interestAmount?: string | number; paymentDate: string }) =>
+    api.post<APIResponse<any>>(`/private-credit/loans/${id}/repay`, data),
+
+  getSchedule: (id: number, ioMonths?: number) =>
+    api.get<APIResponse<any>>(`/private-credit/loans/${id}/schedule`, { params: { ioMonths } }),
+
+  getFundSummary: (fundId: number) =>
+    api.get<APIResponse<any>>(`/private-credit/funds/${fundId}/summary`),
+};
+
+export const infrastructureAPI = {
+  getAssets: (params?: { fundId?: number; sector?: string; status?: string }) =>
+    api.get<APIResponse<any[]>>('/infrastructure/assets', { params }),
+
+  createAsset: (data: Record<string, any>) =>
+    api.post<APIResponse<any>>('/infrastructure/assets', data),
+
+  updateAsset: (id: number, data: Record<string, any>) =>
+    api.put<APIResponse<any>>(`/infrastructure/assets/${id}`, data),
+
+  projectAsset: (id: number, options?: { horizonYears?: number; inflationRate?: number; discountRate?: number; terminalGrowthRate?: number }) =>
+    api.post<APIResponse<any>>(`/infrastructure/assets/${id}/project`, options || {}),
+
+  recordCashFlow: (id: number, data: { amount: string | number; distributionDate: string; periodLabel?: string }) =>
+    api.post<APIResponse<any>>(`/infrastructure/assets/${id}/cashflow`, data),
+
+  getFundSummary: (fundId: number) =>
+    api.get<APIResponse<any>>(`/infrastructure/funds/${fundId}/summary`),
 };
 
 export default api;

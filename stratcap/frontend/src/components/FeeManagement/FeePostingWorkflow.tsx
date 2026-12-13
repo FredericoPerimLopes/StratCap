@@ -281,13 +281,14 @@ const FeePostingWorkflow: React.FC = () => {
         }
         break;
 
-      case 3:
+      case 3: {
         const totalDebits = formData.accountingEntries.reduce((sum, entry) => sum + entry.debit, 0);
         const totalCredits = formData.accountingEntries.reduce((sum, entry) => sum + entry.credit, 0);
         if (Math.abs(totalDebits - totalCredits) > 0.01) {
           errors.entries = 'Total debits must equal total credits';
         }
         break;
+      }
 
       case 4:
         if (!formData.reconciliation.bankAccount.trim()) {

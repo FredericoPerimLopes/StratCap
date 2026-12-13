@@ -47,6 +47,9 @@ import HedgeShareClass from './HedgeShareClass';
 import NavValuation from './NavValuation';
 import SubscriptionRedemption from './SubscriptionRedemption';
 import InvestorHighWaterMark from './InvestorHighWaterMark';
+import FXRate from './FXRate';
+import PrivateCreditLoan from './PrivateCreditLoan';
+import InfrastructureAsset from './InfrastructureAsset';
 
 // These models export an init function instead of initializing on import.
 initCreditFacility(sequelize);
@@ -106,6 +109,9 @@ const models = {
   NavValuation,
   SubscriptionRedemption,
   InvestorHighWaterMark,
+  FXRate,
+  PrivateCreditLoan,
+  InfrastructureAsset,
 };
 
 // Initialize associations
@@ -189,6 +195,9 @@ export {
   NavValuation,
   SubscriptionRedemption,
   InvestorHighWaterMark,
+  FXRate,
+  PrivateCreditLoan,
+  InfrastructureAsset,
 };
 
 export default models;

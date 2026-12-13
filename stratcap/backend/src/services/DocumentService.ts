@@ -1,5 +1,7 @@
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
+import { promises as fsPromises } from 'fs';
 import { Op } from 'sequelize';
 import DocumentModel from '../models/Document';
 import User from '../models/User';
@@ -552,8 +554,7 @@ class DocumentService {
       mimeType = this.getMimeTypeFromExtension(extension);
     } else {
       // File path
-      const fs = require('fs').promises;
-      const stats = await fs.stat(file);
+      const stats = await fsPromises.stat(file);
       size = stats.size;
       mimeType = this.getMimeTypeFromExtension(extension);
     }
@@ -569,14 +570,11 @@ class DocumentService {
     file: Buffer | string,
     fileInfo: any
   ): Promise<{ path: string; checksum: string; metadata?: Record<string, any> }> {
-    const crypto = require('crypto');
-    
     let content: Buffer;
     if (Buffer.isBuffer(file)) {
       content = file;
     } else {
-      const fs = require('fs').promises;
-      content = await fs.readFile(file);
+      content = await fsPromises.readFile(file);
     }
 
     const checksum = crypto.createHash('sha256').update(content).digest('hex');
@@ -608,15 +606,12 @@ class DocumentService {
   /**
    * Store file locally
    */
-  private async storeFileLocally(path: string, content: Buffer): Promise<void> {
-    const fs = require('fs').promises;
-    const nodePath = require('path');
-    
+  private async storeFileLocally(targetPath: string, content: Buffer): Promise<void> {
     // Ensure directory exists
-    await fs.mkdir(nodePath.dirname(path), { recursive: true });
-    
+    await fsPromises.mkdir(path.dirname(targetPath), { recursive: true });
+
     // Write file
-    await fs.writeFile(path, content);
+    await fsPromises.writeFile(targetPath, content);
   }
 
   /**
@@ -704,7 +699,6 @@ class DocumentService {
    * Generate unique document ID
    */
   private generateDocumentId(): string {
-    const crypto = require('crypto');
     return crypto.randomUUID();
   }
 
@@ -741,8 +735,7 @@ class DocumentService {
    * Retrieve file content from storage
    */
   private async retrieveFileContent(storagePath: string): Promise<Buffer> {
-    const fs = require('fs').promises;
-    return await fs.readFile(storagePath);
+    return await fsPromises.readFile(storagePath);
   }
 
   /**

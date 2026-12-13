@@ -10,7 +10,6 @@ import {
   FormControl,
   InputLabel,
   Select,
-  MenuItem,
   Chip,
   ToggleButton,
   ToggleButtonGroup,
@@ -26,7 +25,6 @@ import {
 } from '@mui/material';
 import {
   Search as SearchIcon,
-  FilterList as FilterListIcon,
   ViewList as ViewListIcon,
   ViewModule as ViewModuleIcon,
   Sort as SortIcon,
@@ -42,7 +40,7 @@ import { AppDispatch, RootState } from '../../../store';
 import { fetchFundFamilies, deleteFundFamily, FundFamily } from '../../../store/slices/fundFamilySlice';
 import FundFamilyCard from './FundFamilyCard';
 import FundFamilyCreation from './FundFamilyCreation';
-import { ListTemplate, TableColumn, ActionButton } from '../../common/PageTemplate/ListTemplate';
+import { ListTemplate, TableColumn } from '../../common/PageTemplate/ListTemplate';
 
 interface FilterState {
   search: string;

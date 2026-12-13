@@ -9,6 +9,7 @@ import { errorHandler, notFound } from './middleware/errorHandler';
 import logger from './utils/logger';
 import { protect, authorize } from './middleware/auth';
 import { auditTrail } from './middleware/auditMiddleware';
+import { secretsManager } from './config/secrets';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -35,8 +36,14 @@ import configurationRoutes from './routes/configuration';
 import realEstateRoutes from './routes/realEstate';
 import hedgeFundRoutes from './routes/hedgeFund';
 import lpPortalRoutes from './routes/lpPortal';
+import fxRoutes from './routes/fx';
+import privateCreditRoutes from './routes/privateCredit';
+import infrastructureRoutes from './routes/infrastructure';
 
 const app: Application = express();
+
+// Behind nginx / reverse proxy; allows express-rate-limit to read X-Forwarded-For accurately.
+app.set('trust proxy', process.env.TRUST_PROXY === 'false' ? false : 1);
 
 // Security middleware
 app.use(helmet());
@@ -81,7 +88,6 @@ app.get('/health', (_req, res) => {
 
 // Secrets health check (admin only)
 app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
-  const { secretsManager } = require('./config/secrets');
   const secretsHealth = secretsManager.getHealthStatus();
   
   res.status(secretsHealth.healthy ? 200 : 503).json({
@@ -122,6 +128,9 @@ app.use('/api/configuration', configurationRoutes);
 app.use('/api/real-estate', protect, realEstateRoutes);
 app.use('/api/hedge-funds', protect, hedgeFundRoutes);
 app.use('/api/lp-portal', protect, lpPortalRoutes);
+app.use('/api/fx', protect, fxRoutes);
+app.use('/api/private-credit', protect, privateCreditRoutes);
+app.use('/api/infrastructure', protect, infrastructureRoutes);
 
 // Error handling
 app.use(notFound);

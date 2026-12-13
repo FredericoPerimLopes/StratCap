@@ -113,7 +113,7 @@ const InvestorTransferWizard: React.FC = () => {
   const [fromInvestor, setFromInvestor] = useState<Investor | null>(null);
   const [toInvestor, setToInvestor] = useState<Investor | null>(null);
   const [validationResult, setValidationResult] = useState<any>(null);
-  const [_complianceResults, setComplianceResults] = useState<any>({});
+  const [, setComplianceResults] = useState<any>({});
   
   const [formData, setFormData] = useState<TransferData>({
     fundId: paramFundId ? parseInt(paramFundId) : 0,
@@ -289,21 +289,23 @@ const InvestorTransferWizard: React.FC = () => {
         if (!formData.effectiveDate) errors.effectiveDate = 'Effective date is required';
         break;
 
-      case 4:
+      case 4: {
         const requiredDocs = formData.legalDocuments.filter(doc => doc.required && !doc.uploaded);
         if (requiredDocs.length > 0) {
           errors.documents = `Missing required documents: ${requiredDocs.map(d => d.description).join(', ')}`;
         }
         break;
+      }
 
-      case 5:
+      case 5: {
         const failedChecks = Object.entries(formData.complianceChecks)
-          .filter(([_, passed]) => !passed)
-          .map(([check, _]) => check);
+          .filter(([, passed]) => !passed)
+          .map(([check]) => check);
         if (failedChecks.length > 0) {
           errors.compliance = `Failed compliance checks: ${failedChecks.join(', ')}`;
         }
         break;
+      }
     }
 
     setValidationErrors(errors);

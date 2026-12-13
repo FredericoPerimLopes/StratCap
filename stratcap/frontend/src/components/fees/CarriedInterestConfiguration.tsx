@@ -8,8 +8,6 @@ import {
   CurrencyDollarIcon,
   ChartBarIcon,
   ExclamationTriangleIcon,
-  CheckCircleIcon,
-  InformationCircleIcon,
   Cog6ToothIcon
 } from '@heroicons/react/24/outline';
 
@@ -67,34 +65,13 @@ interface CarriedInterestStructure {
   isActive: boolean;
 }
 
-interface CarriedInterestCalculation {
-  totalFundValue: number;
-  totalDistributed: number;
-  totalReturned: number;
-  preferredReturnAccrued: number;
-  hurdleRateAchieved: number;
-  carriedInterestEarned: number;
-  carriedInterestDistributed: number;
-  carriedInterestAccrued: number;
-  clawbackLiability: number;
-  projectedCarry: Array<{
-    scenario: 'conservative' | 'base' | 'upside';
-    finalFundValue: number;
-    totalCarry: number;
-    gpDistribution: number;
-    clawbackRisk: number;
-  }>;
-}
-
 const CarriedInterestConfiguration: React.FC = () => {
   const [carryStructures, setCarryStructures] = useState<CarriedInterestStructure[]>([]);
   const [funds, setFunds] = useState<any[]>([]);
   const [selectedStructure, setSelectedStructure] = useState<CarriedInterestStructure | null>(null);
-  const [carryCalculation, setCarryCalculation] = useState<CarriedInterestCalculation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showNewStructure, setShowNewStructure] = useState(false);
-  const [showCalculator, setShowCalculator] = useState(false);
   const [activeTab, setActiveTab] = useState<'structure' | 'waterfall' | 'vesting' | 'tax'>('structure');
   const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
 
@@ -251,17 +228,6 @@ const CarriedInterestConfiguration: React.FC = () => {
     }
   };
 
-  const calculateCarriedInterest = async (structureId: number, scenarioInputs: any) => {
-    try {
-      const response = await feeAPI.calculateCarriedInterest(structureId, scenarioInputs);
-      if (response.data.success) {
-        setCarryCalculation(response.data.data);
-      }
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to calculate carried interest');
-    }
-  };
-
   const handleAddWaterfallTier = () => {
     if (!selectedStructure) return;
     
@@ -282,16 +248,6 @@ const CarriedInterestConfiguration: React.FC = () => {
 
   const formatPercentage = (value: number) => {
     return `${(value * 100).toFixed(2)}%`;
-  };
-
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-      notation: amount >= 1000000 ? 'compact' : 'standard'
-    }).format(amount);
   };
 
   const renderStructureEditor = () => {

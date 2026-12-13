@@ -16,12 +16,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   Paper,
   IconButton,
   Tooltip,
@@ -42,8 +36,7 @@ import {
   ExpandMore as ExpandMoreIcon,
   Class as ClassIcon,
   WaterFall as WaterfallIcon,
-  Rule as RuleIcon,
-  Timeline as TimelineIcon
+  Rule as RuleIcon
 } from '@mui/icons-material';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
@@ -136,14 +129,13 @@ const classValidationSchema = Yup.object({
 const ClassConfiguration: React.FC<ClassConfigurationProps> = ({
   configuration,
   onChange,
-  fundFamilyId
+  fundFamilyId: _fundFamilyId
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [classDialogOpen, setClassDialogOpen] = useState(false);
   const [waterfallDialogOpen, setWaterfallDialogOpen] = useState(false);
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [editingClass, setEditingClass] = useState<InvestmentClass | null>(null);
-  const [selectedClass, setSelectedClass] = useState<string>('');
 
   const classFormik = useFormik({
     initialValues: {

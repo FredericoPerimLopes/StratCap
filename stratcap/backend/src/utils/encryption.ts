@@ -174,14 +174,14 @@ export const databaseEncryptionConfig = {
   // Enable SSL/TLS for connections
   ssl: {
     require: true,
-    rejectUnauthorized: process.env.NODE_ENV === 'production'
+    rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
   },
   
   // Connection encryption
   dialectOptions: {
     ssl: {
       require: true,
-      rejectUnauthorized: process.env.NODE_ENV === 'production'
+      rejectUnauthorized: process.env.DB_SSL_REJECT_UNAUTHORIZED === 'true'
     }
   },
   

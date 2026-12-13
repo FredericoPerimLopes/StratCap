@@ -80,7 +80,7 @@ class SystemConfiguration extends Model<SystemConfigurationAttributes, SystemCon
 
     // Type-specific validations
     switch (this.dataType) {
-      case 'number':
+      case 'number': {
         const numValue = typeof newValue === 'string' ? parseFloat(newValue) : newValue;
         if (isNaN(numValue)) {
           return { valid: false, error: 'Value must be a number' };
@@ -92,8 +92,9 @@ class SystemConfiguration extends Model<SystemConfigurationAttributes, SystemCon
           return { valid: false, error: `Value must be at most ${rules.max}` };
         }
         break;
+      }
 
-      case 'string':
+      case 'string': {
         const strValue = String(newValue);
         if (rules.pattern && !new RegExp(rules.pattern).test(strValue)) {
           return { valid: false, error: 'Value does not match required pattern' };
@@ -108,6 +109,7 @@ class SystemConfiguration extends Model<SystemConfigurationAttributes, SystemCon
           return { valid: false, error: `Value must be at most ${rules.max} characters` };
         }
         break;
+      }
 
       case 'json':
         try {

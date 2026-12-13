@@ -20,6 +20,7 @@ import {
   ArrowBack as ArrowBackIcon,
   CheckCircle as ApproveIcon,
   Edit as EditIcon,
+  MailOutline as DispatchIcon,
 } from '@mui/icons-material';
 import { capitalActivityAPI } from '../../services/api';
 import { apiErrorMessage, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
@@ -62,6 +63,7 @@ const CapitalActivityDetails: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
+  const [dispatching, setDispatching] = useState(false);
 
   const load = useCallback(async () => {
     if (!activityId) return;
@@ -97,6 +99,24 @@ const CapitalActivityDetails: React.FC = () => {
       setActionError(apiErrorMessage(err, 'Failed to approve capital activity'));
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleDispatchNotices = async () => {
+    setDispatching(true);
+    setActionError(null);
+    setActionMessage(null);
+    try {
+      const res = await capitalActivityAPI.dispatchNotices(activityId);
+      const data = asRecord<any>(res.data);
+      setActionMessage(
+        `Dispatched ${data?.dispatched ?? 0} PDF notice(s) (${data?.skipped ?? 0} skipped, ${data?.failed ?? 0} failed).`
+      );
+      await load();
+    } catch (err) {
+      setActionError(apiErrorMessage(err, 'Failed to dispatch PDF notices'));
+    } finally {
+      setDispatching(false);
     }
   };
 
@@ -152,6 +172,14 @@ const CapitalActivityDetails: React.FC = () => {
             Edit
           </Button>
           <Button
+            variant="outlined"
+            startIcon={<DispatchIcon />}
+            disabled={dispatching}
+            onClick={handleDispatchNotices}
+          >
+            {dispatching ? 'Dispatching…' : 'Dispatch PDF Notices'}
+          </Button>
+          <Button
             variant="contained"
             color="success"
             startIcon={<ApproveIcon />}
@@ -193,7 +221,7 @@ const CapitalActivityDetails: React.FC = () => {
           </Stack>
           {allocations.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
-              No allocations were generated. Allocations are created pro rata from the fund's active commitments.
+              No allocations were generated. Allocations are created pro rata from the fund&apos;s active commitments.
             </Typography>
           ) : (
             <Table size="small">

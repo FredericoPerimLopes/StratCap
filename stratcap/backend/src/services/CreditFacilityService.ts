@@ -1,4 +1,4 @@
-import { Transaction } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import { CreditFacility, CreditFacilityCreationAttributes } from '../models/CreditFacility';
 import { CreditDrawdown } from '../models/CreditDrawdown';
 import { CreditPaydown } from '../models/CreditPaydown';
@@ -148,7 +148,7 @@ export class CreditFacilityService {
     }
 
     await facility.update(updates, { transaction });
-    await facility.reload();
+    await facility.reload({ transaction });
 
     // Send notification for significant changes
     if (updates.facilityStatus || updates.totalCommitment || updates.maturityDate) {
@@ -392,10 +392,11 @@ export class CreditFacilityService {
     const recentDrawdowns = await CreditDrawdown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -404,10 +405,11 @@ export class CreditFacilityService {
     const recentPaydowns = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
-        createdAt: { $gte: thirtyDaysAgo }
+        createdAt: { [Op.gte]: thirtyDaysAgo }
       },
       order: [['createdAt', 'DESC']],
       limit: 10,
@@ -418,11 +420,12 @@ export class CreditFacilityService {
     const overduePayments = await CreditPaydown.findAll({
       include: [{
         model: CreditFacility,
+        as: 'facility',
         where: { fundId },
       }],
       where: {
         status: 'pending',
-        paymentDate: { $lt: today }
+        paymentDate: { [Op.lt]: today }
       },
     });
 

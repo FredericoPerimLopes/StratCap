@@ -381,7 +381,7 @@ class TierAuditService {
   private validateStep(step: AuditStep): boolean {
     const validationResults = step.validationResults;
     
-    for (const [_key, validation] of Object.entries(validationResults)) {
+    for (const validation of Object.values(validationResults)) {
       if (typeof validation === 'object' && validation.result === false) {
         return false;
       }

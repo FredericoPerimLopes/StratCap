@@ -14,6 +14,7 @@ import { AppError } from '../middleware/errorHandler';
 import PerformanceAnalyticsService from '../services/PerformanceAnalyticsService';
 import CashFlowAnalyticsService from '../services/CashFlowAnalyticsService';
 import ExportService from '../services/ExportService';
+import { notificationService } from '../services/NotificationService';
 
 export class ReportController {
   getFundPerformanceReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -1227,7 +1228,7 @@ export class ReportController {
           exportResult = await ExportService.exportInvestorPortfolio(investorId as string, exportOptions);
           break;
 
-        case 'capital_activity':
+        case 'capital_activity': {
           const start = startDate ? new Date(startDate as string) : undefined;
           const end = endDate ? new Date(endDate as string) : undefined;
           exportResult = await ExportService.exportCapitalActivity(
@@ -1237,8 +1238,9 @@ export class ReportController {
             exportOptions
           );
           break;
+        }
 
-        case 'fee_calculations':
+        case 'fee_calculations': {
           const feeStart = startDate ? new Date(startDate as string) : undefined;
           const feeEnd = endDate ? new Date(endDate as string) : undefined;
           exportResult = await ExportService.exportFeeCalculations(
@@ -1248,6 +1250,7 @@ export class ReportController {
             exportOptions
           );
           break;
+        }
 
         default:
           throw new AppError(`Unsupported report type: ${reportType}`, 400);
@@ -1271,6 +1274,42 @@ export class ReportController {
       next(error);
     }
   }
+
+  dispatchFundK1Packages = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const fundId = Number(req.params.fundId);
+      const rawYear = req.body?.taxYear ?? new Date().getUTCFullYear() - 1;
+      const taxYear = Number(rawYear);
+      if (!Number.isInteger(taxYear) || taxYear < 1990 || taxYear > 2100) {
+        throw new AppError('Valid taxYear is required', 400);
+      }
+      const userId = Number((req as any).user?.id);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        throw new AppError('Authentication required', 401);
+      }
+
+      const result = await notificationService.dispatchFundK1Packages(fundId, taxYear, userId);
+      res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getDispatchHistory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const entityType = req.query.entityType as string | undefined;
+      const entityId = req.query.entityId !== undefined ? Number(req.query.entityId) : undefined;
+      const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;
+      const history = await notificationService.getDispatchHistory({
+        entityType,
+        entityId: Number.isInteger(entityId) ? entityId : undefined,
+        limit: Number.isFinite(limit) ? limit : 50,
+      });
+      res.status(200).json({ success: true, data: history });
+    } catch (error) {
+      next(error);
+    }
+  };
 
 }
 

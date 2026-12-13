@@ -17,8 +17,6 @@ import {
   RadioGroup,
   FormControlLabel,
   Radio,
-  Alert,
-  Chip,
   Table,
   TableBody,
   TableCell,
@@ -35,8 +33,7 @@ import {
 import {
   Edit as EditIcon,
   Delete as DeleteIcon,
-  Add as AddIcon,
-  Calculate as CalculateIcon
+  Add as AddIcon
 } from '@mui/icons-material';
 import { DatePicker } from '@mui/x-date-pickers/DatePicker';
 import { Decimal } from 'decimal.js';
@@ -102,7 +99,7 @@ const CapitalCallCreation: React.FC<CapitalCallCreationProps> = ({
   onComplete,
   onCancel
 }) => {
-  const { createCapitalCall, calculateAllocation, loading } = useCapitalActivity();
+  const { createCapitalCall, calculateAllocation } = useCapitalActivity();
   const [customAllocationDialog, setCustomAllocationDialog] = useState(false);
   const [editingAllocation, setEditingAllocation] = useState<{ investorId: string; amount: string } | null>(null);
   
@@ -127,8 +124,7 @@ const CapitalCallCreation: React.FC<CapitalCallCreationProps> = ({
     setIsSubmitting,
     updateData,
     nextStep,
-    prevStep,
-    reset
+    prevStep
   } = useWizardState(initialData);
 
   // Form for basic info step

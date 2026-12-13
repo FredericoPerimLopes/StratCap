@@ -81,9 +81,10 @@ class FeeWaiver extends Model<FeeWaiverAttributes, FeeWaiverCreationAttributes> 
         return grossDecimal;
       case 'partial':
         return this.waiverAmountDecimal || new Decimal(0);
-      case 'percentage':
+      case 'percentage': {
         const percentage = this.waiverPercentageDecimal || new Decimal(0);
         return grossDecimal.times(percentage);
+      }
       default:
         return new Decimal(0);
     }

@@ -5,6 +5,16 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 
 export class TransactionController {
+  constructor() {
+    // Routes pass these methods as bare handlers, so bind `this` once here.
+    const proto = TransactionController.prototype as any;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name !== 'constructor' && typeof proto[name] === 'function') {
+        (this as any)[name] = proto[name].bind(this);
+      }
+    }
+  }
+
   async createTransaction(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const {
@@ -275,15 +285,13 @@ export class TransactionController {
       }
 
       // Don't allow updating critical fields
-      const { 
-        fundId, 
-        commitmentId, 
-        transactionDate,
-        transactionType,
-        amount,
-        direction,
-        ...updateData 
-      } = req.body;
+      const updateData = { ...req.body };
+      delete updateData.fundId;
+      delete updateData.commitmentId;
+      delete updateData.transactionDate;
+      delete updateData.transactionType;
+      delete updateData.amount;
+      delete updateData.direction;
 
       await transaction.update(updateData);
 

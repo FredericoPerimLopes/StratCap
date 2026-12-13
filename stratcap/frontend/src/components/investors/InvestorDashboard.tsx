@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { investorAPI, fundAPI } from '../../services/api';
+import { investorAPI } from '../../services/api';
 import {
   UserGroupIcon,
   CurrencyDollarIcon,
@@ -9,15 +9,13 @@ import {
   ChartBarIcon,
   DocumentTextIcon,
   ExclamationTriangleIcon,
-  CheckCircleIcon,
-  ClockIcon,
   MagnifyingGlassIcon,
   AdjustmentsHorizontalIcon,
   ArrowDownTrayIcon,
   EyeIcon,
   PencilIcon
 } from '@heroicons/react/24/outline';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell } from 'recharts';
+import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell } from 'recharts';
 
 interface InvestorSummary {
   totalInvestors: number;
@@ -423,7 +421,7 @@ const InvestorDashboard: React.FC = () => {
                   <Cell key={`cell-${index}`} fill={entry.color} />
                 ))}
               </Pie>
-              <Tooltip formatter={(value, name) => [value, 'Investors']} />
+              <Tooltip formatter={(value) => [value, 'Investors']} />
             </PieChart>
           </ResponsiveContainer>
         </div>

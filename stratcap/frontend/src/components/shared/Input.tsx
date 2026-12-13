@@ -40,6 +40,38 @@ export interface InputProps<
   rules?: any;
 }
 
+const ControlledInput = <
+  TFieldValues extends FieldValues = FieldValues,
+  TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>
+>({
+  name,
+  control,
+  rules,
+  ...props
+}: InputProps<TFieldValues, TName> & { control: Control<TFieldValues> }) => {
+  const {
+    field: { onChange, onBlur, value, ref },
+    fieldState: { error },
+  } = useController({
+    name,
+    control,
+    rules,
+  });
+
+  return (
+    <StyledTextField
+      {...props}
+      name={name}
+      value={value || ''}
+      onChange={onChange}
+      onBlur={onBlur}
+      inputRef={ref}
+      error={!!error}
+      helperText={error?.message || props.helperText}
+    />
+  );
+};
+
 export const Input = <
   TFieldValues extends FieldValues = FieldValues,
   TName extends FieldPath<TFieldValues> = FieldPath<TFieldValues>
@@ -50,27 +82,7 @@ export const Input = <
   ...props
 }: InputProps<TFieldValues, TName>) => {
   if (control) {
-    const {
-      field: { onChange, onBlur, value, ref },
-      fieldState: { error },
-    } = useController({
-      name,
-      control,
-      rules,
-    });
-
-    return (
-      <StyledTextField
-        {...props}
-        name={name}
-        value={value || ''}
-        onChange={onChange}
-        onBlur={onBlur}
-        inputRef={ref}
-        error={!!error}
-        helperText={error?.message || props.helperText}
-      />
-    );
+    return <ControlledInput name={name} control={control} rules={rules} {...props} />;
   }
 
   return <StyledTextField {...props} name={name} />;

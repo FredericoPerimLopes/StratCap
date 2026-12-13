@@ -49,17 +49,6 @@ const FundFamilySummary: React.FC<FundFamilySummaryProps> = ({ metrics, loading 
     }
   };
 
-  const getTrendColor = (direction: 'up' | 'down' | 'flat') => {
-    switch (direction) {
-      case 'up':
-        return 'success.main';
-      case 'down':
-        return 'error.main';
-      default:
-        return 'text.secondary';
-    }
-  };
-
   const renderProgressBar = (progress: number, color: string) => (
     <LinearProgress
       variant="determinate"

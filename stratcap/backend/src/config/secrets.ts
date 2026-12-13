@@ -90,15 +90,25 @@ class SecretsManager {
     // Database Password
     this.registerSecret('database.password', {
       value: this.getSecureValue('DB_PASSWORD', () => {
+        if (process.env.DATABASE_URL) {
+          try {
+            const parsed = new URL(process.env.DATABASE_URL);
+            if (parsed.password) {
+              return decodeURIComponent(parsed.password);
+            }
+          } catch {
+            // Fall through to error when DATABASE_URL cannot be parsed
+          }
+        }
         throw new Error('Database password must be provided via environment variable');
       }),
       encrypted: true,
       validator: (v) => v.length >= 12
     });
 
-    // Email SMTP Password
+    // Email SMTP Password (optional even in production)
     this.registerSecret('email.smtpPassword', {
-      value: this.getSecureValue('SMTP_PASS', () => ''),
+      value: this.getSecureValue('SMTP_PASS', () => '', { optional: true }),
       encrypted: true,
       validator: (_v) => true // optional
     });
@@ -152,13 +162,21 @@ class SecretsManager {
   /**
    * Get secure value from environment or generate
    */
-  private getSecureValue(envKey: string, generator: () => string): string {
+  private getSecureValue(
+    envKey: string,
+    generator: () => string,
+    options?: { optional?: boolean }
+  ): string {
     const envValue = process.env[envKey];
     
     if (envValue && envValue !== 'your-secret-key' && 
         envValue !== 'your-refresh-secret' && 
         envValue !== 'your-session-secret') {
       return envValue;
+    }
+
+    if (options?.optional) {
+      return generator();
     }
 
     if (process.env.NODE_ENV === 'production') {

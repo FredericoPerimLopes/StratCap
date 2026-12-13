@@ -26,10 +26,6 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemSecondaryAction,
   Avatar,
   Tooltip
 } from '@mui/material';
@@ -42,12 +38,9 @@ import {
   Notifications as NotificationsIcon,
   Settings as SettingsIcon,
   People as PeopleIcon,
-  Business as BusinessIcon,
-  CheckCircle as CheckCircleIcon,
-  Warning as WarningIcon
+  Business as BusinessIcon
 } from '@mui/icons-material';
 import { useFormik } from 'formik';
-import * as Yup from 'yup';
 
 import { FundFamily } from '../../../store/slices/fundFamilySlice';
 

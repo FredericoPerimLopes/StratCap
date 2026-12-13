@@ -463,7 +463,7 @@ export class GlobalEntityService {
 
     // Update fund breakdown with current values and percentages
     const fundArray: any[] = [];
-    for (const [_fundId, fundData] of fundBreakdown) {
+    for (const fundData of fundBreakdown.values()) {
       fundData.currentValue = totalInvested.isZero() 
         ? new Decimal(0) 
         : currentValue.times(fundData.invested.dividedBy(totalInvested));

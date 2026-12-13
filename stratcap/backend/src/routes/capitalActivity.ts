@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { body, param, query } from 'express-validator';
 import CapitalActivityController from '../controllers/CapitalActivityController';
-import { protect } from '../middleware/auth';
+import { protect, authorize } from '../middleware/auth';
 // Mounted at /api: a router-level protect would also catch /api/auth/*, so each
 // route lists protect itself.
 const router = Router();
@@ -366,6 +366,19 @@ router.post(
   protect,
   [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
+);
+
+/**
+ * @route POST /api/capital-activities/:id/dispatch-notices
+ * @desc Render PDF notices and email each investor allocation, logged in NotificationQueue
+ * @access Private (admin, manager)
+ */
+router.post(
+  '/capital-activities/:id/dispatch-notices',
+  protect,
+  authorize('admin', 'manager'),
+  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
+  capitalActivityController.dispatchNotices.bind(capitalActivityController)
 );
 
 export default router;

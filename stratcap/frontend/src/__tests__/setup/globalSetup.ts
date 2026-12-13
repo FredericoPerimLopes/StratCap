@@ -1,7 +1,6 @@
 import { GlobalConfig } from '@jest/types';
-import path from 'path';
 
-export default async function globalSetup(globalConfig: GlobalConfig): Promise<void> {
+export default async function globalSetup(_globalConfig: GlobalConfig): Promise<void> {
   console.log('🚀 Starting test environment setup...\n');
 
   // Set test environment variables
@@ -29,8 +28,8 @@ export default async function globalSetup(globalConfig: GlobalConfig): Promise<v
   }
 
   // Setup IndexedDB mock for browser storage testing
-  const FDBFactory = require('fake-indexeddb/lib/FDBFactory');
-  const FDBKeyRange = require('fake-indexeddb/lib/FDBKeyRange');
+  const { default: FDBFactory } = await import('fake-indexeddb/lib/FDBFactory');
+  const { default: FDBKeyRange } = await import('fake-indexeddb/lib/FDBKeyRange');
   
   global.indexedDB = new FDBFactory();
   global.IDBKeyRange = FDBKeyRange;
@@ -95,14 +94,14 @@ export default async function globalSetup(globalConfig: GlobalConfig): Promise<v
     onerror: any = null;
     onloadend: any = null;
 
-    readAsDataURL(file: any) {
+    readAsDataURL(_file: any) {
       this.readyState = 2;
       this.result = 'data:text/plain;base64,dGVzdA==';
       if (this.onload) this.onload();
       if (this.onloadend) this.onloadend();
     }
 
-    readAsText(file: any) {
+    readAsText(_file: any) {
       this.readyState = 2;
       this.result = 'test content';
       if (this.onload) this.onload();
@@ -153,7 +152,7 @@ export default async function globalSetup(globalConfig: GlobalConfig): Promise<v
     static permission = 'granted';
     static requestPermission = jest.fn().mockResolvedValue('granted');
     
-    constructor(title: string, options?: any) {}
+    constructor(_title: string, _options?: any) {}
     
     close = jest.fn();
   } as any;

@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/coverage
+**/.claude-flow
+**/.swarm
+backend/tmp
+backend/logs
+backend/uploads
+backend/.master.key
+*.log
+.git
+.env
+.env.*
+frontend/cypress
+frontend/test-results
+frontend/playwright-report

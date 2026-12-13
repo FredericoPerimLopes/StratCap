@@ -320,17 +320,19 @@ export class CreditFacilityFeeService {
     const penaltyType = penaltyConfig.type || 'percentage';
 
     switch (penaltyType) {
-      case 'percentage':
+      case 'percentage': {
         const penaltyRate = new Decimal(penaltyConfig.rate || 0);
         return prepaymentAmount.times(penaltyRate.dividedBy(100));
+      }
 
-      case 'months_interest':
+      case 'months_interest': {
         const interestRate = facility.getInterestRateDecimal();
         const monthlyRate = interestRate.dividedBy(12).dividedBy(100);
         const months = new Decimal(penaltyConfig.months || 1);
         return prepaymentAmount.times(monthlyRate).times(months);
+      }
 
-      case 'yield_maintenance':
+      case 'yield_maintenance': {
         // Simplified yield maintenance calculation
         // In practice, this would involve complex present value calculations
         const currentRate = facility.getInterestRateDecimal();
@@ -338,6 +340,7 @@ export class CreditFacilityFeeService {
         const rateDifferential = Decimal.max(currentRate.minus(marketRate), new Decimal(0));
         const remainingYears = this.calculateRemainingYears(facility.maturityDate, prepaymentDate);
         return prepaymentAmount.times(rateDifferential.dividedBy(100)).times(remainingYears);
+      }
 
       default:
         return new Decimal(0);

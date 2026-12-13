@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Box,
   Card,
@@ -27,16 +27,11 @@ import {
 } from '@mui/material';
 import {
   TrendingUp,
-  TrendingDown,
   People,
   Speed,
-  Storage,
   Security,
-  Timeline,
   Assessment,
   Computer,
-  NetworkCheck,
-  Memory,
   Refresh,
   Warning,
   Error,
@@ -50,17 +45,11 @@ import {
   CartesianGrid, 
   Tooltip as RechartsTooltip, 
   ResponsiveContainer,
-  BarChart,
-  Bar,
-  PieChart,
-  Pie,
-  Cell,
   Legend,
   AreaChart,
   Area
 } from 'recharts';
 
-import { useAppDispatch, useAppSelector } from '../../hooks/redux';
 import { configurationAPI } from '../../services/api';
 
 interface SystemMetrics {
@@ -136,8 +125,6 @@ function TabPanel(props: TabPanelProps) {
   );
 }
 
-const COLORS = ['#1976d2', '#2e7d32', '#f57c00', '#d32f2f', '#7b1fa2', '#00695c'];
-
 export default function SystemAnalytics() {
   const [activeTab, setActiveTab] = useState(0);
   const [timeRange, setTimeRange] = useState('24h');
@@ -167,7 +154,7 @@ export default function SystemAnalytics() {
   const loadAnalytics = async () => {
     try {
       setLoading(true);
-      const [metricsResponse, healthResponse] = await Promise.all([
+      await Promise.all([
         configurationAPI.getSystemMetrics(timeRange),
         configurationAPI.getSystemHealth()
       ]);

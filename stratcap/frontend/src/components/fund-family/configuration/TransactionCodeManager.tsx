@@ -31,12 +31,7 @@ import {
   Alert,
   Tabs,
   Tab,
-  TreeView,
-  TreeItem,
-  Autocomplete,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails
+  Autocomplete
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -44,11 +39,7 @@ import {
   Edit as EditIcon,
   Code as CodeIcon,
   Category as CategoryIcon,
-  Mapping as MappingIcon,
-  ExpandMore as ExpandMoreIcon,
-  ChevronRight as ChevronRightIcon,
-  Assignment as AssignmentIcon,
-  AccountBalance as AccountBalanceIcon
+  Mapping as MappingIcon
 } from '@mui/icons-material';
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
@@ -139,7 +130,7 @@ const codeValidationSchema = Yup.object({
 const TransactionCodeManager: React.FC<TransactionCodeManagerProps> = ({
   configuration,
   onChange,
-  fundFamilyId
+  fundFamilyId: _fundFamilyId
 }) => {
   const [activeTab, setActiveTab] = useState(0);
   const [codeDialogOpen, setCodeDialogOpen] = useState(false);
@@ -379,15 +370,6 @@ const TransactionCodeManager: React.FC<TransactionCodeManagerProps> = ({
   const filteredCodes = selectedCategory 
     ? allCodes.filter(code => code.category === selectedCategory)
     : allCodes;
-
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-  };
 
   const subTypes = {
     inflow: ['subscription', 'interest', 'dividend', 'proceeds', 'other'],
@@ -976,9 +958,12 @@ const TransactionCodeManager: React.FC<TransactionCodeManagerProps> = ({
                   codeFormik.setFieldValue('validationRules.requiredFields', newValue);
                 }}
                 renderTags={(value, getTagProps) =>
-                  value.map((option, index) => (
-                    <Chip variant="outlined" label={option} {...getTagProps({ index })} />
-                  ))
+                  value.map((option, index) => {
+                    const { key, ...tagProps } = getTagProps({ index });
+                    return (
+                      <Chip key={key} variant="outlined" label={option} {...tagProps} />
+                    );
+                  })
                 }
                 renderInput={(params) => (
                   <TextField

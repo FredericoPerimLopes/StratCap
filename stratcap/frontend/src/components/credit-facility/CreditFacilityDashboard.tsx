@@ -8,17 +8,13 @@ import {
   Button,
   Chip,
   LinearProgress,
-  Alert,
   Tabs,
   Tab,
-  IconButton,
   Menu,
   MenuItem,
   ListItemIcon,
   ListItemText,
-  Tooltip,
   Badge,
-  Divider,
   Table,
   TableBody,
   TableCell,
@@ -36,18 +32,12 @@ import {
   TrendingDown,
   Warning,
   CheckCircle,
-  Schedule,
-  Receipt,
   Assessment,
-  Timeline,
   MonetizationOn,
-  Balance,
-  ShowChart
+  Balance
 } from '@mui/icons-material';
 import { DataGrid, GridColDef, GridActionsCellItem } from '@mui/x-data-grid';
 import { 
-  LineChart, 
-  Line, 
   XAxis, 
   YAxis, 
   CartesianGrid, 
@@ -57,13 +47,8 @@ import {
   Bar,
   PieChart,
   Pie,
-  Cell,
-  Legend,
-  Area,
-  AreaChart
+  Cell
 } from 'recharts';
-
-import { useAppDispatch, useAppSelector } from '../../hooks/redux';
 
 interface CreditFacility {
   id: string;
@@ -464,11 +449,13 @@ export default function CreditFacilityDashboard() {
       width: 80,
       getActions: (params) => [
         <GridActionsCellItem
+          key="edit"
           icon={<Edit />}
           label="Edit"
           onClick={() => {/* Handle edit */}}
         />,
         <GridActionsCellItem
+          key="more"
           icon={<MoreVert />}
           label="More"
           onClick={(event) => handleActionMenuOpen(event, params.id as string)}
@@ -523,6 +510,7 @@ export default function CreditFacilityDashboard() {
       width: 80,
       getActions: () => [
         <GridActionsCellItem
+          key="review"
           icon={<Edit />}
           label="Review"
           onClick={() => {/* Handle review */}}

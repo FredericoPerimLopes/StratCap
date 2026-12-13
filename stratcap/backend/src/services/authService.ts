@@ -1,7 +1,9 @@
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import speakeasy from 'speakeasy';
 import qrcode from 'qrcode';
+import { config } from '../config/config';
 import { User } from '../models';
 import { AppError } from '../middleware/errorHandler';
 import { generateToken, generateRefreshToken } from '../middleware/auth';
@@ -133,9 +135,6 @@ export class AuthService {
 
   async refreshToken(refreshToken: string): Promise<LoginResult> {
     try {
-      const jwt = require('jsonwebtoken');
-      const config = require('../config/config').config;
-
       // Verify refresh token
       const decoded = jwt.verify(refreshToken, config.jwt.refreshSecret) as {
         id: number;

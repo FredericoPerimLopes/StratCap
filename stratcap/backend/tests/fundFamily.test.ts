@@ -1,14 +1,15 @@
 import request from 'supertest';
 import app from '../src/app';
-import { User, FundFamily } from '../src/models';
+import { User, FundFamily, sequelize } from '../src/models';
 
 describe('Fund Family Endpoints', () => {
   let authToken: string;
 
   beforeEach(async () => {
-    // Clean up tables
-    await FundFamily.destroy({ where: {} });
-    await User.destroy({ where: {} });
+    // Clean up tables including AuditLog rows created by API writes
+    await sequelize.query(
+      'TRUNCATE TABLE "AuditLogs", "UserSessions", "LoginAttempts", "Funds", "FundFamilies", "Users" RESTART IDENTITY CASCADE'
+    );
 
     // Create and authenticate a user
     await User.create({

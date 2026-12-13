@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import sequelize from '../db/database';
 import logger from '../utils/logger';
 
@@ -12,9 +14,6 @@ export class DatabaseService {
       
       // For now, we'll handle this as a simple SQL execution
       // In a production environment, you'd want to use a proper migration system
-      const fs = require('fs');
-      const path = require('path');
-      
       const migrationPath = path.join(__dirname, '../db/migrations', migrationFile);
       if (fs.existsSync(migrationPath)) {
         const sql = fs.readFileSync(migrationPath, 'utf8');

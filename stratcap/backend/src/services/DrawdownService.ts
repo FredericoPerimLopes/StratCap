@@ -87,7 +87,6 @@ export class DrawdownService {
 
     // Get current borrowing base if required
     let borrowingBaseAtDrawdown: string | undefined;
-    let utilizationAfterDrawdown: string | undefined;
 
     if (facility.borrowingBaseRequired) {
       const currentBorrowingBase = await this.getCurrentBorrowingBase(request.facilityId);
@@ -100,8 +99,8 @@ export class DrawdownService {
     const currentOutstanding = facility.getOutstandingBalanceDecimal();
     const totalCommitment = facility.getTotalCommitmentDecimal();
     const newOutstanding = currentOutstanding.plus(drawdownAmount);
-    utilizationAfterDrawdown = totalCommitment.isZero() 
-      ? '0' 
+    const utilizationAfterDrawdown = totalCommitment.isZero()
+      ? '0'
       : newOutstanding.dividedBy(totalCommitment).times(100).toString();
 
     // Prepare compliance checks

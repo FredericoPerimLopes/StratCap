@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Box,
   Typography,
@@ -19,14 +19,10 @@ import {
   AccordionSummary,
   AccordionDetails,
   Alert,
-  Chip,
-  IconButton,
   Dialog,
   DialogTitle,
   DialogContent,
-  DialogActions,
-  Tooltip,
-  LinearProgress
+  DialogActions
 } from '@mui/material';
 import {
   ExpandMore as ExpandMoreIcon,
@@ -49,8 +45,7 @@ import {
 import {
   calculateAmericanWaterfall,
   calculateEuropeanWaterfall,
-  formatCurrency,
-  formatPercentage
+  formatCurrency
 } from '../../../utils/financial/calculations';
 import { useCapitalActivity } from '../../../hooks/capital-activity/useCapitalActivity';
 
@@ -79,7 +74,7 @@ const WaterfallCalculation: React.FC<WaterfallCalculationProps> = ({
   onSave,
   onClose
 }) => {
-  const { calculateWaterfall, loading } = useCapitalActivity();
+  const { loading } = useCapitalActivity();
   const [inputs, setInputs] = useState<CalculationInputs>({
     waterfallStructureId: '',
     totalContributions: '',

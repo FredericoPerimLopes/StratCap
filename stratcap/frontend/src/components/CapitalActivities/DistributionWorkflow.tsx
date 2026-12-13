@@ -62,10 +62,10 @@ const DistributionWorkflow: React.FC = () => {
   
   const [currentStep, setCurrentStep] = useState(1);
   const [loading, setLoading] = useState(false);
-  const [_error, setError] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
   const [funds, setFunds] = useState<any[]>([]);
-  const [_investors, setInvestors] = useState<any[]>([]);
-  const [_selectedFund, setSelectedFund] = useState<any>(null);
+  const [, setInvestors] = useState<any[]>([]);
+  const [, setSelectedFund] = useState<any>(null);
   
   const [formData, setFormData] = useState<DistributionData>({
     fundId: paramFundId ? parseInt(paramFundId) : 0,
@@ -227,12 +227,13 @@ const DistributionWorkflow: React.FC = () => {
         }
         break;
 
-      case 3:
+      case 3: {
         const totalAllocated = formData.allocations.reduce((sum, allocation) => sum + allocation.distributionAmount, 0);
         if (Math.abs(totalAllocated - formData.totalAmount) > 0.01) {
           errors.allocations = 'Total allocations must equal distribution amount';
         }
         break;
+      }
 
       case 4:
         if (formData.taxHandling.witholdingRequired) {
@@ -423,7 +424,7 @@ const DistributionWorkflow: React.FC = () => {
                     <div className="ml-3">
                       <h4 className="text-sm font-medium text-blue-800">Waterfall Calculation</h4>
                       <div className="text-sm text-blue-700 mt-1">
-                        The waterfall will determine allocations based on the fund's distribution preferences,
+                        The waterfall will determine allocations based on the fund&apos;s distribution preferences,
                         preferred returns, and carried interest provisions.
                       </div>
                     </div>

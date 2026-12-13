@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Box,
   Card,
@@ -21,25 +21,16 @@ import {
   Select,
   MenuItem,
   Alert,
-  Tabs,
-  Tab,
-  IconButton,
   Menu,
-  ListItemIcon,
   ListItemText,
-  Tooltip,
   Switch,
-  FormControlLabel,
-  Divider
+  FormControlLabel
 } from '@mui/material';
 import {
   BarChart,
   Bar,
   LineChart,
   Line,
-  PieChart,
-  Pie,
-  Cell,
   XAxis,
   YAxis,
   CartesianGrid,
@@ -55,11 +46,8 @@ import {
 import {
   Download,
   Share,
-  Add,
-  Remove,
   Visibility,
   VisibilityOff,
-  Compare,
   TrendingUp,
   TrendingDown,
   Remove as RemoveIcon
@@ -67,31 +55,8 @@ import {
 
 import type { 
   HypotheticalScenario, 
-  ScenarioComparison as ScenarioComparisonType,
   ComparisonMetric 
 } from '../../types/reporting';
-import { hypotheticalAPI } from '../../services/reporting/reportingAPI';
-
-interface TabPanelProps {
-  children?: React.ReactNode;
-  index: number;
-  value: number;
-}
-
-function TabPanel(props: TabPanelProps) {
-  const { children, value, index, ...other } = props;
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`comparison-tabpanel-${index}`}
-      aria-labelledby={`comparison-tab-${index}`}
-      {...other}
-    >
-      {value === index && <Box sx={{ p: 3 }}>{children}</Box>}
-    </div>
-  );
-}
 
 interface ScenarioComparisonProps {
   fundId: number;
@@ -115,13 +80,12 @@ const DEFAULT_METRICS: ComparisonMetric[] = [
 const COLORS = ['#1976d2', '#dc004e', '#2e7d32', '#f57c00', '#7b1fa2', '#00695c', '#d32f2f', '#1565c0'];
 
 export default function ScenarioComparison({ 
-  fundId, 
+  fundId: _fundId, 
   scenarios, 
   selectedScenarios = [],
   onScenariosChange 
 }: ScenarioComparisonProps) {
   const [comparisonType, setComparisonType] = useState<'side_by_side' | 'overlay' | 'variance'>('side_by_side');
-  const [activeTab, setActiveTab] = useState(0);
   const [visibleMetrics, setVisibleMetrics] = useState<string[]>(DEFAULT_METRICS.slice(0, 6).map(m => m.name));
   const [showAbsolute, setShowAbsolute] = useState(true);
   const [showPercentage, setShowPercentage] = useState(false);
@@ -132,7 +96,7 @@ export default function ScenarioComparison({
     return scenarios.filter(s => selectedScenarios.includes(s.id) && s.results);
   }, [scenarios, selectedScenarios]);
 
-  const formatValue = (value: number, format: string, type: 'absolute' | 'percentage' | 'ratio' = 'absolute') => {
+  const formatValue = (value: number, format: string, _type: 'absolute' | 'percentage' | 'ratio' = 'absolute') => {
     if (value === null || value === undefined) return '-';
     
     switch (format) {
@@ -237,7 +201,7 @@ export default function ScenarioComparison({
                   <TableCell component="th" scope="row">
                     <strong>{metric.name}</strong>
                   </TableCell>
-                  {selectedScenarioData.map((scenario, index) => {
+                  {selectedScenarioData.map((scenario) => {
                     const value = getMetricValue(scenario, metric.name);
                     const isBest = metric.highlight && bestPerformer?.scenario === scenario.name;
                     
@@ -295,7 +259,7 @@ export default function ScenarioComparison({
   const renderChartComparison = () => {
     const chartData = selectedMetrics.map(metric => {
       const dataPoint: any = { metric };
-      selectedScenarioData.forEach((scenario, index) => {
+      selectedScenarioData.forEach((scenario) => {
         dataPoint[scenario.name] = getMetricValue(scenario, metric);
       });
       return dataPoint;
@@ -417,7 +381,7 @@ export default function ScenarioComparison({
     );
   };
 
-  const handleExport = (format: string) => {
+  const handleExport = (_format: string) => {
     // Export logic would go here
     setExportMenu(null);
   };

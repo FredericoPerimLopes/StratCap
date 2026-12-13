@@ -767,6 +767,27 @@ class CapitalActivityController {
       });
     }
   }
+
+  /**
+   * Dispatch official PDF Capital Call / Distribution Notices to investors with queue logging
+   */
+  async dispatchNotices(req: Request, res: Response) {
+    try {
+      const activityId = parseId(req.params.id);
+      if (!activityId) {
+        return res.status(400).json({ success: false, error: 'Valid capital activity ID is required' });
+      }
+      const userId = Number((req as any).user?.id);
+      if (!Number.isInteger(userId) || userId <= 0) {
+        return res.status(401).json({ success: false, error: 'Authentication required' });
+      }
+
+      const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId);
+      return res.status(200).json({ success: true, data: result });
+    } catch (error) {
+      return sendActivityError(res, error, 'Failed to dispatch capital activity notices');
+    }
+  }
 }
 
 export default CapitalActivityController;

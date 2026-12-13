@@ -12,13 +12,9 @@ import {
   TableContainer,
   TableHead,
   TableRow,
-  Paper,
   Skeleton
 } from '@mui/material';
 import {
-  PieChart,
-  Pie,
-  Cell,
   BarChart,
   Bar,
   XAxis,
@@ -26,10 +22,8 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  LineChart,
   Line,
-  ComposedChart,
-  Area
+  ComposedChart
 } from 'recharts';
 
 interface ChartData {
@@ -58,7 +52,7 @@ interface FundFamilyMetricsProps {
 
 const FundFamilyMetrics: React.FC<FundFamilyMetricsProps> = ({ 
   performanceData, 
-  statusData, 
+  statusData: _statusData, 
   aumData, 
   selectedPeriod,
   loading = false 

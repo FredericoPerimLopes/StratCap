@@ -5,11 +5,8 @@ import {
   TrashIcon,
   Cog6ToothIcon,
   ExclamationTriangleIcon,
-  CheckCircleIcon,
   DocumentDuplicateIcon,
-  CurrencyDollarIcon,
-  CalendarIcon,
-  ArrowRightIcon
+  CurrencyDollarIcon
 } from '@heroicons/react/24/outline';
 
 interface FeeStructure {
@@ -281,19 +278,6 @@ const FeeStructureConfiguration: React.FC = () => {
       ...selectedStructure,
       waivers: [...selectedStructure.waivers, newWaiver]
     });
-  };
-
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-  };
-
-  const formatPercentage = (value: number) => {
-    return `${(value * 100).toFixed(3)}%`;
   };
 
   const renderStructureEditor = () => {
