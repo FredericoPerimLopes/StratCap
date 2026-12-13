@@ -1,573 +1,327 @@
-import { Request, Response } from 'express';
-import { Decimal } from 'decimal.js';
+import { Response } from 'express';
 import CapitalActivityController from '../src/controllers/CapitalActivityController';
+import CapitalActivity from '../src/models/CapitalActivity';
+import CapitalAllocation from '../src/models/CapitalAllocation';
+import DistributionAllocation from '../src/models/DistributionAllocation';
 import CapitalCallService from '../src/services/CapitalCallService';
 import DistributionService from '../src/services/DistributionService';
-import CapitalActivity from '../src/models/CapitalActivity';
-import Fund from '../src/models/Fund';
-import Commitment from '../src/models/Commitment';
+import AllocationService from '../src/services/AllocationService';
+import NotificationService from '../src/services/NotificationService';
+import { AppError } from '../src/middleware/errorHandler';
 
-// Mock models and services
-jest.mock('../src/models/CapitalActivity');
-jest.mock('../src/models/Fund');
-jest.mock('../src/models/Commitment');
+// Pure unit suite: models are plain jest.fn() stubs and the services are auto-mocked, so the suite
+// exercises only the controller's request handling and never opens a Postgres connection.
+jest.mock('../src/models', () => ({ sequelize: { sync: jest.fn(), close: jest.fn() }, User: {} }));
+// A function declaration (hoisted), since jest.mock factories run before module-level consts initialize.
+function mockModel() {
+  return { findByPk: jest.fn(), findAll: jest.fn(), findAndCountAll: jest.fn(), update: jest.fn() };
+}
+jest.mock('../src/models/CapitalActivity', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/CapitalAllocation', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/DistributionAllocation', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/Fund', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/InvestorEntity', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/InvestorClass', () => ({ __esModule: true, default: mockModel() }));
+jest.mock('../src/models/Commitment', () => ({ __esModule: true, default: mockModel() }));
 jest.mock('../src/services/CapitalCallService');
 jest.mock('../src/services/DistributionService');
+jest.mock('../src/services/AllocationService');
+jest.mock('../src/services/NotificationService');
 
-const MockedCapitalActivity = CapitalActivity as jest.MockedClass<typeof CapitalActivity>;
-const MockedFund = Fund as jest.MockedClass<typeof Fund>;
-const MockedCommitment = Commitment as jest.MockedClass<typeof Commitment>;
-const MockedCapitalCallService = CapitalCallService as jest.MockedClass<typeof CapitalCallService>;
-const MockedDistributionService = DistributionService as jest.MockedClass<typeof DistributionService>;
+type MockedModel = Record<string, jest.Mock>;
+const MockedCapitalActivity = CapitalActivity as unknown as MockedModel;
+const MockedCapitalAllocation = CapitalAllocation as unknown as MockedModel;
+const MockedDistributionAllocation = DistributionAllocation as unknown as MockedModel;
+
+const capitalCallService = CapitalCallService.prototype as unknown as Record<string, jest.Mock>;
+const distributionService = DistributionService.prototype as unknown as Record<string, jest.Mock>;
+const allocationService = AllocationService.prototype as unknown as Record<string, jest.Mock>;
+const notificationService = NotificationService.prototype as unknown as Record<string, jest.Mock>;
+
+const activityRecord = (overrides: Record<string, unknown> = {}) => {
+  const activity: any = { id: 1, fundId: 1, eventType: 'capital_call', status: 'draft', ...overrides };
+  activity.update = jest.fn(async (changes: Record<string, unknown>) => Object.assign(activity, changes));
+  return activity;
+};
+
+const makeReq = (overrides: Record<string, any> = {}) =>
+  ({ body: {}, params: {}, query: {}, user: { id: 7, role: 'manager' }, ...overrides }) as any;
+
+const makeRes = () => {
+  const res: any = {};
+  res.status = jest.fn(() => res);
+  res.json = jest.fn(() => res);
+  return res as Response & { status: jest.Mock; json: jest.Mock };
+};
+
+const statusOf = (res: { status: jest.Mock }) => res.status.mock.calls[0]?.[0] ?? 200;
+const bodyOf = (res: { json: jest.Mock }) => res.json.mock.calls[0]?.[0];
 
 describe('CapitalActivityController', () => {
   let controller: CapitalActivityController;
-  let mockRequest: Partial<Request>;
-  let mockResponse: Partial<Response>;
-  let mockJson: jest.Mock;
-  let mockStatus: jest.Mock;
 
   beforeEach(() => {
     controller = new CapitalActivityController();
-    mockJson = jest.fn();
-    mockStatus = jest.fn().mockReturnValue({ json: mockJson });
-    
-    mockRequest = {
-      body: {},
-      params: {},
-      query: {},
-      user: { id: 1 },
-    };
-
-    mockResponse = {
-      json: mockJson,
-      status: mockStatus,
-    };
-
-    // Setup default mocks
-    MockedFund.findByPk.mockResolvedValue({
-      id: 1,
-      name: 'Test Fund',
-      status: 'active',
-    });
-
-    MockedCommitment.findAll.mockResolvedValue([
-      {
-        id: 1,
-        fundId: 1,
-        investorEntityId: 1,
-        commitmentAmount: '500000.00',
-        capitalCalled: '200000.00',
-        capitalUncalled: '300000.00',
-      },
-    ]);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
   });
 
   afterEach(() => {
-    jest.clearAllMocks();
+    jest.restoreAllMocks();
+  });
+
+  describe('getCapitalActivities', () => {
+    it('returns paginated activities for a fund', async () => {
+      MockedCapitalActivity.findAndCountAll.mockResolvedValue({ rows: [activityRecord()], count: 21 });
+      const res = makeRes();
+
+      await controller.getCapitalActivities(
+        makeReq({ params: { fundId: '1' }, query: { eventType: 'capital_call', status: 'approved', page: '2', limit: '10' } }),
+        res
+      );
+
+      expect(MockedCapitalActivity.findAndCountAll).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { fundId: 1, eventType: 'capital_call', status: 'approved' },
+          limit: 10,
+          offset: 10,
+          order: [['eventDate', 'DESC']],
+        })
+      );
+      expect(bodyOf(res).pagination).toEqual({ total: 21, page: 2, limit: 10, totalPages: 3 });
+    });
+
+    it('lists every fund when no fundId is given', async () => {
+      MockedCapitalActivity.findAndCountAll.mockResolvedValue({ rows: [], count: 0 });
+      await controller.getCapitalActivities(makeReq(), makeRes());
+      expect(MockedCapitalActivity.findAndCountAll.mock.calls[0][0].where).toEqual({});
+    });
+
+    it('rejects an invalid fund id with 400', async () => {
+      const res = makeRes();
+      await controller.getCapitalActivities(makeReq({ query: { fundId: 'abc' } }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(MockedCapitalActivity.findAndCountAll).not.toHaveBeenCalled();
+    });
+
+    it('returns 500 when the query fails', async () => {
+      MockedCapitalActivity.findAndCountAll.mockRejectedValue(new Error('Database connection failed'));
+      const res = makeRes();
+      await controller.getCapitalActivities(makeReq(), res);
+      expect(statusOf(res)).toBe(500);
+    });
+  });
+
+  describe('getCapitalActivity', () => {
+    it('returns a capital call with its capital allocations', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord());
+      MockedCapitalAllocation.findAll.mockResolvedValue([{ id: 11 }]);
+      const res = makeRes();
+
+      await controller.getCapitalActivity(makeReq({ params: { id: '1' } }), res);
+
+      expect(MockedCapitalAllocation.findAll.mock.calls[0][0].where).toEqual({ capitalActivityId: 1 });
+      expect(MockedDistributionAllocation.findAll).not.toHaveBeenCalled();
+      expect(bodyOf(res).allocations).toEqual([{ id: 11 }]);
+    });
+
+    it('returns a distribution with its distribution allocations', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord({ eventType: 'distribution' }));
+      MockedDistributionAllocation.findAll.mockResolvedValue([{ id: 21 }]);
+      const res = makeRes();
+      await controller.getCapitalActivity(makeReq({ params: { id: '1' } }), res);
+      expect(bodyOf(res).allocations).toEqual([{ id: 21 }]);
+    });
+
+    it('returns 404 for a non-numeric or missing id', async () => {
+      const res = makeRes();
+      await controller.getCapitalActivity(makeReq({ params: { id: 'abc' } }), res);
+      expect(statusOf(res)).toBe(404);
+      expect(MockedCapitalActivity.findByPk).not.toHaveBeenCalled();
+
+      MockedCapitalActivity.findByPk.mockResolvedValue(null);
+      const res2 = makeRes();
+      await controller.getCapitalActivity(makeReq({ params: { id: '99' } }), res2);
+      expect(statusOf(res2)).toBe(404);
+    });
   });
 
   describe('createCapitalCall', () => {
-    it('should create capital call successfully', async () => {
-      const mockCapitalCall = {
-        id: 1,
-        fundId: 1,
-        activityType: 'capital_call',
-        totalAmount: '100000.00',
-        status: 'draft',
-      };
+    it('delegates to CapitalCallService with the creating user', async () => {
+      capitalCallService.createCapitalCall.mockResolvedValue({ capitalActivity: { id: 1 }, allocations: [] });
+      const res = makeRes();
+      const body = { fundId: 1, totalAmount: '5000000', dueDate: '2026-03-15', allocationMethod: 'pro_rata' };
 
-      MockedCapitalActivity.create.mockResolvedValue(mockCapitalCall);
-      
-      mockRequest.body = {
-        fundId: 1,
-        activityType: 'capital_call',
-        totalAmount: '100000',
-        callDate: '2024-01-01',
-        dueDate: '2024-01-15',
-        purpose: 'Investment funding',
-      };
+      await controller.createCapitalCall(makeReq({ body }), res);
 
-      await controller.createCapitalCall(mockRequest as Request, mockResponse as Response);
+      expect(capitalCallService.createCapitalCall).toHaveBeenCalledWith({ ...body, createdBy: 7 });
+      expect(statusOf(res)).toBe(201);
+    });
 
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: mockCapitalCall,
-        })
+    it('requires an authenticated user', async () => {
+      const res = makeRes();
+      await controller.createCapitalCall(makeReq({ user: undefined }), res);
+      expect(statusOf(res)).toBe(401);
+      expect(capitalCallService.createCapitalCall).not.toHaveBeenCalled();
+    });
+
+    it('maps an AppError to its status code', async () => {
+      capitalCallService.createCapitalCall.mockRejectedValue(new AppError('No eligible commitments', 400));
+      const res = makeRes();
+      await controller.createCapitalCall(makeReq({ body: { fundId: 1 } }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(bodyOf(res)).toEqual({ success: false, error: 'No eligible commitments' });
+    });
+
+    it('maps a "not found" error to 404', async () => {
+      capitalCallService.createCapitalCall.mockRejectedValue(new Error('Fund not found'));
+      const res = makeRes();
+      await controller.createCapitalCall(makeReq({ body: { fundId: 999 } }), res);
+      expect(statusOf(res)).toBe(404);
+    });
+
+    it('maps a duplicate event number to 409', async () => {
+      capitalCallService.createCapitalCall.mockRejectedValue(
+        Object.assign(new Error('duplicate'), { name: 'SequelizeUniqueConstraintError' })
       );
-    });
-
-    it('should return 400 for missing required fields', async () => {
-      mockRequest.body = {
-        fundId: 1,
-        // Missing required fields
-      };
-
-      await controller.createCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Missing required fields: activityType, totalAmount, callDate, dueDate',
-      });
-    });
-
-    it('should return 404 for non-existent fund', async () => {
-      MockedFund.findByPk.mockResolvedValue(null);
-      
-      mockRequest.body = {
-        fundId: 999,
-        activityType: 'capital_call',
-        totalAmount: '100000',
-        callDate: '2024-01-01',
-        dueDate: '2024-01-15',
-      };
-
-      await controller.createCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Fund with ID 999 not found',
-      });
-    });
-
-    it('should return 400 for invalid amount', async () => {
-      mockRequest.body = {
-        fundId: 1,
-        activityType: 'capital_call',
-        totalAmount: '0',
-        callDate: '2024-01-01',
-        dueDate: '2024-01-15',
-      };
-
-      await controller.createCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Total amount must be greater than 0',
-      });
+      const res = makeRes();
+      await controller.createCapitalCall(makeReq({ body: { fundId: 1 } }), res);
+      expect(statusOf(res)).toBe(409);
     });
   });
 
   describe('createDistribution', () => {
-    it('should create distribution successfully', async () => {
-      const mockDistribution = {
-        id: 1,
-        fundId: 1,
-        activityType: 'distribution',
-        totalAmount: '50000.00',
-        status: 'draft',
-      };
-
-      MockedCapitalActivity.create.mockResolvedValue(mockDistribution);
-      
-      mockRequest.body = {
-        fundId: 1,
-        activityType: 'distribution',
-        totalAmount: '50000',
-        distributionDate: '2024-01-01',
-        distributionType: 'return_of_capital',
-      };
-
-      await controller.createDistribution(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: mockDistribution,
-        })
-      );
-    });
-
-    it('should return 400 for invalid distribution type', async () => {
-      mockRequest.body = {
-        fundId: 1,
-        activityType: 'distribution',
-        totalAmount: '50000',
-        distributionDate: '2024-01-01',
-        distributionType: 'invalid_type',
-      };
-
-      await controller.createDistribution(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Invalid distribution type. Must be one of: return_of_capital, capital_gains, preferred_return, carried_interest',
-      });
+    it('delegates to DistributionService with the creating user', async () => {
+      distributionService.createDistribution.mockResolvedValue({ capitalActivity: { id: 2 } });
+      const res = makeRes();
+      await controller.createDistribution(makeReq({ body: { fundId: 1, totalAmount: '1000000' } }), res);
+      expect(distributionService.createDistribution).toHaveBeenCalledWith({ fundId: 1, totalAmount: '1000000', createdBy: 7 });
+      expect(statusOf(res)).toBe(201);
     });
   });
 
-  describe('getCapitalActivities', () => {
-    it('should return paginated capital activities', async () => {
-      const mockActivities = [
-        {
-          id: 1,
-          fundId: 1,
-          activityType: 'capital_call',
-          totalAmount: '100000.00',
-          status: 'completed',
-        },
-        {
-          id: 2,
-          fundId: 1,
-          activityType: 'distribution',
-          totalAmount: '50000.00',
-          status: 'completed',
-        },
-      ];
-
-      MockedCapitalActivity.findAndCountAll.mockResolvedValue({
-        rows: mockActivities,
-        count: 2,
-      });
-
-      mockRequest.params = { fundId: '1' };
-      mockRequest.query = { page: '1', limit: '10' };
-
-      await controller.getCapitalActivities(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith({
-        success: true,
-        data: {
-          activities: mockActivities,
-          pagination: {
-            page: 1,
-            limit: 10,
-            total: 2,
-            pages: 1,
-          },
-        },
-      });
+  describe('approveCapitalActivity', () => {
+    it('approves a capital call through CapitalCallService', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord());
+      const res = makeRes();
+      await controller.approveCapitalActivity(makeReq({ params: { id: '1' } }), res);
+      expect(capitalCallService.approveCapitalCall).toHaveBeenCalledWith(1, 7);
+      expect(bodyOf(res)).toEqual({ message: 'Capital activity approved successfully' });
     });
 
-    it('should filter activities by type', async () => {
-      const mockActivities = [
-        {
-          id: 1,
-          fundId: 1,
-          activityType: 'capital_call',
-          totalAmount: '100000.00',
-          status: 'completed',
-        },
-      ];
-
-      MockedCapitalActivity.findAndCountAll.mockResolvedValue({
-        rows: mockActivities,
-        count: 1,
-      });
-
-      mockRequest.params = { fundId: '1' };
-      mockRequest.query = { activityType: 'capital_call' };
-
-      await controller.getCapitalActivities(mockRequest as Request, mockResponse as Response);
-
-      expect(MockedCapitalActivity.findAndCountAll).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            fundId: 1,
-            activityType: 'capital_call',
-          }),
-        })
-      );
-    });
-  });
-
-  describe('updateCapitalActivityStatus', () => {
-    it('should update activity status successfully', async () => {
-      const mockActivity = {
-        id: 1,
-        status: 'draft',
-        update: jest.fn().mockResolvedValue({
-          id: 1,
-          status: 'approved',
-        }),
-      };
-
-      MockedCapitalActivity.findByPk.mockResolvedValue(mockActivity);
-      
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { status: 'approved' };
-
-      await controller.updateCapitalActivityStatus(mockRequest as Request, mockResponse as Response);
-
-      expect(mockActivity.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'approved',
-        })
-      );
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          message: 'Capital activity status updated successfully',
-        })
-      );
+    it('approves a distribution through DistributionService', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord({ eventType: 'distribution' }));
+      await controller.approveCapitalActivity(makeReq({ params: { id: '1' } }), makeRes());
+      expect(distributionService.approveDistribution).toHaveBeenCalledWith(1, 7);
     });
 
-    it('should return 404 for non-existent activity', async () => {
+    it('rejects other activity types with 400', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord({ eventType: 'equalization' }));
+      const res = makeRes();
+      await controller.approveCapitalActivity(makeReq({ params: { id: '1' } }), res);
+      expect(statusOf(res)).toBe(400);
+    });
+
+    it('returns 404 for a missing activity', async () => {
       MockedCapitalActivity.findByPk.mockResolvedValue(null);
-      
-      mockRequest.params = { id: '999' };
-      mockRequest.body = { status: 'approved' };
-
-      await controller.updateCapitalActivityStatus(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Capital activity with ID 999 not found',
-      });
-    });
-
-    it('should return 400 for invalid status', async () => {
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { status: 'invalid_status' };
-
-      await controller.updateCapitalActivityStatus(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Invalid status. Must be one of: draft, approved, executed, completed, cancelled',
-      });
+      const res = makeRes();
+      await controller.approveCapitalActivity(makeReq({ params: { id: '1' } }), res);
+      expect(statusOf(res)).toBe(404);
     });
   });
 
-  describe('processCapitalCall', () => {
-    it('should process capital call successfully', async () => {
-      const mockActivity = {
-        id: 1,
-        fundId: 1,
-        activityType: 'capital_call',
-        status: 'approved',
-        totalAmount: '100000.00',
-      };
-
-      const mockProcessResult = {
-        success: true,
-        totalCalled: new Decimal('100000'),
-        allocations: [
-          {
-            investorId: 1,
-            amount: new Decimal('50000'),
-            percentage: new Decimal('50'),
-          },
-        ],
-      };
-
-      MockedCapitalActivity.findByPk.mockResolvedValue(mockActivity);
-      MockedCapitalCallService.prototype.processCapitalCall = jest.fn().mockResolvedValue(mockProcessResult);
-      
-      mockRequest.params = { id: '1' };
-
-      await controller.processCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            totalCalled: '100000',
-            allocations: expect.any(Array),
-          }),
-        })
+  describe('payments', () => {
+    it('records a capital call payment', async () => {
+      MockedCapitalAllocation.findByPk.mockResolvedValue({ id: 5 });
+      const res = makeRes();
+      await controller.updateCapitalAllocationPayment(
+        makeReq({ params: { allocationId: '5' }, body: { paidAmount: '250000', paidDate: '2026-03-10', notes: 'wire' } }),
+        res
       );
+      expect(capitalCallService.recordCapitalCallPayment).toHaveBeenCalledWith(5, '250000', new Date('2026-03-10'), 'wire', 7);
+      expect(statusOf(res)).toBe(200);
     });
 
-    it('should return 400 for activity not in approved status', async () => {
-      const mockActivity = {
-        id: 1,
-        status: 'draft',
-      };
-
-      MockedCapitalActivity.findByPk.mockResolvedValue(mockActivity);
-      
-      mockRequest.params = { id: '1' };
-
-      await controller.processCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Only approved capital calls can be processed',
-      });
+    it('returns 404 for an unknown capital allocation', async () => {
+      MockedCapitalAllocation.findByPk.mockResolvedValue(null);
+      const res = makeRes();
+      await controller.updateCapitalAllocationPayment(makeReq({ params: { allocationId: '5' } }), res);
+      expect(statusOf(res)).toBe(404);
+      expect(capitalCallService.recordCapitalCallPayment).not.toHaveBeenCalled();
     });
-  });
 
-  describe('Error Handling', () => {
-    it('should handle service errors gracefully', async () => {
-      MockedCapitalActivity.create.mockRejectedValue(new Error('Database error'));
-      
-      mockRequest.body = {
-        fundId: 1,
-        activityType: 'capital_call',
-        totalAmount: '100000',
-        callDate: '2024-01-01',
-        dueDate: '2024-01-15',
-      };
+    it('processes distribution payments', async () => {
+      const res = makeRes();
+      await controller.processDistributionPayments(makeReq({ params: { id: '3' }, body: { paymentDate: '2026-04-01' } }), res);
+      expect(distributionService.processDistributionPayments).toHaveBeenCalledWith(3, new Date('2026-04-01'));
+      expect(bodyOf(res)).toEqual({ message: 'Distribution payments processed successfully' });
+    });
 
-      await controller.createCapitalCall(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(500);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          error: 'Internal server error',
-          details: 'Database error',
-        })
+    it('updates a distribution allocation payment', async () => {
+      MockedDistributionAllocation.findByPk.mockResolvedValue({ id: 8 });
+      await controller.updateDistributionAllocationPayment(
+        makeReq({ params: { allocationId: '8' }, body: { paymentDate: '2026-04-01' } }),
+        makeRes()
       );
+      expect(allocationService.updateDistributionAllocationPayment).toHaveBeenCalledWith(8, new Date('2026-04-01'), undefined);
     });
   });
-});
 
-describe('CapitalCallService', () => {
-  let service: CapitalCallService;
-
-  beforeEach(() => {
-    service = new CapitalCallService();
-  });
-
-  describe('processCapitalCall', () => {
-    it('should calculate call allocations correctly', async () => {
-      const mockCommitments = [
-        {
-          id: 1,
-          investorEntityId: 1,
-          commitmentAmount: '500000.00',
-          capitalCalled: '200000.00',
-          capitalUncalled: '300000.00',
-        },
-        {
-          id: 2,
-          investorEntityId: 2,
-          commitmentAmount: '300000.00',
-          capitalCalled: '120000.00',
-          capitalUncalled: '180000.00',
-        },
-      ];
-
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-
-      const result = await service.processCapitalCall(1, new Decimal('160000'));
-
-      expect(result.success).toBe(true);
-      expect(result.totalCalled.toString()).toBe('160000');
-      expect(result.allocations).toHaveLength(2);
-      
-      // First investor should get 100000 (62.5% of total)
-      expect(result.allocations[0].amount.toString()).toBe('100000');
-      
-      // Second investor should get 60000 (37.5% of total)
-      expect(result.allocations[1].amount.toString()).toBe('60000');
+  describe('summaries and notifications', () => {
+    it('returns the capital call summary', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord());
+      capitalCallService.getCapitalCallSummary.mockResolvedValue({ totalCalled: '5000000.00' });
+      const res = makeRes();
+      await controller.getCapitalCallSummary(makeReq({ params: { id: '1' } }), res);
+      expect(bodyOf(res)).toEqual({ totalCalled: '5000000.00' });
     });
 
-    it('should handle insufficient uncalled capital', async () => {
-      const mockCommitments = [
-        {
-          id: 1,
-          investorEntityId: 1,
-          commitmentAmount: '100000.00',
-          capitalCalled: '80000.00',
-          capitalUncalled: '20000.00',
-        },
-      ];
-
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-
-      await expect(service.processCapitalCall(1, new Decimal('50000')))
-        .rejects.toThrow('Insufficient uncalled capital available');
-    });
-
-    it('should validate pro-rata allocation calculations', async () => {
-      const mockCommitments = [
-        {
-          id: 1,
-          investorEntityId: 1,
-          commitmentAmount: '600000.00',
-          capitalCalled: '0.00',
-          capitalUncalled: '600000.00',
-        },
-        {
-          id: 2,
-          investorEntityId: 2,
-          commitmentAmount: '400000.00',
-          capitalCalled: '0.00',
-          capitalUncalled: '400000.00',
-        },
-      ];
-
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-
-      const result = await service.processCapitalCall(1, new Decimal('500000'));
-
-      // Verify pro-rata allocation: 60% to first investor, 40% to second
-      expect(result.allocations[0].amount.toString()).toBe('300000');
-      expect(result.allocations[1].amount.toString()).toBe('200000');
-      expect(result.allocations[0].percentage.toString()).toBe('60');
-      expect(result.allocations[1].percentage.toString()).toBe('40');
+    it('sends a capital call reminder', async () => {
+      MockedCapitalAllocation.findByPk.mockResolvedValue({ id: 5 });
+      const res = makeRes();
+      await controller.sendCapitalCallReminder(makeReq({ params: { allocationId: '5' } }), res);
+      expect(notificationService.sendCapitalCallReminder).toHaveBeenCalledWith(5);
+      expect(bodyOf(res)).toEqual({ message: 'Reminder sent successfully' });
     });
   });
-});
 
-describe('DistributionService', () => {
-  let service: DistributionService;
+  describe('cancelCapitalActivity', () => {
+    it('cancels the activity and its capital allocations', async () => {
+      const activity = activityRecord();
+      MockedCapitalActivity.findByPk.mockResolvedValue(activity);
+      const res = makeRes();
 
-  beforeEach(() => {
-    service = new DistributionService();
-  });
+      await controller.cancelCapitalActivity(makeReq({ params: { id: '1' }, body: { reason: 'Deal fell through' } }), res);
 
-  describe('processDistribution', () => {
-    it('should calculate distribution allocations correctly', async () => {
-      const mockCommitments = [
-        {
-          id: 1,
-          investorEntityId: 1,
-          commitmentAmount: '500000.00',
-          capitalCalled: '500000.00',
-          ownershipPercentage: '62.5',
-        },
-        {
-          id: 2,
-          investorEntityId: 2,
-          commitmentAmount: '300000.00',
-          capitalCalled: '300000.00',
-          ownershipPercentage: '37.5',
-        },
-      ];
-
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-
-      const result = await service.processDistribution(
-        1,
-        new Decimal('80000'),
-        'return_of_capital'
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.totalDistributed.toString()).toBe('80000');
-      expect(result.allocations).toHaveLength(2);
-      
-      // First investor should get 50000 (62.5% of total)
-      expect(result.allocations[0].amount.toString()).toBe('50000');
-      
-      // Second investor should get 30000 (37.5% of total)
-      expect(result.allocations[1].amount.toString()).toBe('30000');
+      expect(activity.update).toHaveBeenCalledWith({ status: 'cancelled', notes: 'Deal fell through' });
+      expect(MockedCapitalAllocation.update).toHaveBeenCalledWith({ status: 'cancelled' }, { where: { capitalActivityId: 1 } });
+      expect(bodyOf(res)).toEqual({ message: 'Capital activity cancelled successfully' });
     });
 
-    it('should handle different distribution types', async () => {
-      const distributionTypes = [
-        'return_of_capital',
-        'capital_gains',
-        'preferred_return',
-        'carried_interest',
-      ];
+    it('refuses to cancel a completed activity', async () => {
+      const activity = activityRecord({ status: 'completed' });
+      MockedCapitalActivity.findByPk.mockResolvedValue(activity);
+      const res = makeRes();
+      await controller.cancelCapitalActivity(makeReq({ params: { id: '1' } }), res);
+      expect(statusOf(res)).toBe(400);
+      expect(activity.update).not.toHaveBeenCalled();
+    });
+  });
 
-      for (const type of distributionTypes) {
-        const result = await service.processDistribution(
-          1,
-          new Decimal('100000'),
-          type
-        );
+  describe('updateCapitalActivity', () => {
+    it('updates a draft activity', async () => {
+      const activity = activityRecord();
+      MockedCapitalActivity.findByPk.mockResolvedValue(activity);
+      const res = makeRes();
+      await controller.updateCapitalActivity(makeReq({ params: { id: '1' }, body: { description: 'Q1 call' } }), res);
+      expect(activity.update).toHaveBeenCalledWith({ description: 'Q1 call' });
+      expect(bodyOf(res)).toBe(activity);
+    });
 
-        expect(result.distributionType).toBe(type);
-        expect(result.success).toBe(true);
-      }
+    it('refuses to update a completed activity', async () => {
+      MockedCapitalActivity.findByPk.mockResolvedValue(activityRecord({ status: 'completed' }));
+      const res = makeRes();
+      await controller.updateCapitalActivity(makeReq({ params: { id: '1' }, body: { status: 'draft' } }), res);
+      expect(statusOf(res)).toBe(400);
     });
   });
 });

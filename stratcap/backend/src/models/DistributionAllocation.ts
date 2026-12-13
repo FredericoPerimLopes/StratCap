@@ -207,7 +207,7 @@ DistributionAllocation.init(
       },
     },
     percentageOfTotal: {
-      type: DataTypes.DECIMAL(8, 6),
+      type: DataTypes.DECIMAL(10, 6),
       allowNull: false,
       get() {
         const value = this.getDataValue('percentageOfTotal');

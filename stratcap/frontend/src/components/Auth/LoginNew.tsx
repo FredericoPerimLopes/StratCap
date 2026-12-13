@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate, Link, Navigate } from 'react-router-dom';
 import {
@@ -26,10 +26,9 @@ import {
 import { useFormik } from 'formik';
 import * as yup from 'yup';
 
-import { RootState } from '../../store/store';
-import { setCredentials } from '../../store/slices/authSlice';
+import { RootState, AppDispatch } from '../../store/store';
+import { clearError, login, setCredentials } from '../../store/slices/authSlice';
 
-// Simplified validation for testing - just require non-empty fields
 const validationSchema = yup.object({
   email: yup
     .string()
@@ -40,9 +39,9 @@ const validationSchema = yup.object({
 });
 
 const LoginNew: React.FC = () => {
-  const dispatch = useDispatch();
+  const dispatch = useDispatch<AppDispatch>();
   const navigate = useNavigate();
-  const { isLoading, error, user } = useSelector((state: RootState) => state.auth);
+  const { isLoading, error, isAuthenticated } = useSelector((state: RootState) => state.auth);
   
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -55,49 +54,30 @@ const LoginNew: React.FC = () => {
     validationSchema: validationSchema,
     onSubmit: async (values) => {
       try {
-        // TESTING BYPASS: Skip actual API call and set mock user data
-        const mockUser = {
-          id: 1,
-          email: values.email,
-          firstName: 'Test',
-          lastName: 'User',
-          role: 'admin' as const,
-          isActive: true,
-          mfaEnabled: false,
-          lastLogin: new Date().toISOString(),
-        };
-
-        const mockTokens = {
-          token: 'mock-jwt-token-for-testing',
-          refreshToken: 'mock-refresh-token-for-testing'
-        };
-
-        // Store tokens in localStorage for consistency
-        localStorage.setItem('token', mockTokens.token);
-        localStorage.setItem('refreshToken', mockTokens.refreshToken);
-
-        // Set credentials directly in Redux store
-        dispatch(setCredentials({
-          user: mockUser,
-          token: mockTokens.token,
-          refreshToken: mockTokens.refreshToken
-        }));
-
-        // Navigate to dashboard
-        navigate('/dashboard');
-      } catch (error) {
-        console.error('Login bypass error:', error);
+        const { user: signedInUser, token, refreshToken } = await dispatch(
+          login({ email: values.email, password: values.password })
+        ).unwrap();
+        localStorage.setItem('token', token);
+        localStorage.setItem('refreshToken', refreshToken);
+        dispatch(setCredentials({ user: signedInUser, token, refreshToken }));
+        navigate('/', { replace: true });
+      } catch {
+        // The rejected login stores the API's message in auth.error, shown in the Alert below.
       }
     },
   });
+
+  useEffect(() => {
+    dispatch(clearError());
+  }, [dispatch]);
 
   const handleTogglePasswordVisibility = () => {
     setShowPassword(!showPassword);
   };
 
-  // Redirect if already logged in
-  if (user) {
-    return <Navigate to="/dashboard" replace />;
+  // Redirect if already logged in (same check ProtectedRoute uses, so the two can't bounce)
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
   }
 
   return (
@@ -219,21 +199,6 @@ const LoginNew: React.FC = () => {
                     Sign in to your account
                   </Typography>
                   
-                  {/* Testing Mode Indicator */}
-                  <Box
-                    sx={{
-                      mt: 2,
-                      p: 1,
-                      backgroundColor: 'warning.light',
-                      borderRadius: 1,
-                      border: '1px solid',
-                      borderColor: 'warning.main'
-                    }}
-                  >
-                    <Typography variant="body2" sx={{ fontWeight: 500, color: 'warning.dark' }}>
-                      🧪 TESTING MODE: Any email/password will work
-                    </Typography>
-                  </Box>
                 </Box>
 
                 {/* Error Alert */}
@@ -371,7 +336,7 @@ const LoginNew: React.FC = () => {
                 {/* Footer */}
                 <Box sx={{ textAlign: 'center' }}>
                   <Typography variant="body2" color="text.secondary">
-                    Don't have an account?{' '}
+                    Don&apos;t have an account?{' '}
                     <Link
                       to="/auth/register"
                       style={{

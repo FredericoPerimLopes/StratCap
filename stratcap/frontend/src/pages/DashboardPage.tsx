@@ -123,7 +123,7 @@ const DashboardPage: React.FC = () => {
           Welcome back, {user?.firstName}!
         </h1>
         <p className="mt-1 text-gray-600">
-          Here's an overview of your fund administration platform.
+          Here&apos;s an overview of your fund administration platform.
         </p>
       </div>
 

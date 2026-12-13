@@ -178,7 +178,7 @@ InvestorTransfer.init(
       },
     },
     transferPercentage: {
-      type: DataTypes.DECIMAL(5, 4),
+      type: DataTypes.DECIMAL(7, 4),
       allowNull: true,
       get() {
         const value = this.getDataValue('transferPercentage');

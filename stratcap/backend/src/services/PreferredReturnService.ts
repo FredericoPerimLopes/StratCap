@@ -1,5 +1,18 @@
 import { Decimal } from 'decimal.js';
 
+/**
+ * Normalize a rate that may be given either as a decimal fraction (0.08) or as a
+ * percentage (8). Values <= 1 are already fractions; values > 1 are percentages.
+ */
+export function toDecimalRate(val: Decimal.Value | null | undefined): Decimal {
+  if (val === null || val === undefined || val === '') return new Decimal(0);
+  const d = new Decimal(val);
+  if (!d.isFinite()) return new Decimal(0);
+  return d.gt(1) ? d.div(100) : d;
+}
+
+export type PreferredReturnCompounding = 'simple' | 'compound';
+
 interface PreferredReturnCalculation {
   accruedAmount: Decimal;
   amountToDistribute: Decimal;
@@ -27,21 +40,23 @@ class PreferredReturnService {
     annualRate: Decimal,
     daysSinceContribution: number,
     previousPreferredPaid: Decimal,
-    availableAmount: Decimal
+    availableAmount: Decimal,
+    compounding: PreferredReturnCompounding = 'simple'
   ): Promise<PreferredReturnCalculation> {
     try {
       // Calculate total accrued preferred return
       const accruedAmount = this.calculateAccruedPreferredReturn(
         capitalBase,
         annualRate,
-        daysSinceContribution
+        daysSinceContribution,
+        compounding
       );
 
-      // Subtract previously paid preferred return
-      const unpaidAccrual = accruedAmount.minus(previousPreferredPaid);
+      // Subtract previously paid preferred return (never negative)
+      const unpaidAccrual = Decimal.max(0, accruedAmount.minus(previousPreferredPaid));
 
       // Determine amount to distribute (limited by available amount)
-      const amountToDistribute = Decimal.min(unpaidAccrual, availableAmount);
+      const amountToDistribute = Decimal.max(0, Decimal.min(unpaidAccrual, availableAmount));
 
       // Calculate remaining accrual after distribution
       const remainingAccrual = unpaidAccrual.minus(amountToDistribute);
@@ -53,17 +68,20 @@ class PreferredReturnService {
           daysSinceContribution,
           previousPreferredPaid: previousPreferredPaid.toString(),
           availableAmount: availableAmount.toString(),
+          compounding,
         },
         calculations: {
-          dailyRate: annualRate.div(this.DAYS_PER_YEAR).toString(),
+          dailyRate: toDecimalRate(annualRate).div(this.DAYS_PER_YEAR).toString(),
           totalAccrued: accruedAmount.toString(),
           unpaidAccrual: unpaidAccrual.toString(),
           amountToDistribute: amountToDistribute.toString(),
           remainingAccrual: remainingAccrual.toString(),
         },
         formulas: {
-          dailyRate: 'annualRate / 365',
-          accruedAmount: 'capitalBase * dailyRate * daysSinceContribution',
+          dailyRate: 'toDecimalRate(annualRate) / 365',
+          accruedAmount: compounding === 'compound'
+            ? 'capitalBase * ((1 + annualRate) ^ (daysSinceContribution / 365) - 1)'
+            : 'capitalBase * dailyRate * daysSinceContribution',
           unpaidAccrual: 'accruedAmount - previousPreferredPaid',
           amountToDistribute: 'min(unpaidAccrual, availableAmount)',
         },
@@ -83,13 +101,21 @@ class PreferredReturnService {
   /**
    * Calculate accrued preferred return for a period
    */
-  private calculateAccruedPreferredReturn(
+  calculateAccruedPreferredReturn(
     capitalBase: Decimal,
     annualRate: Decimal,
-    days: number
+    days: number,
+    compounding: PreferredReturnCompounding = 'simple'
   ): Decimal {
-    const dailyRate = annualRate.div(this.DAYS_PER_YEAR);
-    return capitalBase.mul(dailyRate).mul(days).div(100);
+    const rate = toDecimalRate(annualRate);
+    const safeDays = Number.isFinite(days) && days > 0 ? days : 0;
+    if (compounding === 'compound') {
+      // Annual compounding on actual days: base * ((1 + r)^(days/365) - 1)
+      const years = new Decimal(safeDays).div(this.DAYS_PER_YEAR);
+      return capitalBase.mul(rate.plus(1).pow(years).minus(1));
+    }
+    const dailyRate = rate.div(this.DAYS_PER_YEAR);
+    return capitalBase.mul(dailyRate).mul(safeDays);
   }
 
   /**
@@ -175,7 +201,7 @@ class PreferredReturnService {
         break;
     }
 
-    const ratePerPeriod = annualRate.div(100).div(periodsPerYear);
+    const ratePerPeriod = toDecimalRate(annualRate).div(periodsPerYear);
     const totalPeriods = years.mul(periodsPerYear);
 
     // A = P(1 + r/n)^(nt)
@@ -345,10 +371,11 @@ class PreferredReturnService {
         break;
     }
 
-    const ratePerPeriod = nominalRate.div(100).div(periodsPerYear);
-    const effectiveRate = ratePerPeriod.plus(1).pow(periodsPerYear).minus(1).mul(100);
+    const ratePerPeriod = toDecimalRate(nominalRate).div(periodsPerYear);
+    const effectiveDecimal = ratePerPeriod.plus(1).pow(periodsPerYear).minus(1);
 
-    return effectiveRate;
+    // Return in the same convention as the input (percentage in, percentage out)
+    return new Decimal(nominalRate).gt(1) ? effectiveDecimal.mul(100) : effectiveDecimal;
   }
 
   /**

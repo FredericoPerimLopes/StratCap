@@ -219,6 +219,8 @@ class AllocationService {
 
     const paidAmountDecimal = new Decimal(paidAmount);
     const allocationAmountDecimal = new Decimal(allocation.allocationAmount);
+    // paidAmount is cumulative for the allocation; only the increment is newly called capital.
+    const previouslyPaid = new Decimal(allocation.paidAmount || 0);
 
     if (paidAmountDecimal.greaterThan(allocationAmountDecimal)) {
       throw new Error('Paid amount cannot exceed allocation amount');
@@ -240,7 +242,7 @@ class AllocationService {
     const commitment = await Commitment.findByPk(allocation.commitmentId);
     if (commitment) {
       const currentCapitalCalled = new Decimal(commitment.capitalCalled);
-      const newCapitalCalled = currentCapitalCalled.add(paidAmountDecimal);
+      const newCapitalCalled = currentCapitalCalled.add(paidAmountDecimal.minus(previouslyPaid));
       const commitmentAmount = new Decimal(commitment.commitmentAmount);
       const newUnfundedCommitment = commitmentAmount.sub(newCapitalCalled);
 

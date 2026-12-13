@@ -1,3 +1,9 @@
+import * as path from 'path';
+import * as os from 'os';
+import { Op } from 'sequelize';
+import DocumentModel from '../models/Document';
+import User from '../models/User';
+
 
 export interface Document {
   id: string;
@@ -126,7 +132,12 @@ class DocumentService {
 
   private readonly MAX_FILE_SIZE = 50 * 1024 * 1024; // 50MB
   private readonly STORAGE_PROVIDER = process.env.DOCUMENT_STORAGE_PROVIDER || 'local';
-  private readonly STORAGE_PATH = process.env.DOCUMENT_STORAGE_PATH || './uploads/documents';
+  // Never default into the source tree: an explicit DOCUMENT_STORAGE_PATH, else $UPLOAD_DIR/documents,
+  // else the OS temp directory.
+  private readonly STORAGE_PATH = process.env.DOCUMENT_STORAGE_PATH
+    || (process.env.UPLOAD_DIR
+      ? path.join(process.env.UPLOAD_DIR, 'documents')
+      : path.join(os.tmpdir(), 'stratcap-documents'));
 
   /**
    * Upload a new document
@@ -269,12 +280,14 @@ class DocumentService {
 
     // Store new version
     const newVersion = existingDocument.version + 1;
+    const newDocumentId = this.generateDocumentId();
     const versionedDocumentId = `${documentId}_v${newVersion}`;
     const storageInfo = await this.storeFile(versionedDocumentId, file, fileInfo);
 
     // Update document
     const updatedDocument: Document = {
       ...existingDocument,
+      id: newDocumentId,
       version: newVersion,
       size: fileInfo.size,
       uploadDate: new Date(),
@@ -323,16 +336,16 @@ class DocumentService {
       throw new Error('Document not found');
     }
 
-    if (!document.requiresApproval) {
+    if (!document.requiresApproval && document.status !== 'pending') {
       throw new Error('Document does not require approval');
     }
 
-    if (!document.approvalWorkflow) {
+    const workflow = document.approvalWorkflow ?? (await this.createApprovalWorkflow(document));
+    if (!workflow) {
       throw new Error('No approval workflow found');
     }
 
-    const currentStep = document.approvalWorkflow.currentStep;
-    const workflow = document.approvalWorkflow;
+    const currentStep = workflow.currentStep;
 
     // Update current step
     const stepIndex = workflow.steps.findIndex(s => s.stepNumber === currentStep);
@@ -567,22 +580,23 @@ class DocumentService {
     }
 
     const checksum = crypto.createHash('sha256').update(content).digest('hex');
-    const path = `${this.STORAGE_PATH}/${documentId}.${fileInfo.extension}`;
+    const safeExtension = String(fileInfo.extension || '').replace(/[^a-z0-9]/gi, '').slice(0, 10) || 'bin';
+    const filePath = path.join(this.STORAGE_PATH, `${documentId}.${safeExtension}`);
 
     // Store file based on provider
     switch (this.STORAGE_PROVIDER) {
       case 'local':
-        await this.storeFileLocally(path, content);
+        await this.storeFileLocally(filePath, content);
         break;
       case 'aws_s3':
-        await this.storeFileS3(path, content);
+        await this.storeFileS3(filePath, content);
         break;
       default:
         throw new Error(`Unsupported storage provider: ${this.STORAGE_PROVIDER}`);
     }
 
     return {
-      path,
+      path: filePath,
       checksum,
       metadata: {
         storageProvider: this.STORAGE_PROVIDER,
@@ -667,18 +681,23 @@ class DocumentService {
   /**
    * Check document access permissions
    */
-  private async checkDocumentAccess(document: Document, _userId: number): Promise<boolean> {
-    // In a real implementation, this would check user roles and permissions
-    // For now, return true for internal and public documents
-    return ['public', 'internal'].includes(document.accessLevel);
+  private async checkDocumentAccess(document: Document, userId: number): Promise<boolean> {
+    if (['public', 'internal'].includes(document.accessLevel) || document.uploadedBy === userId) {
+      return true;
+    }
+    const user = await User.findByPk(userId, { attributes: ['id', 'role'] });
+    return Boolean(user && (user.role === 'admin' || user.role === 'manager'));
   }
 
   /**
    * Check document delete permissions
    */
   private async checkDocumentDeletePermission(document: Document, userId: number): Promise<boolean> {
-    // Only allow deletion by uploader or admins
-    return document.uploadedBy === userId; // Simplified check
+    if (document.uploadedBy === userId) {
+      return true;
+    }
+    const user = await User.findByPk(userId, { attributes: ['id', 'role'] });
+    return Boolean(user && (user.role === 'admin' || user.role === 'manager'));
   }
 
   /**
@@ -742,26 +761,144 @@ class DocumentService {
     console.log(`Archiving file: ${storagePath}`);
   }
 
-  // Placeholder methods for database operations
+  private mapModelToDocument(row: DocumentModel): Document {
+    const rawMeta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<string, any>;
+    const {
+      type,
+      storageProvider,
+      storageMetadata,
+      checksum,
+      approvalWorkflow,
+      auditTrail,
+      extractedText,
+      extractedData,
+      contentAnalysis,
+      notes,
+      userMetadata,
+      uploadDate: storedUploadDate,
+      ...restMeta
+    } = rawMeta;
+
+    const uploadDate = row.createdAt
+      ? new Date(row.createdAt)
+      : storedUploadDate
+        ? new Date(storedUploadDate)
+        : new Date();
+    const ext = typeof type === 'string' && type
+      ? type
+      : (row.originalName || row.fileName || '').split('.').pop()?.toLowerCase() || '';
+
+    return {
+      id: row.id,
+      name: row.fileName,
+      originalName: row.originalName,
+      type: ext,
+      category: row.category,
+      size: Number(row.fileSize || 0),
+      mimeType: row.mimeType,
+      uploadDate,
+      uploadedBy: Number(row.uploadedBy),
+      entityType: row.entityType,
+      entityId: Number(row.entityId),
+      status: row.status,
+      version: Number(row.version || 1),
+      parentDocumentId: row.parentDocumentId || undefined,
+      storageProvider: storageProvider || 'local',
+      storagePath: row.storagePath || '',
+      storageMetadata: storageMetadata || undefined,
+      accessLevel: row.accessLevel,
+      checksum: checksum || '',
+      requiresApproval: Boolean(row.requiresApproval),
+      approvalWorkflow: approvalWorkflow || undefined,
+      auditTrail: Array.isArray(auditTrail) ? auditTrail : [],
+      extractedText: extractedText || undefined,
+      extractedData: extractedData || undefined,
+      contentAnalysis: contentAnalysis || undefined,
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      notes: notes || undefined,
+      metadata: userMetadata !== undefined ? userMetadata : restMeta,
+    };
+  }
+
+  // Postgres metadata persistence backed by the Document Sequelize model
   private async saveDocumentMetadata(document: Document): Promise<void> {
-    // Save to database
-    console.log(`Saving document metadata: ${document.id}`);
+    const steps = document.approvalWorkflow?.steps || [];
+    const lastDecidedStep = [...steps].reverse().find(s => s.approvedBy);
+    const rejectedStep = [...steps].reverse().find(s => s.status === 'rejected');
+
+    const packedMetadata: Record<string, any> = {
+      type: document.type,
+      storageProvider: document.storageProvider,
+      storageMetadata: document.storageMetadata,
+      checksum: document.checksum,
+      approvalWorkflow: document.approvalWorkflow,
+      auditTrail: document.auditTrail,
+      extractedText: document.extractedText,
+      extractedData: document.extractedData,
+      contentAnalysis: document.contentAnalysis,
+      notes: document.notes,
+      uploadDate: document.uploadDate instanceof Date ? document.uploadDate.toISOString() : document.uploadDate,
+      userMetadata: document.metadata || {},
+    };
+
+    const payload = {
+      fileName: document.name,
+      originalName: document.originalName,
+      category: document.category,
+      entityType: document.entityType,
+      entityId: document.entityId,
+      fileSize: document.size,
+      mimeType: document.mimeType,
+      storagePath: document.storagePath,
+      accessLevel: document.accessLevel,
+      uploadedBy: document.uploadedBy,
+      status: document.status,
+      version: document.version,
+      parentDocumentId: document.parentDocumentId,
+      requiresApproval: document.requiresApproval,
+      approvedBy: lastDecidedStep?.approvedBy,
+      approvedAt: lastDecidedStep?.approvedAt ? new Date(lastDecidedStep.approvedAt) : undefined,
+      rejectionReason: rejectedStep?.comments,
+      tags: document.tags || [],
+      metadata: packedMetadata,
+    };
+
+    const existing = await DocumentModel.findByPk(document.id);
+    if (existing) {
+      await existing.update(payload);
+    } else {
+      const created = await DocumentModel.create({
+        id: document.id,
+        ...payload,
+      });
+      if (created.version !== document.version) {
+        await created.update({ version: document.version });
+      }
+    }
   }
 
   private async loadDocumentMetadata(documentId: string): Promise<Document | null> {
-    // Load from database
-    console.log(`Loading document metadata: ${documentId}`);
-    return null; // Placeholder
+    const row = await DocumentModel.findByPk(documentId);
+    return row ? this.mapModelToDocument(row) : null;
   }
 
   private async getAllDocuments(): Promise<Document[]> {
-    // Load all documents from database
-    return []; // Placeholder
+    const rows = await DocumentModel.findAll({
+      order: [['createdAt', 'DESC']],
+    });
+    return rows.map(row => this.mapModelToDocument(row));
   }
 
-  private async getDocumentHistory(_documentId: string): Promise<Document[]> {
-    // Get all versions of a document
-    return []; // Placeholder
+  private async getDocumentHistory(documentId: string): Promise<Document[]> {
+    const target = await DocumentModel.findByPk(documentId);
+    const rootId = target?.parentDocumentId || documentId;
+    const rows = await DocumentModel.findAll({
+      where: {
+        [Op.or]: [{ id: rootId }, { parentDocumentId: rootId }],
+      },
+      order: [['version', 'DESC']],
+    });
+    return rows.map(row => this.mapModelToDocument(row));
   }
 }
 

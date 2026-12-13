@@ -2,64 +2,74 @@ import { Router } from 'express';
 import { GlobalEntityController } from '../controllers/globalEntityController';
 import { protect, authorize } from '../middleware/auth';
 
+// Roles come from User.role: admin | manager | analyst | viewer.
+const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
+const AUTHOR_ROLES = ['admin', 'manager', 'analyst'];
+
 const router = Router();
 const globalEntityController = new GlobalEntityController();
 
 // Apply authentication to all routes
 router.use(protect);
 
+// Entity directory
+router.get('/directory',
+  authorize(...READ_ROLES),
+  globalEntityController.getEntityDirectory
+);
+
 // Global metrics and analytics
 router.get('/metrics', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getGlobalMetrics
 );
 
 router.get('/analytics/cross-fund', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getCrossFundAnalytics
 );
 
 router.get('/relationship-map', 
-  authorize('fund_manager', 'analyst', 'admin') as any, 
+  authorize(...AUTHOR_ROLES), 
   globalEntityController.getRelationshipMap
 );
 
 // Entity search and discovery
 router.get('/search', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.searchEntities
 );
 
 router.get('/performance-comparison', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getPerformanceComparison
 );
 
 // Investor-centric views
 router.get('/investors/:investorId/summary', 
-  authorize('fund_manager', 'analyst', 'admin', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getInvestorSummary
 );
 
 router.get('/investors/:investorId/portfolio', 
-  authorize('fund_manager', 'analyst', 'admin', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getInvestorPortfolio
 );
 
 // Fund-centric views
 router.get('/funds/:fundId/summary', 
-  authorize('fund_manager', 'analyst', 'admin', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getFundSummary
 );
 
 router.get('/funds/:fundId/investor-base', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getFundInvestorBase
 );
 
 // Investment-centric views
 router.get('/investments/:investmentId/summary', 
-  authorize('fund_manager', 'analyst', 'admin', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   globalEntityController.getInvestmentSummary
 );
 

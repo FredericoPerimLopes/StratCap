@@ -3,8 +3,9 @@ import path from 'path';
 import fs from 'fs';
 import { config } from '../config/config';
 
-// Create logs directory if it doesn't exist
-const logsDir = path.join(__dirname, '../../', config.logging.dir);
+// Create logs directory if it doesn't exist. path.resolve keeps an absolute LOG_DIR as-is;
+// a relative one resolves against the backend root.
+const logsDir = path.resolve(__dirname, '../../', config.logging.dir);
 if (!fs.existsSync(logsDir)) {
   fs.mkdirSync(logsDir, { recursive: true });
 }

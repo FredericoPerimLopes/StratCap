@@ -6,6 +6,11 @@ import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import Fund from '../models/Fund';
 import Commitment from '../models/Commitment';
+import Investment from '../models/Investment';
+import { toDecimalRate } from './PreferredReturnService';
+import FeeOffsetService from './FeeOffsetService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { AppError } from '../middleware/errorHandler';
 
 interface ManagementFeeCalculationParams {
   fundId: number;
@@ -14,6 +19,19 @@ interface ManagementFeeCalculationParams {
   basisType?: 'nav' | 'commitments' | 'invested_capital';
   customBasisAmount?: string;
   isAccrual?: boolean;
+  /**
+   * Post-investment-period step-down. Default (undefined): applies automatically when the
+   * period starts after fund.investmentPeriodEnd and basisType is omitted or 'invested_capital'.
+   * true forces it after the investment period even with another explicit basisType; false disables it.
+   */
+  useStepDown?: boolean;
+}
+
+interface StepDownResolution {
+  applied: boolean;
+  basisType: 'nav' | 'commitments' | 'invested_capital';
+  feeRate: Decimal;
+  reason?: string;
 }
 
 interface ManagementFeeResult {
@@ -26,6 +44,52 @@ interface ManagementFeeResult {
 }
 
 class ManagementFeeService {
+  private feeOffsetService = new FeeOffsetService();
+  private generalLedgerService = new GeneralLedgerService();
+
+  /**
+   * Decide basis and rate for a period, applying the post-investment-period step-down:
+   * after fund.investmentPeriodEnd the fee is charged on invested capital, at
+   * fund.settings.postInvestmentFeeRate when configured.
+   */
+  resolveStepDown(fund: Fund, params: ManagementFeeCalculationParams): StepDownResolution {
+    const requestedBasis = params.basisType ?? 'nav';
+    const baseRate = toDecimalRate(fund.managementFeeRate);
+    const investmentPeriodEnd = fund.investmentPeriodEnd ? new Date(fund.investmentPeriodEnd) : null;
+    const afterInvestmentPeriod = Boolean(
+      investmentPeriodEnd && !isNaN(investmentPeriodEnd.getTime())
+      && new Date(params.periodStartDate).getTime() > investmentPeriodEnd.getTime()
+    );
+    // After the investment period the step-down applies unless explicitly disabled, when the
+    // caller left the basis to us, asked for invested capital (the step-down basis), or forced it.
+    const shouldStepDown = afterInvestmentPeriod
+      && params.useStepDown !== false
+      && (
+        params.basisType === undefined
+        || params.basisType === 'invested_capital'
+        || params.useStepDown === true
+      );
+
+    if (!shouldStepDown) {
+      return { applied: false, basisType: requestedBasis, feeRate: baseRate };
+    }
+
+    const settings = fund.settings || {};
+    const configuredRate = settings.postInvestmentFeeRate
+      ?? settings.managementFee?.postInvestmentFeeRate
+      ?? settings.feeStructure?.postInvestmentFeeRate;
+    const feeRate = configuredRate !== undefined && configuredRate !== null && configuredRate !== ''
+      ? toDecimalRate(configuredRate)
+      : baseRate;
+
+    return {
+      applied: true,
+      basisType: 'invested_capital',
+      feeRate,
+      reason: `Period starts after investment period end (${investmentPeriodEnd!.toISOString().split('T')[0]})`,
+    };
+  }
+
   /**
    * Calculate management fee for a given period
    */
@@ -34,7 +98,6 @@ class ManagementFeeService {
       fundId,
       periodStartDate,
       periodEndDate,
-      basisType = 'nav',
       customBasisAmount,
       isAccrual = false
     } = params;
@@ -42,16 +105,20 @@ class ManagementFeeService {
     // Get fund information
     const fund = await Fund.findByPk(fundId);
     if (!fund) {
-      throw new Error(`Fund with ID ${fundId} not found`);
+      throw new AppError(`Fund with ID ${fundId} not found`, 404);
     }
+
+    // Post-investment-period step-down may switch basis to invested capital and the rate
+    const stepDown = this.resolveStepDown(fund, params);
+    const basisType = stepDown.basisType;
 
     // Determine the basis amount
     const basisAmount = customBasisAmount 
       ? new Decimal(customBasisAmount)
       : await this.getBasisAmount(fundId, basisType, periodEndDate);
 
-    // Calculate gross management fee
-    const feeRate = new Decimal(fund.managementFeeRate);
+    // Calculate gross management fee (rate normalized: 2 or 0.02 both mean 2%)
+    const feeRate = stepDown.feeRate;
     const periodDays = this.calculatePeriodDays(periodStartDate, periodEndDate);
     const annualizedRate = this.calculateAnnualizedRate(feeRate, periodDays);
     const grossFeeAmount = basisAmount.times(annualizedRate);
@@ -75,17 +142,19 @@ class ManagementFeeService {
         periodDays,
         annualizedRate: annualizedRate.toString(),
         basisType,
+        requestedBasisType: params.basisType ?? null,
+        stepDownApplied: stepDown.applied,
+        ...(stepDown.applied ? { stepDownReason: stepDown.reason, baseFeeRate: toDecimalRate(fund.managementFeeRate).toString() } : {}),
       },
     });
 
-    // Apply offsets and waivers
-    const { netAmount, totalOffsets, totalWaivers } = await this.applyOffsetsAndWaivers(
-      calculation.id,
-      grossFeeAmount
-    );
-
-    // Update net fee amount
-    await calculation.update({ netFeeAmount: netAmount.toString() });
+    // Apply offsets (at their offsetPercentage), waivers and any offset carried forward from the
+    // previous period; this also records the new carryforward on the calculation.
+    const offsetResult = await this.feeOffsetService.applyOffsetsToCalculation(calculation.id);
+    const netAmount = offsetResult.remainingFeeAmount;
+    const totalOffsets = offsetResult.totalOffsets;
+    const totalWaivers = offsetResult.totalWaivers ?? new Decimal(0);
+    await calculation.reload();
 
     return {
       calculation,
@@ -101,7 +170,13 @@ class ManagementFeeService {
    * Calculate management fee with time-weighted basis
    */
   async calculateTimeWeightedManagementFee(params: ManagementFeeCalculationParams): Promise<ManagementFeeResult> {
-    const { fundId, periodStartDate, periodEndDate, basisType = 'nav' } = params;
+    const { fundId, periodStartDate, periodEndDate } = params;
+    const fund = await Fund.findByPk(fundId);
+    if (!fund) {
+      throw new AppError(`Fund with ID ${fundId} not found`, 404);
+    }
+    // Weight the same basis the fee will be charged on (the step-down may switch it).
+    const basisType = this.resolveStepDown(fund, params).basisType;
 
     // Get basis amounts at different points in the period
     const basisPoints = await this.getBasisPointsForPeriod(fundId, basisType, periodStartDate, periodEndDate);
@@ -143,12 +218,12 @@ class ManagementFeeService {
   ): Promise<FeeCalculation> {
     const originalCalculation = await FeeCalculation.findByPk(originalCalculationId);
     if (!originalCalculation) {
-      throw new Error('Original calculation not found');
+      throw new AppError('Original calculation not found', 404);
     }
 
     const originalBasis = originalCalculation.basisAmountDecimal;
     const actualBasis = new Decimal(actualBasisAmount);
-    const feeRate = originalCalculation.feeRateDecimal;
+    const feeRate = toDecimalRate(originalCalculation.feeRateDecimal);
 
     const basisDifference = actualBasis.minus(originalBasis);
     const periodDays = this.calculatePeriodDays(
@@ -192,11 +267,12 @@ class ManagementFeeService {
     let basisAmount: Decimal;
 
     if (basisType === 'commitments') {
-      // Calculate total commitments as of date
+      // Calculate total active commitments made on or before the period end date
       const commitments = await Commitment.findAll({
         where: {
           fundId,
-          createdAt: { [Op.lte]: asOfDate },
+          status: 'active',
+          commitmentDate: { [Op.lte]: asOfDate },
         },
       });
 
@@ -207,15 +283,45 @@ class ManagementFeeService {
     } else {
       // Get from fee basis table
       const feeBasis = await FeeBasis.getLatestBasis(fundId, basisType, asOfDate);
-      
-      if (!feeBasis) {
-        throw new Error(`No ${basisType} basis data found for fund ${fundId} as of ${asOfDate}`);
-      }
 
-      basisAmount = feeBasis.adjustedBasisAmountDecimal;
+      if (feeBasis) {
+        basisAmount = feeBasis.adjustedBasisAmountDecimal;
+      } else if (basisType === 'invested_capital') {
+        basisAmount = await this.getInvestedCapital(fundId, asOfDate);
+      } else {
+        throw new AppError(`No ${basisType} basis data found for fund ${fundId} as of ${asOfDate}`, 400);
+      }
     }
 
     return basisAmount;
+  }
+
+  /**
+   * Invested capital when no FeeBasis row exists: cost of portfolio investments still held
+   * (not fully exited or written off), falling back to net contributed capital.
+   */
+  private async getInvestedCapital(fundId: number, asOfDate: Date): Promise<Decimal> {
+    const investments = await Investment.findAll({
+      where: {
+        fundId,
+        investmentDate: { [Op.lte]: asOfDate },
+        status: { [Op.in]: ['active', 'partially_exited'] },
+      },
+      attributes: ['initialCost'],
+    });
+    if (investments.length > 0) {
+      return investments.reduce((sum, inv) => sum.plus(new Decimal(inv.initialCost || 0)), new Decimal(0));
+    }
+
+    const commitments = await Commitment.findAll({
+      where: { fundId, status: 'active' },
+      attributes: ['capitalCalled', 'capitalReturned'],
+    });
+    const netContributed = commitments.reduce(
+      (sum, c) => sum.plus(new Decimal(c.capitalCalled || 0)).minus(new Decimal(c.capitalReturned || 0)),
+      new Decimal(0)
+    );
+    return Decimal.max(0, netContributed);
   }
 
   /**
@@ -240,47 +346,6 @@ class ManagementFeeService {
   }
 
   /**
-   * Apply fee offsets and waivers
-   */
-  private async applyOffsetsAndWaivers(
-    calculationId: number,
-    grossAmount: Decimal
-  ): Promise<{ netAmount: Decimal; totalOffsets: Decimal; totalWaivers: Decimal }> {
-    const offsets = await FeeOffset.findAll({
-      where: {
-        feeCalculationId: calculationId,
-        isApproved: true,
-      },
-    });
-
-    const waivers = await FeeWaiver.findAll({
-      where: {
-        feeCalculationId: calculationId,
-        isApproved: true,
-        isActive: true,
-      },
-    });
-
-    const totalOffsets = offsets.reduce(
-      (sum, offset) => sum.plus(offset.offsetAmountDecimal),
-      new Decimal(0)
-    );
-
-    const totalWaivers = waivers.reduce(
-      (sum, waiver) => sum.plus(waiver.calculateWaiverAmount(grossAmount.toString())),
-      new Decimal(0)
-    );
-
-    const netAmount = grossAmount.minus(totalOffsets).minus(totalWaivers);
-
-    return {
-      netAmount: netAmount.isPositive() ? netAmount : new Decimal(0),
-      totalOffsets,
-      totalWaivers,
-    };
-  }
-
-  /**
    * Calculate number of days in period
    */
   private calculatePeriodDays(startDate: Date, endDate: Date): number {
@@ -292,7 +357,7 @@ class ManagementFeeService {
    * Calculate annualized rate for period
    */
   private calculateAnnualizedRate(annualRate: Decimal, periodDays: number): Decimal {
-    return annualRate.times(periodDays).dividedBy(365);
+    return toDecimalRate(annualRate).times(periodDays).dividedBy(365);
   }
 
   /**
@@ -327,17 +392,43 @@ class ManagementFeeService {
   /**
    * Post management fee calculation
    */
-  async postFeeCalculation(calculationId: number): Promise<FeeCalculation> {
+  async postFeeCalculation(calculationId: number, userId?: number): Promise<FeeCalculation> {
     const calculation = await FeeCalculation.findByPk(calculationId);
     if (!calculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
     if (calculation.status !== 'calculated') {
-      throw new Error('Fee calculation has already been posted');
+      throw new AppError('Fee calculation has already been posted', 400);
     }
 
     await calculation.update({ status: 'posted' });
+
+    // Accrue the fee in the GL: Dr Management Fee Expense / Cr Management Fee Payable. Best effort.
+    const netFee = new Decimal(calculation.netFeeAmount || 0);
+    if (netFee.gt(0)) {
+      const entry = await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'management_fee',
+        fundId: calculation.fundId,
+        amount: netFee.toString(),
+        entryDate: calculation.periodEndDate || new Date(),
+        reference: `FEE-${calculation.id}`,
+        description: calculation.description || `Management fee calculation ${calculation.id}`,
+        userId,
+        sourceId: calculation.id,
+        breakdown: {
+          grossFeeAmount: calculation.grossFeeAmount,
+          totalOffsets: calculation.metadata?.totalOffsets ?? '0',
+          totalWaivers: calculation.metadata?.totalWaivers ?? '0',
+        },
+      });
+      if (entry) {
+        await calculation.update({
+          metadata: { ...(calculation.metadata || {}), journalEntryId: entry.id },
+        });
+      }
+    }
+
     return calculation;
   }
 
@@ -350,7 +441,7 @@ class ManagementFeeService {
   ): Promise<FeeCalculation> {
     const calculation = await FeeCalculation.findByPk(calculationId);
     if (!calculation) {
-      throw new Error('Fee calculation not found');
+      throw new AppError('Fee calculation not found', 404);
     }
 
     await calculation.update({

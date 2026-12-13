@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { capitalActivityAPI } from '../../services/api';
+import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -48,7 +49,31 @@ interface CapitalActivity {
   completedAt?: string;
   investorCount: number;
   description: string;
+  currency: string;
 }
+
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// Normalise an API record (decimal strings, nested fund) into the row shape this page renders.
+const toActivity = (a: any): CapitalActivity => ({
+  id: a.id,
+  eventNumber: a.eventNumber || `#${a.id}`,
+  eventType: a.eventType,
+  fundName: a.fund?.name || a.fundName || (a.fundId ? `Fund #${a.fundId}` : '—'),
+  totalAmount: toNumber(a.totalAmount),
+  baseAmount: toNumber(a.baseAmount),
+  feeAmount: toNumber(a.feeAmount),
+  expenseAmount: toNumber(a.expenseAmount),
+  status: a.status,
+  eventDate: a.eventDate,
+  dueDate: a.dueDate || '',
+  approvedBy: a.approvedBy ? String(a.approvedBy) : undefined,
+  approvedAt: a.approvedAt,
+  completedAt: a.completedAt,
+  investorCount: Number(a.investorCount ?? a.allocations?.length ?? 0),
+  description: a.description || '',
+  currency: a.currency || a.fund?.currency || 'USD',
+});
 
 const CapitalActivityList: React.FC = () => {
   
@@ -65,6 +90,7 @@ const CapitalActivityList: React.FC = () => {
   const [showDeleteModal, setShowDeleteModal] = useState<number | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchActivities();
@@ -74,63 +100,11 @@ const CapitalActivityList: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await capitalActivityAPI.getAll();
-      setActivities(response.data.data || []);
+      const response = await capitalActivityAPI.getAll({ page: 1, limit: 100 });
+      setActivities(asList(response.data).map(toActivity));
     } catch (err: any) {
-      setError(err.response?.data?.message || 'Failed to fetch capital activities');
-      // Fallback to mock data on error
-      setActivities([
-        {
-          id: 1,
-          eventNumber: 'CC-2023-001',
-          eventType: 'capital_call',
-          fundName: 'Growth Fund III',
-          totalAmount: 25000000,
-          baseAmount: 23000000,
-          feeAmount: 1500000,
-          expenseAmount: 500000,
-          status: 'completed',
-          eventDate: '2023-06-15',
-          dueDate: '2023-07-15',
-          approvedBy: 'John Smith',
-          approvedAt: '2023-06-10',
-          completedAt: '2023-07-10',
-          investorCount: 45,
-          description: 'Capital call for Series C investment in TechCorp'
-        },
-        {
-          id: 2,
-          eventNumber: 'DIST-2023-002',
-          eventType: 'distribution',
-          fundName: 'Growth Fund II',
-          totalAmount: 15000000,
-          baseAmount: 14000000,
-          feeAmount: 800000,
-          expenseAmount: 200000,
-          status: 'approved',
-          eventDate: '2023-07-01',
-          dueDate: '2023-07-31',
-          approvedBy: 'Jane Doe',
-          approvedAt: '2023-06-25',
-          investorCount: 38,
-          description: 'Distribution from exit of MedDevice Inc'
-        },
-        {
-          id: 3,
-          eventNumber: 'CC-2023-003',
-          eventType: 'capital_call',
-          fundName: 'Venture Fund IV',
-          totalAmount: 8000000,
-          baseAmount: 7500000,
-          feeAmount: 400000,
-          expenseAmount: 100000,
-          status: 'pending',
-          eventDate: '2023-07-20',
-          dueDate: '2023-08-20',
-          investorCount: 52,
-          description: 'Capital call for follow-on investment in AI startup'
-        }
-      ]);
+      setError(apiErrorMessage(err, 'Failed to fetch capital activities'));
+      setActivities([]);
     } finally {
       setLoading(false);
     }
@@ -171,10 +145,10 @@ const CapitalActivityList: React.FC = () => {
       return 0;
     });
 
-  const formatCurrency = (amount: number) => {
+  const formatCurrency = (amount: number, currency: string = 'USD') => {
     return new Intl.NumberFormat('en-US', {
       style: 'currency',
-      currency: 'USD',
+      currency,
       minimumFractionDigits: 0,
       maximumFractionDigits: 0
     }).format(amount);
@@ -233,7 +207,8 @@ const CapitalActivityList: React.FC = () => {
       });
       setShowDeleteModal(null);
     } catch (error) {
-      console.error('Failed to delete capital activity:', error);
+      setActionError(apiErrorMessage(error, 'Failed to delete capital activity'));
+      setShowDeleteModal(null);
     }
   };
 
@@ -268,7 +243,7 @@ const CapitalActivityList: React.FC = () => {
       setActivities(activities.filter(a => !selectedItems.has(a.id)));
       setSelectedItems(new Set());
     } catch (error) {
-      console.error('Failed to delete capital activities:', error);
+      setActionError(apiErrorMessage(error, 'Failed to delete capital activities'));
     } finally {
       setProcessing(false);
     }
@@ -284,13 +259,10 @@ const CapitalActivityList: React.FC = () => {
       );
       
       await Promise.all(updatePromises);
-      
-      setActivities(activities.map(a => 
-        selectedItems.has(a.id) ? { ...a, status: newStatus as any } : a
-      ));
       setSelectedItems(new Set());
+      await fetchActivities();
     } catch (error) {
-      console.error('Failed to update capital activities:', error);
+      setActionError(apiErrorMessage(error, 'Failed to update capital activities'));
     } finally {
       setProcessing(false);
     }
@@ -299,22 +271,18 @@ const CapitalActivityList: React.FC = () => {
   const handleApprove = async (id: number) => {
     try {
       await capitalActivityAPI.approve(id);
-      setActivities(activities.map(a => 
-        a.id === id ? { ...a, status: 'approved' as const } : a
-      ));
+      await fetchActivities();
     } catch (error) {
-      console.error('Failed to approve capital activity:', error);
+      setActionError(apiErrorMessage(error, 'Failed to approve capital activity'));
     }
   };
 
   const handleComplete = async (id: number) => {
     try {
       await capitalActivityAPI.complete(id);
-      setActivities(activities.map(a => 
-        a.id === id ? { ...a, status: 'completed' as const } : a
-      ));
+      await fetchActivities();
     } catch (error) {
-      console.error('Failed to complete capital activity:', error);
+      setActionError(apiErrorMessage(error, 'Failed to complete capital activity'));
     }
   };
 
@@ -353,44 +321,52 @@ const CapitalActivityList: React.FC = () => {
       link.click();
       document.body.removeChild(link);
     } catch (error) {
-      console.error('Export failed:', error);
+      setActionError(apiErrorMessage(error, 'Export failed'));
     } finally {
       setIsExporting(false);
     }
   };
 
-  // Calculate summary metrics
+  // Summary metrics, all derived from the fetched activities.
+  const currentYear = new Date().getFullYear();
+  const isYtd = (a: CapitalActivity) => new Date(a.eventDate).getFullYear() === currentYear && a.status !== 'cancelled';
   const totalCallAmount = activities
-    .filter(a => a.eventType === 'capital_call' && a.status === 'completed')
+    .filter(a => a.eventType === 'capital_call' && isYtd(a))
     .reduce((sum, a) => sum + a.totalAmount, 0);
-  
+
   const totalDistributionAmount = activities
-    .filter(a => a.eventType === 'distribution' && a.status === 'completed')
+    .filter(a => a.eventType === 'distribution' && isYtd(a))
     .reduce((sum, a) => sum + a.totalAmount, 0);
 
-  const pendingActivities = activities.filter(a => a.status === 'pending' || a.status === 'approved').length;
-  const completedActivities = activities.filter(a => a.status === 'completed').length;
+  const pendingActivities = activities.filter(a => a.status === 'pending' || a.status === 'draft').length;
+  const completedActivities = activities.filter(a => a.status === 'completed' || a.status === 'approved').length;
 
-  // Chart data
-  const activityTrend = [
-    { month: 'Jan', calls: 45000000, distributions: 25000000 },
-    { month: 'Feb', calls: 32000000, distributions: 18000000 },
-    { month: 'Mar', calls: 58000000, distributions: 35000000 },
-    { month: 'Apr', calls: 41000000, distributions: 22000000 },
-    { month: 'May', calls: 67000000, distributions: 45000000 },
-    { month: 'Jun', calls: 25000000, distributions: 15000000 }
-  ];
+  // Monthly trend over the last six months, from real event dates.
+  const now = new Date();
+  const activityTrend = Array.from({ length: 6 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1);
+    const inMonth = (a: CapitalActivity) => {
+      const e = new Date(a.eventDate);
+      return e.getFullYear() === d.getFullYear() && e.getMonth() === d.getMonth() && a.status !== 'cancelled';
+    };
+    return {
+      month: `${MONTH_LABELS[d.getMonth()]} ${String(d.getFullYear()).slice(2)}`,
+      calls: activities.filter(a => a.eventType === 'capital_call' && inMonth(a)).reduce((s, a) => s + a.totalAmount, 0),
+      distributions: activities.filter(a => a.eventType === 'distribution' && inMonth(a)).reduce((s, a) => s + a.totalAmount, 0),
+    };
+  });
+  const hasTrendData = activityTrend.some(m => m.calls > 0 || m.distributions > 0);
 
   const typeDistribution = [
-    { name: 'Capital Calls', value: 60, color: '#3B82F6' },
-    { name: 'Distributions', value: 30, color: '#10B981' },
-    { name: 'Equalizations', value: 8, color: '#8B5CF6' },
-    { name: 'Reallocations', value: 2, color: '#F59E0B' }
-  ];
+    { name: 'Capital Calls', value: activities.filter(a => a.eventType === 'capital_call').length, color: '#3B82F6' },
+    { name: 'Distributions', value: activities.filter(a => a.eventType === 'distribution').length, color: '#10B981' },
+    { name: 'Equalizations', value: activities.filter(a => a.eventType === 'equalization').length, color: '#8B5CF6' },
+    { name: 'Reallocations', value: activities.filter(a => a.eventType === 'reallocation').length, color: '#F59E0B' }
+  ].filter(t => t.value > 0);
 
   const statusBreakdown = [
-    { name: 'Completed', value: completedActivities, color: '#10B981' },
-    { name: 'Pending', value: pendingActivities, color: '#F59E0B' },
+    { name: 'Approved/Completed', value: completedActivities, color: '#10B981' },
+    { name: 'Pending', value: activities.filter(a => a.status === 'pending').length, color: '#F59E0B' },
     { name: 'Draft', value: activities.filter(a => a.status === 'draft').length, color: '#6B7280' }
   ];
 
@@ -408,6 +384,7 @@ const CapitalActivityList: React.FC = () => {
     return (
       <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
         Error loading capital activities: {error}
+        <button onClick={fetchActivities} className="ml-3 underline">Retry</button>
       </div>
     );
   }
@@ -435,6 +412,13 @@ const CapitalActivityList: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {actionError && (
+        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded flex justify-between" role="alert">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="underline">Dismiss</button>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -474,7 +458,7 @@ const CapitalActivityList: React.FC = () => {
             <div className="ml-3">
               <p className="text-sm font-medium text-gray-500">Completed</p>
               <p className="text-2xl font-semibold text-gray-900">{completedActivities}</p>
-              <p className="text-sm text-gray-500">This quarter</p>
+              <p className="text-sm text-gray-500">Approved or completed</p>
             </div>
           </div>
         </div>
@@ -519,57 +503,68 @@ const CapitalActivityList: React.FC = () => {
       )}
 
       {/* Charts */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Activity Trend (Millions)</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <AreaChart data={activityTrend}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="month" />
-              <YAxis />
-              <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
-              <Area type="monotone" dataKey="calls" stackId="1" stroke="#3B82F6" fill="#3B82F6" name="Capital Calls" />
-              <Area type="monotone" dataKey="distributions" stackId="1" stroke="#10B981" fill="#10B981" name="Distributions" />
-            </AreaChart>
-          </ResponsiveContainer>
+      {activities.length === 0 ? (
+        <div className="bg-white p-6 rounded-lg shadow text-center text-gray-500">
+          No capital activities yet. Charts will appear once the first capital call or distribution is recorded.
         </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-white p-6 rounded-lg shadow">
+              <h3 className="text-lg font-medium text-gray-900 mb-4">Activity Trend (last 6 months)</h3>
+              {hasTrendData ? (
+                <ResponsiveContainer width="100%" height={300}>
+                  <AreaChart data={activityTrend}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="month" />
+                    <YAxis tickFormatter={(v) => `${(Number(v) / 1e6).toFixed(0)}M`} />
+                    <Tooltip formatter={(value) => [formatCurrency(value as number), '']} />
+                    <Area type="monotone" dataKey="calls" stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.3} name="Capital Calls" />
+                    <Area type="monotone" dataKey="distributions" stroke="#10B981" fill="#10B981" fillOpacity={0.3} name="Distributions" />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : (
+                <p className="text-sm text-gray-500">No calls or distributions dated in the last six months.</p>
+              )}
+            </div>
 
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium text-gray-900 mb-4">Activity Types</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <PieChart>
-              <Pie
-                data={typeDistribution}
-                cx="50%"
-                cy="50%"
-                outerRadius={80}
-                fill="#8884d8"
-                dataKey="value"
-                label={({ name, percent }) => `${name} ${(percent * 100).toFixed(0)}%`}
-              >
-                {typeDistribution.map((entry, index) => (
-                  <Cell key={`cell-${index}`} fill={entry.color} />
-                ))}
-              </Pie>
-              <Tooltip />
-            </PieChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
+            <div className="bg-white p-6 rounded-lg shadow">
+              <h3 className="text-lg font-medium text-gray-900 mb-4">Activity Types</h3>
+              <ResponsiveContainer width="100%" height={300}>
+                <PieChart>
+                  <Pie
+                    data={typeDistribution}
+                    cx="50%"
+                    cy="50%"
+                    outerRadius={80}
+                    fill="#8884d8"
+                    dataKey="value"
+                    label={({ name, value }) => `${name}: ${value}`}
+                  >
+                    {typeDistribution.map((entry, index) => (
+                      <Cell key={`cell-${index}`} fill={entry.color} />
+                    ))}
+                  </Pie>
+                  <Tooltip />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
 
-      {/* Status Breakdown */}
-      <div className="bg-white p-6 rounded-lg shadow">
-        <h3 className="text-lg font-medium text-gray-900 mb-4">Status Breakdown</h3>
-        <ResponsiveContainer width="100%" height={200}>
-          <BarChart data={statusBreakdown} layout="horizontal">
-            <CartesianGrid strokeDasharray="3 3" />
-            <XAxis type="number" />
-            <YAxis dataKey="name" type="category" width={80} />
-            <Tooltip />
-            <Bar dataKey="value" fill="#3B82F6" />
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+          <div className="bg-white p-6 rounded-lg shadow">
+            <h3 className="text-lg font-medium text-gray-900 mb-4">Status Breakdown</h3>
+            <ResponsiveContainer width="100%" height={200}>
+              <BarChart data={statusBreakdown} layout="vertical">
+                <CartesianGrid strokeDasharray="3 3" />
+                <XAxis type="number" allowDecimals={false} />
+                <YAxis dataKey="name" type="category" width={140} />
+                <Tooltip />
+                <Bar dataKey="value" fill="#3B82F6" />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      )}
 
       {/* Filters */}
       <div className="bg-white p-4 rounded-lg shadow">
@@ -751,10 +746,10 @@ const CapitalActivityList: React.FC = () => {
                       {activity.fundName}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
-                      <div className="text-sm text-gray-900">{formatCurrency(activity.totalAmount)}</div>
+                      <div className="text-sm text-gray-900">{formatCurrency(activity.totalAmount, activity.currency)}</div>
                       <div className="text-xs text-gray-500">
-                        Base: {formatCurrency(activity.baseAmount)}
-                        {activity.feeAmount > 0 && <span> | Fees: {formatCurrency(activity.feeAmount)}</span>}
+                        Base: {formatCurrency(activity.baseAmount, activity.currency)}
+                        {activity.feeAmount > 0 && <span> | Fees: {formatCurrency(activity.feeAmount, activity.currency)}</span>}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">

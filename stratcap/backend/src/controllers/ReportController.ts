@@ -16,7 +16,7 @@ import CashFlowAnalyticsService from '../services/CashFlowAnalyticsService';
 import ExportService from '../services/ExportService';
 
 export class ReportController {
-  async getFundPerformanceReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getFundPerformanceReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundId } = req.params;
       const { startDate, endDate } = req.query;
@@ -110,7 +110,7 @@ export class ReportController {
     }
   }
 
-  async getInvestorPortfolioReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getInvestorPortfolioReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { investorId } = req.params;
       const { asOfDate } = req.query;
@@ -209,7 +209,7 @@ export class ReportController {
     }
   }
 
-  async getCapitalActivityReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getCapitalActivityReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { 
         fundId,
@@ -343,7 +343,7 @@ export class ReportController {
     }
   }
 
-  async getCommitmentReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getCommitmentReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { 
         fundId,
@@ -486,7 +486,7 @@ export class ReportController {
     }
   }
 
-  async getDashboardMetrics(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  getDashboardMetrics = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       // Get total fund count and AUM
       const fundStats = await Fund.findAll({
@@ -787,7 +787,7 @@ export class ReportController {
   /**
    * Get comprehensive fund analytics report
    */
-  async getComprehensiveFundReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getComprehensiveFundReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundId } = req.params;
       const { asOfDate, includeProjections } = req.query;
@@ -863,7 +863,7 @@ export class ReportController {
   /**
    * Get fund family consolidation report
    */
-  async getFundFamilyReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getFundFamilyReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundFamilyId } = req.params;
       const { asOfDate } = req.query;
@@ -966,7 +966,7 @@ export class ReportController {
   /**
    * Get investor position report across all funds
    */
-  async getInvestorPositionReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getInvestorPositionReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { investorId } = req.params;
       const { asOfDate } = req.query;
@@ -1088,7 +1088,7 @@ export class ReportController {
   /**
    * Get fee summary report
    */
-  async getFeeSummaryReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  getFeeSummaryReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { fundId } = req.params;
       const { startDate, endDate, feeType } = req.query;
@@ -1185,14 +1185,25 @@ export class ReportController {
   /**
    * Export report to various formats
    */
-  async exportReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+  exportReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const { reportType } = req.params;
       const { format, fundId, investorId, startDate, endDate } = req.query;
 
-      const validFormats = ['csv', 'excel', 'pdf', 'json'] as const;
-      const selectedFormat = validFormats.includes(format as any) ? format as 'csv' | 'excel' | 'pdf' | 'json' : 'excel';
-      
+      const validFormats = ['csv', 'excel', 'xlsx', 'pdf', 'json'] as const;
+      type ExportFormat = typeof validFormats[number];
+      // 'excel' and 'xlsx' both produce an .xlsx workbook
+      const requestedFormat = typeof format === 'string' ? format.toLowerCase() : undefined;
+      if (requestedFormat && !validFormats.includes(requestedFormat as ExportFormat)) {
+        throw new AppError(`Unsupported export format: ${requestedFormat}`, 400);
+      }
+      const selectedFormat: ExportFormat = requestedFormat === 'excel' || !requestedFormat
+        ? 'xlsx'
+        : requestedFormat as ExportFormat;
+
+      // Accept both hyphenated (fund-performance) and underscored (fund_performance) names
+      const normalizedReportType = String(reportType || '').toLowerCase().replace(/-/g, '_');
+
       const exportOptions = {
         format: selectedFormat,
         includeHeaders: true,
@@ -1201,7 +1212,7 @@ export class ReportController {
 
       let exportResult;
 
-      switch (reportType) {
+      switch (normalizedReportType) {
         case 'fund_performance':
           if (!fundId) {
             throw new AppError('Fund ID is required for fund performance export', 400);
@@ -1245,7 +1256,7 @@ export class ReportController {
       res.status(200).json({
         success: true,
         data: {
-          reportType,
+          reportType: normalizedReportType,
           exportFormat: exportOptions.format,
           parameters: {
             fundId,

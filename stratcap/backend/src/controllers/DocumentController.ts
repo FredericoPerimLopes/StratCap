@@ -2,6 +2,14 @@ import { Request, Response } from 'express';
 import multer from 'multer';
 import DocumentService from '../services/DocumentService';
 
+const docErrorStatus = (error: unknown, fallback = 400): number => {
+  if (error instanceof Error) {
+    if (error.message === 'Document not found') return 404;
+    if (error.message === 'Access denied' || error.message === 'Permission denied') return 403;
+  }
+  return fallback;
+};
+
 class DocumentController {
   private documentService: DocumentService;
   private upload: multer.Multer;
@@ -144,7 +152,7 @@ class DocumentController {
           error: 'Access denied',
         });
       } else {
-        res.status(400).json({
+        res.status(docErrorStatus(error, 400)).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to get document',
         });
@@ -181,7 +189,7 @@ class DocumentController {
           error: 'Access denied',
         });
       } else {
-        res.status(400).json({
+        res.status(docErrorStatus(error, 400)).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to download document',
         });
@@ -234,7 +242,7 @@ class DocumentController {
       });
     } catch (error) {
       console.error('Error updating document version:', error);
-      res.status(400).json({
+      res.status(docErrorStatus(error, 400)).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to update document version',
       });
@@ -279,7 +287,7 @@ class DocumentController {
       });
     } catch (error) {
       console.error('Error approving document:', error);
-      res.status(400).json({
+      res.status(docErrorStatus(error, 400)).json({
         success: false,
         error: error instanceof Error ? error.message : `Failed to ${req.body.decision} document`,
       });
@@ -371,7 +379,7 @@ class DocumentController {
           error: 'Permission denied',
         });
       } else {
-        res.status(400).json({
+        res.status(docErrorStatus(error, 400)).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to delete document',
         });

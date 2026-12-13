@@ -10,6 +10,24 @@ import {
   CheckCircleIcon,
   InformationCircleIcon
 } from '@heroicons/react/24/outline';
+import { feeAPI, fundAPI } from '../../services/api';
+import { apiErrorMessage, asList, formatMoney, toNumber } from '../../utils/apiData';
+
+/** Inclusive number of days in a period, used to prorate an annual fee rate. */
+const periodDays = (start: string, end: string): number => {
+  if (!start || !end) return 0;
+  const ms = new Date(end).getTime() - new Date(start).getTime();
+  return Number.isFinite(ms) && ms >= 0 ? Math.round(ms / 86400000) + 1 : 0;
+};
+
+/** Current calendar quarter as YYYY-MM-DD bounds. */
+const currentQuarter = () => {
+  const now = new Date();
+  const q = Math.floor(now.getMonth() / 3);
+  const start = new Date(Date.UTC(now.getFullYear(), q * 3, 1));
+  const end = new Date(Date.UTC(now.getFullYear(), q * 3 + 3, 0));
+  return { start: start.toISOString().split('T')[0], end: end.toISOString().split('T')[0] };
+};
 
 interface FeeCalculationFormData {
   fundId: string;
@@ -30,6 +48,7 @@ interface FeeCalculationFormData {
 interface Fund {
   id: string;
   name: string;
+  currency?: string;
   managementFeeRate?: number;
   carriedInterestRate?: number;
 }
@@ -47,10 +66,10 @@ const FeeCalculationForm: React.FC = () => {
   const [formData, setFormData] = useState<FeeCalculationFormData>({
     fundId: '',
     feeType: 'management',
-    periodStartDate: '',
-    periodEndDate: '',
+    periodStartDate: currentQuarter().start,
+    periodEndDate: currentQuarter().end,
     calculationDate: new Date().toISOString().split('T')[0],
-    basis: 'nav',
+    basis: 'commitments',
     basisAmount: '',
     feeRate: '',
     grossFeeAmount: '',
@@ -65,34 +84,51 @@ const FeeCalculationForm: React.FC = () => {
   const [errors, setErrors] = useState<ValidationError[]>([]);
   const [calculatedFee, setCalculatedFee] = useState<number | null>(null);
   const [showCalculation, setShowCalculation] = useState(false);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    // Mock fund data - in real app, this would come from API
-    setFunds([
-      { id: '1', name: 'Growth Fund III', managementFeeRate: 0.02, carriedInterestRate: 0.20 },
-      { id: '2', name: 'Venture Fund IV', managementFeeRate: 0.025, carriedInterestRate: 0.20 },
-      { id: '3', name: 'Growth Fund II', managementFeeRate: 0.02, carriedInterestRate: 0.20 },
-      { id: '4', name: 'Real Estate Fund I', managementFeeRate: 0.015, carriedInterestRate: 0.15 }
-    ]);
+    const load = async () => {
+      try {
+        const res = await fundAPI.getAll({ limit: 100 });
+        const fundList: Fund[] = asList(res.data).map((f: any) => ({
+          id: String(f.id),
+          name: f.name,
+          currency: f.currency || 'USD',
+          managementFeeRate: f.managementFeeRate !== undefined ? toNumber(f.managementFeeRate) : undefined,
+          carriedInterestRate: f.carriedInterestRate !== undefined ? toNumber(f.carriedInterestRate) : undefined,
+        }));
+        setFunds(fundList);
 
-    if (isEdit && id) {
-      // Mock loading existing calculation data
-      setFormData({
-        fundId: '1',
-        feeType: 'management',
-        periodStartDate: '2023-10-01',
-        periodEndDate: '2023-12-31',
-        calculationDate: '2023-12-31',
-        basis: 'nav',
-        basisAmount: '500000000',
-        feeRate: '0.02',
-        grossFeeAmount: '10000000',
-        netFeeAmount: '10000000',
-        description: 'Q4 2023 Management Fee Calculation',
-        calculationMethod: 'standard',
-        isAccrual: false
-      });
-    }
+        // Editing: there is no single-calculation endpoint, so find it among each fund's calculations.
+        if (isEdit && id) {
+          for (const fund of fundList) {
+            const calcs = asList(await feeAPI.getFeeCalculations(Number(fund.id)).then(r => r.data).catch(() => []));
+            const calc: any = calcs.find((c: any) => String(c.id) === String(id));
+            if (calc) {
+              setFormData({
+                fundId: fund.id,
+                feeType: calc.feeType || 'management',
+                periodStartDate: String(calc.periodStartDate || '').split('T')[0],
+                periodEndDate: String(calc.periodEndDate || '').split('T')[0],
+                calculationDate: String(calc.calculationDate || '').split('T')[0],
+                basis: calc.basis || 'commitments',
+                basisAmount: String(toNumber(calc.basisAmount)),
+                feeRate: String(toNumber(calc.feeRate)),
+                grossFeeAmount: String(toNumber(calc.grossFeeAmount)),
+                netFeeAmount: String(toNumber(calc.netFeeAmount)),
+                description: calc.description || '',
+                calculationMethod: calc.calculationMethod || 'standard',
+                isAccrual: Boolean(calc.isAccrual),
+              });
+              break;
+            }
+          }
+        }
+      } catch (error) {
+        setErrors([{ field: 'general', message: apiErrorMessage(error, 'Failed to load funds') }]);
+      }
+    };
+    load();
   }, [isEdit, id]);
 
   const validateForm = (): ValidationError[] => {
@@ -118,11 +154,12 @@ const FeeCalculationForm: React.FC = () => {
       }
     }
 
-    if (!formData.basisAmount || parseFloat(formData.basisAmount) <= 0) {
-      newErrors.push({ field: 'basisAmount', message: 'Valid basis amount is required' });
+    // The basis amount is optional: when blank the API derives it from the fund's commitments/NAV.
+    if (formData.basisAmount && !(parseFloat(formData.basisAmount) > 0)) {
+      newErrors.push({ field: 'basisAmount', message: 'Basis amount must be greater than 0 when entered' });
     }
 
-    if (!formData.feeRate || parseFloat(formData.feeRate) <= 0) {
+    if (formData.feeType === 'management' && (!formData.feeRate || parseFloat(formData.feeRate) <= 0)) {
       newErrors.push({ field: 'feeRate', message: 'Valid fee rate is required' });
     }
 
@@ -184,24 +221,24 @@ const FeeCalculationForm: React.FC = () => {
   const calculateFee = () => {
     const basisAmount = parseFloat(formData.basisAmount);
     const feeRate = parseFloat(formData.feeRate);
-    
-    if (basisAmount && feeRate) {
-      const calculated = basisAmount * feeRate;
+    const days = periodDays(formData.periodStartDate, formData.periodEndDate);
+
+    if (basisAmount && feeRate && days) {
+      // Annual rate prorated over the period: basis × rate × days / 365.
+      const calculated = basisAmount * feeRate * (days / 365);
       setCalculatedFee(calculated);
       setShowCalculation(true);
-      
-      // Update form data with calculated amounts
       setFormData(prev => ({
         ...prev,
         grossFeeAmount: calculated.toFixed(2),
-        netFeeAmount: calculated.toFixed(2) // Assuming no offsets for now
+        netFeeAmount: calculated.toFixed(2)
       }));
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+
     const validationErrors = validateForm();
     if (validationErrors.length > 0) {
       setErrors(validationErrors);
@@ -210,36 +247,36 @@ const FeeCalculationForm: React.FC = () => {
 
     setLoading(true);
     setErrors([]);
+    setSavedMessage(null);
 
     try {
-      // Simulate API call
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      // Convert fundId to number and prepare payload for backend
-      const payload = {
-        ...formData,
-        fundId: parseInt(formData.fundId), // Convert to number as backend expects
-      };
-      
-      // In real app, this would be an API call
-      console.log('Fee calculation data:', payload);
-      
-      navigate('/fee-management');
+      const fundId = Number(formData.fundId);
+      if (formData.feeType === 'carried_interest') {
+        await feeAPI.calculateCarriedInterest(fundId, {
+          asOfDate: formData.periodEndDate,
+          ...(formData.basisAmount ? { distributionAmount: Number(formData.basisAmount) } : {}),
+          useAccrualMethod: formData.isAccrual,
+        });
+      } else {
+        await feeAPI.calculateManagementFee(fundId, {
+          periodStartDate: formData.periodStartDate,
+          periodEndDate: formData.periodEndDate,
+          basisType: formData.basis === 'distributions' ? 'commitments' : formData.basis,
+          ...(formData.basisAmount ? { customBasisAmount: Number(formData.basisAmount) } : {}),
+          isAccrual: formData.isAccrual,
+        });
+      }
+      setSavedMessage('Fee calculation saved.');
+      setTimeout(() => navigate('/fee-management'), 800);
     } catch (error) {
-      setErrors([{ field: 'general', message: 'Failed to save fee calculation. Please try again.' }]);
+      setErrors([{ field: 'general', message: apiErrorMessage(error, 'Failed to save fee calculation') }]);
     } finally {
       setLoading(false);
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(amount);
-  };
+  const formatCurrency = (amount: number) =>
+    formatMoney(amount, funds.find(f => f.id === formData.fundId)?.currency || 'USD');
 
   const getErrorForField = (field: string) => {
     return errors.find(error => error.field === field)?.message;
@@ -279,6 +316,11 @@ const FeeCalculationForm: React.FC = () => {
               </div>
               <div className="px-6 py-4 space-y-6">
                 {/* General Errors */}
+                {savedMessage && (
+                  <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded" role="status">
+                    {savedMessage}
+                  </div>
+                )}
                 {errors.some(error => error.field === 'general') && (
                   <div className="bg-red-50 border border-red-200 rounded-md p-4">
                     <div className="flex">
@@ -327,7 +369,7 @@ const FeeCalculationForm: React.FC = () => {
                   >
                     <option value="management">Management Fee</option>
                     <option value="carried_interest">Carried Interest</option>
-                    <option value="other">Other Fee</option>
+
                   </select>
                 </div>
 
@@ -400,7 +442,7 @@ const FeeCalculationForm: React.FC = () => {
                     <option value="nav">Net Asset Value (NAV)</option>
                     <option value="commitments">Committed Capital</option>
                     <option value="invested_capital">Invested Capital</option>
-                    <option value="distributions">Distributions</option>
+
                   </select>
                 </div>
 
@@ -571,7 +613,7 @@ const FeeCalculationForm: React.FC = () => {
                 ) : (
                   <>
                     <CheckCircleIcon className="h-4 w-4 mr-2" />
-                    {isEdit ? 'Update Calculation' : 'Save Calculation'}
+                    {isEdit ? 'Recalculate' : 'Calculate & Save'}
                   </>
                 )}
               </button>
@@ -617,7 +659,13 @@ const FeeCalculationForm: React.FC = () => {
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-sm font-medium text-gray-500">Fee Rate:</span>
-                  <span className="text-sm text-gray-900">{(parseFloat(formData.feeRate) * 100).toFixed(4)}%</span>
+                  <span className="text-sm text-gray-900">{(parseFloat(formData.feeRate) * 100).toFixed(4)}% annual</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium text-gray-500">Period:</span>
+                  <span className="text-sm text-gray-900">
+                    {periodDays(formData.periodStartDate, formData.periodEndDate)} days / 365
+                  </span>
                 </div>
                 <div className="border-t pt-3">
                   <div className="flex justify-between items-center">

@@ -29,6 +29,11 @@ router.get('/investors/:investorId/funds/:fundId/capital-account', AnalyticsCont
 router.post('/funds/:fundId/quarterly-statements', AnalyticsController.generateQuarterlyStatements);
 router.get('/investors/:investorId/funds/:fundId/tax-package', AnalyticsController.generateAnnualTaxPackage);
 
+// ILPA v2.0 and Schedule K-1 Routes
+router.get('/funds/:fundId/ilpa-report', AnalyticsController.getIlpaReport);
+router.get('/investors/:investorId/funds/:fundId/ilpa-report', AnalyticsController.getInvestorIlpaReport);
+router.get('/investors/:investorId/funds/:fundId/k1-package', AnalyticsController.getScheduleK1Package);
+
 // Export Routes
 router.get('/funds/:fundId/export/performance', AnalyticsController.exportFundPerformance);
 router.get('/investors/:investorId/export/portfolio', AnalyticsController.exportInvestorPortfolio);

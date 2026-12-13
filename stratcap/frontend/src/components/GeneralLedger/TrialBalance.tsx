@@ -32,7 +32,9 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
+import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
 import { formatCurrency, formatDate } from '../../utils/formatters';
+import GeneralLedgerTabs from './GeneralLedgerTabs';
 
 interface TrialBalanceAccount {
   accountId: string;
@@ -58,6 +60,7 @@ const TrialBalance: React.FC = () => {
   
   const [trialBalanceData, setTrialBalanceData] = useState<TrialBalanceData | null>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [funds, setFunds] = useState<any[]>([]);
   
   // Filters
@@ -70,73 +73,80 @@ const TrialBalance: React.FC = () => {
 
   useEffect(() => {
     fetchFunds();
-    fetchTrialBalance();
   }, []);
+
+  // Re-run whenever a server-side filter changes (fundId is sent as a query param).
+  useEffect(() => {
+    fetchTrialBalance();
+  }, [selectedFund, accountType, includeInactive, asOfDate.toISOString().split('T')[0]]);
 
   const fetchFunds = async () => {
     try {
-      const response = await api.get('/funds');
-      setFunds(response.data.data || []);
-    } catch (error) {
-      console.error('Error fetching funds:', error);
+      const response = await api.get('/funds', { params: { limit: 100 } });
+      setFunds(asList(response.data));
+    } catch {
+      // The fund filter is optional; the trial balance still loads for all funds.
+      setFunds([]);
     }
   };
 
   const fetchTrialBalance = async () => {
     try {
       setLoading(true);
-      
+      setError(null);
+
       const params = new URLSearchParams({
-        asOfDate: asOfDate.toISOString(),
+        asOfDate: asOfDate.toISOString().split('T')[0],
         includeInactive: includeInactive.toString(),
       });
-      
+
       if (selectedFund) params.append('fundId', selectedFund);
       if (accountType) params.append('accountType', accountType);
       if (category) params.append('category', category);
 
       const response = await api.get(`/general-ledger/trial-balance?${params}`);
-      setTrialBalanceData(response.data.data);
-    } catch (error: any) {
-      console.error('Error fetching trial balance:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to load trial balance',
-        { variant: 'error' }
-      );
+      const data: any = asRecord(response.data) || {};
+      setTrialBalanceData({
+        asOfDate: data.asOfDate || asOfDate.toISOString(),
+        accounts: Array.isArray(data.accounts) ? data.accounts : [],
+        totalDebits: String(data.totalDebits ?? '0'),
+        totalCredits: String(data.totalCredits ?? '0'),
+      });
+    } catch (err) {
+      const message = apiErrorMessage(err, 'Failed to load trial balance');
+      setTrialBalanceData(null);
+      setError(message);
+      enqueueSnackbar(message, { variant: 'error' });
     } finally {
       setLoading(false);
     }
   };
 
-  const exportTrialBalance = async (format: string) => {
-    try {
-      const params = new URLSearchParams({
-        asOfDate: asOfDate.toISOString(),
-        includeInactive: includeInactive.toString(),
-        format,
-      });
-      
-      if (selectedFund) params.append('fundId', selectedFund);
-      if (accountType) params.append('accountType', accountType);
-      if (category) params.append('category', category);
-
-      const response = await api.get(`/general-ledger/trial-balance/export?${params}`, {
-        responseType: 'blob',
-      });
-
-      const blob = new Blob([response.data]);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `trial-balance-${formatDate(asOfDate)}.${format}`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-
-      enqueueSnackbar(`Trial balance exported as ${format.toUpperCase()}`, { variant: 'success' });
-    } catch (error: any) {
-      console.error('Error exporting trial balance:', error);
-      enqueueSnackbar('Failed to export trial balance', { variant: 'error' });
-    }
+  /** The API has no export endpoint, so the CSV is built from the loaded trial balance. */
+  const exportTrialBalance = () => {
+    if (!trialBalanceData) return;
+    const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+      ['Account Number', 'Account Name', 'Type', 'Category', 'Debit', 'Credit', 'Net'],
+      ...trialBalanceData.accounts.map((a) => [
+        a.accountNumber,
+        a.accountName,
+        a.accountType,
+        a.category,
+        a.debitBalance,
+        a.creditBalance,
+        a.netBalance,
+      ]),
+      ['', 'Total', '', '', trialBalanceData.totalDebits, trialBalanceData.totalCredits, ''],
+    ];
+    const csv = rows.map((r) => r.map(escape).join(',')).join('\n');
+    const url = window.URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `trial-balance-${asOfDate.toISOString().split('T')[0]}.csv`;
+    link.click();
+    window.URL.revokeObjectURL(url);
+    enqueueSnackbar('Trial balance exported as CSV', { variant: 'success' });
   };
 
   const printTrialBalance = () => {
@@ -198,7 +208,16 @@ const TrialBalance: React.FC = () => {
       <Box>
         <Typography variant="h4" gutterBottom>
           Trial Balance
+          {selectedFund && (
+            <Chip
+              size="small"
+              label={funds.find((f) => String(f.id) === String(selectedFund))?.name || `Fund #${selectedFund}`}
+              sx={{ ml: 2, verticalAlign: 'middle' }}
+            />
+          )}
         </Typography>
+
+        <GeneralLedgerTabs />
 
         {/* Filters */}
         <Card sx={{ mb: 3 }}>
@@ -208,7 +227,7 @@ const TrialBalance: React.FC = () => {
                 <DatePicker
                   label="As of Date"
                   value={asOfDate}
-                  onChange={(value) => value && setAsOfDate(value)}
+                  onChange={(value) => value && !Number.isNaN(value.getTime()) && setAsOfDate(value)}
                   slotProps={{
                     textField: {
                       fullWidth: true,
@@ -331,28 +350,25 @@ const TrialBalance: React.FC = () => {
                   variant="outlined"
                   size="small"
                   startIcon={<DownloadIcon />}
-                  onClick={() => exportTrialBalance('csv')}
-                  disabled={!trialBalanceData}
+                  onClick={exportTrialBalance}
+                  disabled={!trialBalanceData || trialBalanceData.accounts.length === 0}
                 >
                   CSV
-                </Button>
-                <Button
-                  variant="outlined"
-                  size="small"
-                  startIcon={<DownloadIcon />}
-                  onClick={() => exportTrialBalance('excel')}
-                  disabled={!trialBalanceData}
-                >
-                  Excel
                 </Button>
               </Box>
             </Box>
 
             {loading ? (
               <LinearProgress />
+            ) : error ? (
+              <Alert severity="error">{error}</Alert>
             ) : !trialBalanceData ? (
               <Alert severity="info">
                 Select criteria and click Refresh to generate trial balance
+              </Alert>
+            ) : trialBalanceData.accounts.length === 0 ? (
+              <Alert severity="info">
+                No GL accounts have activity for these criteria. Set up the chart of accounts and post journal entries to see a trial balance.
               </Alert>
             ) : (
               <Box>

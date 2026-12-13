@@ -32,8 +32,8 @@ import {
 import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
-import { QRCodeSVG } from 'qrcode.react';
 import api from '../../services/api';
+import { apiErrorMessage, asRecord } from '../../utils/apiData';
 // import { useAppSelector } from '../../hooks/redux';
 
 interface MFASetupData {
@@ -56,6 +56,7 @@ const MFASetup: React.FC = () => {
   const [backupCodes, setBackupCodes] = useState<string[]>([]);
   const [showBackupDialog, setShowBackupDialog] = useState(false);
   const [setupComplete, setSetupComplete] = useState(false);
+  const [disableCode, setDisableCode] = useState('');
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -64,13 +65,15 @@ const MFASetup: React.FC = () => {
 
   const checkMFAStatus = async () => {
     try {
-      const response = await api.get('/auth/mfa/status');
-      if (response.data.data.isEnabled) {
+      // There is no MFA status endpoint; the profile carries `mfaEnabled`.
+      const response = await api.get('/auth/profile');
+      const profile: any = asRecord(response.data);
+      if (profile?.mfaEnabled) {
         setSetupComplete(true);
-        setActiveStep(3);
+        setActiveStep(0);
       }
-    } catch (error) {
-      console.error('Error checking MFA status:', error);
+    } catch {
+      // Leave the page in its "not enabled" state if the profile can't be read.
     }
   };
 
@@ -78,15 +81,12 @@ const MFASetup: React.FC = () => {
     try {
       setLoading(true);
       const response = await api.post('/auth/mfa/setup');
-      setMfaSetupData(response.data.data);
-      setBackupCodes(response.data.data.backupCodes);
+      const data: any = asRecord(response.data) || {};
+      setMfaSetupData({ secret: data.secret || '', qrCode: data.qrCode || '' });
+      setBackupCodes(Array.isArray(data.backupCodes) ? data.backupCodes : []);
       setActiveStep(1);
     } catch (error: any) {
-      console.error('Error initiating MFA setup:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to initiate MFA setup',
-        { variant: 'error' }
-      );
+      enqueueSnackbar(apiErrorMessage(error, 'Failed to initiate MFA setup'), { variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -100,20 +100,13 @@ const MFASetup: React.FC = () => {
     onSubmit: async (values: MFASetupData) => {
       try {
         setLoading(true);
-        await api.post('/auth/mfa/verify-setup', {
-          token: values.verificationCode,
-          secret: mfaSetupData?.secret || '',
-        });
+        await api.post('/auth/mfa/verify', { token: values.verificationCode });
         
         setSetupComplete(true);
         setActiveStep(2);
         enqueueSnackbar('MFA setup completed successfully', { variant: 'success' });
       } catch (error: any) {
-        console.error('Error verifying MFA:', error);
-        enqueueSnackbar(
-          error.response?.data?.message || 'Invalid verification code',
-          { variant: 'error' }
-        );
+        enqueueSnackbar(apiErrorMessage(error, 'Invalid verification code'), { variant: 'error' });
       } finally {
         setLoading(false);
       }
@@ -123,17 +116,16 @@ const MFASetup: React.FC = () => {
   const disableMFA = async () => {
     try {
       setLoading(true);
-      await api.post('/auth/mfa/disable');
+      // The API requires proof: a current authenticator code.
+      await api.post('/auth/mfa/disable', { token: disableCode.trim() });
       setSetupComplete(false);
       setActiveStep(0);
       setMfaSetupData(null);
+      setBackupCodes([]);
+      setDisableCode('');
       enqueueSnackbar('MFA disabled successfully', { variant: 'info' });
     } catch (error: any) {
-      console.error('Error disabling MFA:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to disable MFA',
-        { variant: 'error' }
-      );
+      enqueueSnackbar(apiErrorMessage(error, 'Failed to disable MFA'), { variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -197,7 +189,7 @@ const MFASetup: React.FC = () => {
 
               <Alert severity="info" sx={{ mb: 3 }}>
                 Multi-factor authentication adds an extra layer of security to your account.
-                You'll need an authenticator app like Google Authenticator or Authy.
+                You&apos;ll need an authenticator app like Google Authenticator or Authy.
               </Alert>
 
               <Stepper activeStep={activeStep} orientation="vertical">
@@ -217,11 +209,18 @@ const MFASetup: React.FC = () => {
                         <Alert severity="success" sx={{ mb: 2 }}>
                           MFA is currently enabled on your account
                         </Alert>
+                        <TextField
+                          size="small"
+                          label="Authenticator code"
+                          value={disableCode}
+                          onChange={(e) => setDisableCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          sx={{ mr: 2, width: 180 }}
+                        />
                         <Button
                           variant="outlined"
                           color="error"
                           onClick={disableMFA}
-                          disabled={loading}
+                          disabled={loading || disableCode.length !== 6}
                         >
                           Disable MFA
                         </Button>
@@ -253,7 +252,8 @@ const MFASetup: React.FC = () => {
                     
                     {mfaSetupData?.qrCode && (
                       <Box sx={{ textAlign: 'center', mb: 3 }}>
-                        <QRCodeSVG value={mfaSetupData?.qrCode || ''} size={200} />
+                        {/* The API returns the QR code as a PNG data URL. */}
+                        <img src={mfaSetupData.qrCode} alt="MFA QR code" width={200} height={200} />
                       </Box>
                     )}
 
@@ -262,7 +262,7 @@ const MFASetup: React.FC = () => {
                         <strong>Manual Setup Key:</strong> {mfaSetupData?.secret}
                       </Typography>
                       <Typography variant="body2" sx={{ mt: 1 }}>
-                        If you can't scan the QR code, enter this key manually in your authenticator app.
+                        If you can&apos;t scan the QR code, enter this key manually in your authenticator app.
                       </Typography>
                     </Alert>
 
@@ -272,7 +272,7 @@ const MFASetup: React.FC = () => {
                       disabled={!mfaSetupData}
                       startIcon={<SmartphoneIcon />}
                     >
-                      I've Added the Account
+                      I&apos;ve Added the Account
                     </Button>
                   </StepContent>
                 </Step>
@@ -410,7 +410,7 @@ const MFASetup: React.FC = () => {
               </Typography>
               <Typography variant="body2" color="textSecondary">
                 • Keep your backup codes in a secure location
-                • Don't share your authenticator codes with anyone
+                • Don&apos;t share your authenticator codes with anyone
                 • Contact support if you lose access to your device
               </Typography>
             </CardContent>
@@ -437,7 +437,7 @@ const MFASetup: React.FC = () => {
           </Alert>
           
           <Grid container spacing={1}>
-            {backupCodes.map((code, index) => (
+            {(backupCodes || []).map((code, index) => (
               <Grid size={6} key={index}>
                 <Chip
                   label={code}

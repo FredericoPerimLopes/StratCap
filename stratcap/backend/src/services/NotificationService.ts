@@ -59,6 +59,14 @@ export interface TemplateVariables {
 
 class NotificationService {
   /**
+   * Whether an active template of this type exists, so callers can skip sending instead of failing
+   */
+  async hasActiveTemplate(type: 'capital_call' | 'distribution'): Promise<boolean> {
+    const count = await NotificationTemplate.count({ where: { type, isActive: true } });
+    return count > 0;
+  }
+
+  /**
    * Send capital call notification to investor
    */
   async sendCapitalCallNotification(

@@ -1,6 +1,7 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
 import { store } from '../store/store';
 import { clearCredentials, refreshTokens } from '../store/slices/authSlice';
+import type { FundAssetClass, FundLiquidityStructure } from '../types/api';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -28,6 +29,38 @@ api.interceptors.request.use(
   }
 );
 
+// Auth endpoints answer 401 for bad credentials or a bad refresh token; retrying them through a
+// refresh would loop.
+const AUTH_ENDPOINTS = ['/auth/login', '/auth/register', '/auth/refresh-token'];
+const isAuthEndpoint = (url?: string) => !!url && AUTH_ENDPOINTS.some((path) => url.includes(path));
+
+// Every 401 that arrives while a refresh is running waits on this one promise.
+let refreshPromise: Promise<string> | null = null;
+
+const refreshAccessToken = (): Promise<string> => {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const res = await store.dispatch(refreshTokens());
+      if (refreshTokens.fulfilled.match(res) && res.payload?.token) {
+        return res.payload.token;
+      }
+      throw new Error('Token refresh failed');
+    })().finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+};
+
+const signOutAndRedirect = () => {
+  store.dispatch(clearCredentials());
+  localStorage.removeItem('token');
+  localStorage.removeItem('refreshToken');
+  if (!window.location.pathname.startsWith('/auth/login')) {
+    window.location.href = '/auth/login';
+  }
+};
+
 // Response interceptor
 api.interceptors.response.use(
   (response: AxiosResponse) => {
@@ -36,29 +69,38 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const originalRequest = error.config as any;
 
-    if (error.response?.status === 401 && !originalRequest._retry) {
-      originalRequest._retry = true;
-
-      try {
-        await store.dispatch(refreshTokens());
-        const token = localStorage.getItem('token');
-        if (token && originalRequest) {
-          originalRequest.headers.Authorization = `Bearer ${token}`;
-          return api(originalRequest);
-        }
-      } catch (refreshError) {
-        store.dispatch(clearCredentials());
-        localStorage.removeItem('token');
-        localStorage.removeItem('refreshToken');
-        window.location.href = '/login';
-      }
+    if (
+      error.response?.status !== 401 ||
+      !originalRequest ||
+      originalRequest._retry ||
+      isAuthEndpoint(originalRequest.url)
+    ) {
+      return Promise.reject(error);
     }
 
-    return Promise.reject(error);
+    const storedRefreshToken = localStorage.getItem('refreshToken');
+    if (!storedRefreshToken) {
+      signOutAndRedirect();
+      return Promise.reject(error);
+    }
+
+    originalRequest._retry = true;
+    try {
+      const token = await refreshAccessToken();
+      originalRequest.headers = originalRequest.headers ?? {};
+      originalRequest.headers.Authorization = `Bearer ${token}`;
+      return api(originalRequest);
+    } catch {
+      signOutAndRedirect();
+      return Promise.reject(error);
+    }
   }
 );
 
 // API response interface
+/** Decimal amounts arrive as strings (DECIMAL columns) or numbers (computed values). */
+export type DecimalValue = string | number | null;
+
 interface APIResponse<T = any> {
   success: boolean;
   data: T;
@@ -135,8 +177,25 @@ export const fundFamilyAPI = {
 };
 
 // Fund API
+export type {
+  Fund,
+  FundAssetClass,
+  FundLiquidityStructure,
+  FundTaxStructure,
+  FundParentSummary,
+} from '../types/api';
+
+export interface FundListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  fundFamilyId?: number;
+  assetClass?: FundAssetClass;
+  liquidityStructure?: FundLiquidityStructure;
+}
+
 export const fundAPI = {
-  getAll: (params?: { page?: number; limit?: number; search?: string; fundFamilyId?: number }) =>
+  getAll: (params?: FundListParams) =>
     api.get<APIResponse<any[]>>('/funds', { params }),
 
   getById: (id: number) => api.get<APIResponse<any>>(`/funds/${id}`),
@@ -146,6 +205,9 @@ export const fundAPI = {
   update: (id: number, data: any) => api.patch<APIResponse<any>>(`/funds/${id}`, data),
 
   delete: (id: number) => api.delete<APIResponse>(`/funds/${id}`),
+
+  getInvestorClasses: (fundId: number) =>
+    api.get<APIResponse<any[]>>(`/funds/${fundId}/investor-classes`),
 };
 
 // Investor API
@@ -162,6 +224,16 @@ export const investorAPI = {
   update: (id: number, data: any) => api.patch<APIResponse<any>>(`/investors/${id}`, data),
 
   delete: (id: number) => api.delete<APIResponse>(`/investors/${id}`),
+
+  getPortfolio: (id: number) => api.get<APIResponse<any>>(`/investors/${id}/portfolio`),
+
+  getDueDiligence: (id: number) => api.get<APIResponse<any>>(`/investors/${id}/due-diligence`),
+
+  updateKycStatus: (id: number, kycStatus: 'pending' | 'approved' | 'rejected' | 'expired') =>
+    api.patch<APIResponse<any>>(`/investors/${id}/kyc-status`, { kycStatus }),
+
+  updateAmlStatus: (id: number, amlStatus: 'pending' | 'approved' | 'rejected' | 'expired') =>
+    api.patch<APIResponse<any>>(`/investors/${id}/aml-status`, { amlStatus }),
 };
 
 // Commitment API
@@ -175,6 +247,9 @@ export const commitmentAPI = {
 
   update: (id: number, data: any) => api.patch<APIResponse<any>>(`/commitments/${id}`, data),
 
+  updateStatus: (id: number, status: 'pending' | 'active' | 'suspended' | 'terminated', reason?: string) =>
+    api.patch<APIResponse<any>>(`/commitments/${id}/status`, { status, reason }),
+
   delete: (id: number) => api.delete<APIResponse>(`/commitments/${id}`),
 };
 
@@ -187,16 +262,32 @@ export const capitalActivityAPI = {
 
   create: (data: any) => api.post<APIResponse<any>>('/capital-activities', data),
 
-  update: (id: number, data: any) => api.patch<APIResponse<any>>(`/capital-activities/${id}`, data),
+  update: (id: number, data: any) => api.put<APIResponse<any>>(`/capital-activities/${id}`, data),
+
+  cancel: (id: number, reason?: string) =>
+    api.put<APIResponse<any>>(`/capital-activities/${id}/cancel`, { reason }),
 
   delete: (id: number) => api.delete<APIResponse>(`/capital-activities/${id}`),
 
-  approve: (id: number) => api.post<APIResponse>(`/capital-activities/${id}/approve`),
+  approve: (id: number) => api.put<APIResponse>(`/capital-activities/${id}/approve`),
 
   complete: (id: number) => api.post<APIResponse>(`/capital-activities/${id}/complete`),
   
   // Capital Call specific endpoints
-  createCapitalCall: (data: any) => 
+  createCapitalCall: (data: {
+    fundId: number;
+    eventNumber: string;
+    eventDate: string;
+    dueDate?: string;
+    description: string;
+    totalAmount: string;
+    baseAmount?: string;
+    feeAmount?: string;
+    expenseAmount?: string;
+    purpose?: string;
+    allocationMethod: 'pro_rata' | 'custom' | 'class_based';
+    customAllocations?: Array<{ commitmentId: number; amount: string }>;
+  }) => 
     api.post<APIResponse<any>>('/capital-activities/capital-calls', data),
   getCapitalCallTemplate: (fundId: number) => 
     api.get<APIResponse<any>>(`/capital-activities/capital-calls/template/${fundId}`),
@@ -206,7 +297,22 @@ export const capitalActivityAPI = {
     api.post<APIResponse<any>>(`/capital-activities/${id}/notifications`, options),
   
   // Distribution specific endpoints
-  createDistribution: (data: any) => 
+  createDistribution: (data: {
+    fundId: number;
+    eventNumber: string;
+    eventDate: string;
+    description: string;
+    totalDistributionAmount: string;
+    distributionBreakdown: {
+      returnOfCapital: string;
+      gain: string;
+      carriedInterest: string;
+      managementFees: string;
+      otherFees: string;
+      expenses: string;
+    };
+    waterfallTier?: number;
+  }) => 
     api.post<APIResponse<any>>('/capital-activities/distributions', data),
   getDistributionTemplate: (fundId: number) => 
     api.get<APIResponse<any>>(`/capital-activities/distributions/template/${fundId}`)
@@ -219,9 +325,11 @@ export const transactionAPI = {
     limit?: number;
     fundId?: number;
     commitmentId?: number;
-    type?: string;
-    dateFrom?: string;
-    dateTo?: string;
+    capitalActivityId?: number;
+    transactionType?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
   }) => api.get<APIResponse<any[]>>('/transactions', { params }),
 
   getById: (id: number) => api.get<APIResponse<any>>(`/transactions/${id}`),
@@ -304,22 +412,38 @@ export const feeAPI = {
 };
 
 // Waterfall API
+export type WaterfallStructure = 'european' | 'american';
+export type PreferredReturnCompounding = 'compound' | 'simple';
+
 export const waterfallAPI = {
   // Main waterfall calculations
   calculateWaterfall: (data: {
     fundId: number;
-    totalProceedsAmount: number;
-    asOfDate: string;
-    distributionScenario?: string;
-    customParameters?: object;
+    distributionAmount: string;
+    distributionDate: string;
+    calculationType?: 'distribution' | 'hypothetical' | 'irr_analysis';
+    capitalActivityId?: number;
+    waterfallType?: WaterfallStructure;
+    preferredReturnCompounding?: PreferredReturnCompounding;
   }) => api.post<APIResponse<any>>('/waterfall/calculate', data),
+
+  // GP clawback exposure (carry paid vs carry earned on whole-fund results)
+  calculateClawback: (data: {
+    fundId: number;
+    asOfDate?: string;
+    waterfallType?: WaterfallStructure;
+    totalDistributions?: string;
+    totalContributions?: string;
+    totalCarriedInterestPaid?: string;
+    carriedInterestRate?: string;
+  }) => api.post<APIResponse<any>>('/waterfall/clawback/calculate', data),
 
   // Get waterfall calculations
   getWaterfallCalculation: (id: number) => 
     api.get<APIResponse<any>>(`/waterfall/${id}`),
 
-  getFundWaterfallCalculations: (fundId: number) => 
-    api.get<APIResponse<any[]>>(`/waterfall/fund/${fundId}`),
+  getFundWaterfallCalculations: (fundId: number, params?: { page?: number; limit?: number }) =>
+    api.get<APIResponse<any>>(`/waterfall/fund/${fundId}`, { params }),
 
   // Hypothetical scenarios
   createHypotheticalScenarios: (data: {
@@ -366,7 +490,34 @@ export const waterfallAPI = {
   }) => api.post<APIResponse<any>>('/waterfall/carried-interest/calculate', data),
 };
 
+// Report API
+export const reportAPI = {
+  getDashboard: () => api.get<APIResponse<any>>('/reports/dashboard'),
+
+  getFundPerformance: (fundId: number, params?: { startDate?: string; endDate?: string }) =>
+    api.get<APIResponse<any>>(`/reports/fund/${fundId}/performance`, { params }),
+
+  exportReport: (reportType: string, params: { format: 'csv' | 'xlsx' | 'pdf' | 'json'; fundId?: number; investorId?: number; startDate?: string; endDate?: string }) =>
+    api.get<Blob>(`/reports/export/${reportType}`, { params, responseType: 'blob' }),
+};
+
 // Investor Transfer API
+export interface InvestorTransferPayload {
+  fundId: number;
+  commitmentId: number;
+  transferorId: number;
+  transfereeId: number;
+  transferType: 'full' | 'partial';
+  transferAmount?: string;
+  transferPercentage?: string;
+  transferDate: string;
+  effectiveDate: string;
+  transferReason: string;
+  pricePerUnit?: string;
+  totalConsideration?: string;
+  notes?: string;
+}
+
 export const investorTransferAPI = {
   // Get all transfers with filtering
   getAll: (params?: {
@@ -382,20 +533,16 @@ export const investorTransferAPI = {
   // Get transfer by ID
   getById: (id: number) => api.get<APIResponse<any>>(`/investor-transfers/${id}`),
 
-  // Create new transfer
-  create: (data: {
-    fromInvestorId: number;
-    toInvestorId: number;
-    fundId: number;
-    transferType: string;
-    interestAmount: number;
-    effectiveDate: string;
-    reason: string;
-    documents?: any[];
-    restrictions?: any;
-    approvalRequired?: boolean;
-    legalDocuments?: any[];
-  }) => api.post<APIResponse<any>>('/investor-transfers', data),
+  getByFund: (fundId: number, params?: {
+    status?: string;
+    transferType?: 'full' | 'partial';
+    page?: number;
+    limit?: number;
+  }) => api.get<APIResponse<any>>(`/investor-transfers/fund/${fundId}`, { params }),
+
+  // Create new transfer (POST /investor-transfers)
+  create: (data: InvestorTransferPayload | Record<string, any>) =>
+    api.post<APIResponse<any>>('/investor-transfers', data),
 
   // Update transfer
   update: (id: number, data: any) => 
@@ -411,6 +558,7 @@ export const investorTransferAPI = {
   reject: (id: number, data: { reason: string }) => 
     api.post<APIResponse>(`/investor-transfers/${id}/reject`, data),
   execute: (id: number) => api.post<APIResponse>(`/investor-transfers/${id}/execute`),
+  complete: (id: number) => api.post<APIResponse<any>>(`/investor-transfers/${id}/complete`),
 
   // Validation and checks
   validateTransfer: (data: {
@@ -461,16 +609,16 @@ export const creditFacilityAPI = {
   getAll: (params?: { page?: number; limit?: number; search?: string; status?: string }) =>
     api.get<APIResponse<any[]>>('/credit-facilities', { params }),
 
-  getById: (id: number) => api.get<APIResponse<any>>(`/credit-facilities/${id}`),
+  getById: (id: string | number) => api.get<APIResponse<any>>(`/credit-facilities/${id}`),
 
   create: (data: any) => api.post<APIResponse<any>>('/credit-facilities', data),
 
-  update: (id: number, data: any) => api.patch<APIResponse<any>>(`/credit-facilities/${id}`, data),
+  update: (id: string | number, data: any) => api.put<APIResponse<any>>(`/credit-facilities/${id}`, data),
 
-  delete: (id: number) => api.delete<APIResponse>(`/credit-facilities/${id}`),
+  delete: (id: string | number) => api.delete<APIResponse>(`/credit-facilities/${id}`),
 
   // Drawdown Operations
-  createDrawdown: (facilityId: number, data: {
+  createDrawdown: (facilityId: string | number, data: {
     amount: number;
     requestedDate: string;
     purpose: string;
@@ -478,122 +626,95 @@ export const creditFacilityAPI = {
     interestRate?: number;
   }) => api.post<APIResponse<any>>(`/credit-facilities/${facilityId}/drawdowns`, data),
 
-  getDrawdowns: (facilityId: number, params?: { page?: number; limit?: number }) =>
+  getDrawdowns: (facilityId: string | number, params?: { page?: number; limit?: number }) =>
     api.get<APIResponse<any[]>>(`/credit-facilities/${facilityId}/drawdowns`, { params }),
 
-  approveDrawdown: (drawdownId: number) => 
+  approveDrawdown: (drawdownId: string | number) => 
     api.post<APIResponse>(`/credit-facilities/drawdowns/${drawdownId}/approve`),
 
-  executeDrawdown: (drawdownId: number) => 
+  executeDrawdown: (drawdownId: string | number) => 
     api.post<APIResponse>(`/credit-facilities/drawdowns/${drawdownId}/execute`),
 
   // Paydown Operations
-  createPaydown: (facilityId: number, data: {
+  createPaydown: (facilityId: string | number, data: {
     amount: number;
     paydownDate: string;
     paydownType: 'principal' | 'interest' | 'both';
     accountingDate?: string;
   }) => api.post<APIResponse<any>>(`/credit-facilities/${facilityId}/paydowns`, data),
 
-  getPaydowns: (facilityId: number, params?: { page?: number; limit?: number }) =>
+  getPaydowns: (facilityId: string | number, params?: { page?: number; limit?: number }) =>
     api.get<APIResponse<any[]>>(`/credit-facilities/${facilityId}/paydowns`, { params }),
 
   // Outstanding Balance and Reporting
-  getOutstandingBalance: (facilityId: number, asOfDate?: string) =>
+  getOutstandingBalance: (facilityId: string | number, asOfDate?: string) =>
     api.get<APIResponse<any>>(`/credit-facilities/${facilityId}/balance`, { 
       params: { asOfDate } 
     }),
 
-  getUtilizationReport: (facilityId: number, params?: {
+  getUtilizationReport: (facilityId: string | number, params?: {
     startDate?: string;
     endDate?: string;
   }) => api.get<APIResponse<any>>(`/credit-facilities/${facilityId}/utilization`, { params }),
 
   // Interest Calculations
-  calculateInterest: (facilityId: number, data: {
+  calculateInterest: (facilityId: string | number, data: {
     startDate: string;
     endDate: string;
     principalAmount?: number;
   }) => api.post<APIResponse<any>>(`/credit-facilities/${facilityId}/interest/calculate`, data),
 
   // Covenant Monitoring
-  getCovenants: (facilityId: number) =>
+  getCovenants: (facilityId: string | number) =>
     api.get<APIResponse<any[]>>(`/credit-facilities/${facilityId}/covenants`),
 
-  checkCovenantCompliance: (facilityId: number, asOfDate: string) =>
+  checkCovenantCompliance: (facilityId: string | number, asOfDate: string) =>
     api.post<APIResponse<any>>(`/credit-facilities/${facilityId}/covenants/check`, { asOfDate }),
 };
 
 // Document Management API
+export const DOCUMENT_CATEGORIES = ['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'] as const;
+export const DOCUMENT_ENTITY_TYPES = ['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'] as const;
+export const DOCUMENT_STATUSES = ['pending', 'processing', 'approved', 'rejected', 'archived'] as const;
+export const DOCUMENT_ACCESS_LEVELS = ['public', 'internal', 'confidential', 'restricted'] as const;
+
+export interface DocumentListParams {
+  category?: string;
+  entityType?: string;
+  entityId?: number;
+  status?: string;
+  textSearch?: string;
+  page?: number;
+  limit?: number;
+}
+
 export const documentAPI = {
-  // Document CRUD
-  getAll: (params?: {
-    page?: number;
-    limit?: number;
-    search?: string;
-    category?: string;
-    entityType?: string;
-    entityId?: number;
-  }) => api.get<APIResponse<any[]>>('/documents', { params }),
+  // GET /documents — same filters as /documents/search
+  list: (params?: DocumentListParams) => api.get<APIResponse<any>>('/documents', { params }),
 
-  getById: (id: number) => api.get<APIResponse<any>>(`/documents/${id}`),
+  search: (params?: DocumentListParams) => api.get<APIResponse<any>>('/documents/search', { params }),
 
-  upload: (data: FormData) =>
-    api.post<APIResponse<any>>('/documents/upload', data, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+  getById: (id: string) => api.get<APIResponse<any>>(`/documents/${id}`),
+
+  // Multipart: `document` file + category, entityType, entityId, accessLevel, requiresApproval
+  upload: (formData: FormData) =>
+    api.post<APIResponse<any>>('/documents/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 60000,
     }),
 
-  update: (id: number, data: {
-    name?: string;
-    description?: string;
-    category?: string;
-    tags?: string[];
-  }) => api.patch<APIResponse<any>>(`/documents/${id}`, data),
+  download: (id: string) => api.get<Blob>(`/documents/${id}/download`, { responseType: 'blob' }),
 
-  delete: (id: number) => api.delete<APIResponse>(`/documents/${id}`),
+  approve: (id: string, data: { decision: 'approve' | 'reject'; comments?: string }) =>
+    api.post<APIResponse<any>>(`/documents/${id}/approve`, data),
 
-  download: (id: number) => api.get(`/documents/${id}/download`, { responseType: 'blob' }),
+  delete: (id: string, reason?: string) =>
+    api.delete<APIResponse>(`/documents/${id}`, reason ? { data: { reason } } : undefined),
 
-  // Document Organization
-  createFolder: (data: { name: string; parentId?: number; description?: string }) =>
-    api.post<APIResponse<any>>('/documents/folders', data),
+  getPendingApprovals: (params?: { category?: string; entityType?: string }) =>
+    api.get<APIResponse<any[]>>('/documents/approvals/pending', { params }),
 
-  getFolders: (parentId?: number) =>
-    api.get<APIResponse<any[]>>('/documents/folders', { params: { parentId } }),
-
-  moveDocument: (documentId: number, folderId: number) =>
-    api.patch<APIResponse>(`/documents/${documentId}/move`, { folderId }),
-
-  // Document Sharing and Permissions
-  shareDocument: (documentId: number, data: {
-    recipientEmails: string[];
-    permissions: string[];
-    expirationDate?: string;
-  }) => api.post<APIResponse<any>>(`/documents/${documentId}/share`, data),
-
-  getSharedDocuments: () => api.get<APIResponse<any[]>>('/documents/shared'),
-
-  // Document Versioning
-  getVersions: (documentId: number) =>
-    api.get<APIResponse<any[]>>(`/documents/${documentId}/versions`),
-
-  createVersion: (documentId: number, file: FormData) =>
-    api.post<APIResponse<any>>(`/documents/${documentId}/versions`, file, {
-      headers: { 'Content-Type': 'multipart/form-data' }
-    }),
-
-  // Search and Metadata
-  search: (query: string, filters?: {
-    category?: string;
-    dateFrom?: string;
-    dateTo?: string;
-    entityType?: string;
-  }) => api.get<APIResponse<any[]>>('/documents/search', { 
-    params: { query, ...filters } 
-  }),
-
-  extractMetadata: (documentId: number) =>
-    api.post<APIResponse<any>>(`/documents/${documentId}/extract-metadata`),
+  getVersions: (id: string) => api.get<APIResponse<any[]>>(`/documents/${id}/versions`),
 };
 
 // Global Entity API
@@ -799,6 +920,11 @@ export const generalLedgerAPI = {
     accountId?: number;
     status?: string;
     reference?: string;
+    fundId?: number;
+    sourceType?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
   }) => api.get<APIResponse<any[]>>('/general-ledger/journal-entries', { params }),
 
   getJournalEntryById: (id: number) =>
@@ -834,6 +960,7 @@ export const generalLedgerAPI = {
   // Trial Balance
   getTrialBalance: (params: {
     asOfDate: string;
+    fundId?: number;
     accountLevel?: number;
     includeZeroBalances?: boolean;
     accountTypes?: string[];
@@ -905,9 +1032,350 @@ export const generalLedgerAPI = {
     api.post<APIResponse>(`/general-ledger/periods/${periodId}/reopen`, data),
 };
 
+// Portfolio Investments & Valuations API
+export type InvestmentType = 'equity' | 'debt' | 'hybrid' | 'other';
+
+export interface InvestmentPayload {
+  fundId: number;
+  name: string;
+  code: string;
+  investmentType: InvestmentType;
+  sector?: string;
+  geography?: string;
+  investmentDate: string;
+  initialCost: string;
+  description?: string;
+}
+
+export interface ValuationPayload {
+  valuationDate: string;
+  fairValue: string;
+  realizedProceeds?: string;
+  valuationMethod?: string;
+  notes?: string;
+}
+
+export const investmentAPI = {
+  getAll: (params?: { fundId?: number; status?: string; page?: number; limit?: number }) =>
+    api.get<APIResponse<any>>('/investments', { params }),
+
+  getByFund: (fundId: number) => api.get<APIResponse<any>>('/investments', { params: { fundId } }),
+
+  getById: (id: number) => api.get<APIResponse<any>>(`/investments/${id}`),
+
+  create: (data: InvestmentPayload) => api.post<APIResponse<any>>('/investments', data),
+
+  update: (id: number, data: Partial<InvestmentPayload> & Record<string, any>) =>
+    api.put<APIResponse<any>>(`/investments/${id}`, data),
+
+  delete: (id: number) => api.delete<APIResponse>(`/investments/${id}`),
+
+  recordValuation: (id: number, data: ValuationPayload) =>
+    api.post<APIResponse<any>>(`/investments/${id}/valuations`, data),
+
+  getValuations: (id: number) => api.get<APIResponse<any>>(`/investments/${id}/valuations`),
+};
+
+// Real Estate API (properties/SPVs, property debt, promote waterfall, RE fees)
+export type PropertyDebtLoanType = 'senior_mortgage' | 'construction' | 'mezzanine' | 'bridge' | 'preferred_equity';
+export type RealEstateFeeType = 'acquisition' | 'asset_management' | 'development' | 'disposition';
+
+export interface PropertyDrawPayload {
+  drawAmount: string;
+  drawDate?: string;
+  description?: string;
+  capexCategory?: string;
+}
+
+export const RE_DISTRIBUTION_CATEGORIES = [
+  'operating_income',
+  'refinancing_proceeds',
+  'return_of_capital',
+  'disposition_gain',
+] as const;
+export type RealEstateDistributionCategory = typeof RE_DISTRIBUTION_CATEGORIES[number];
+
+export interface RealEstateDistributionPayload {
+  eventNumber: string;
+  eventDate: string;
+  description?: string;
+  distributionCategory: RealEstateDistributionCategory;
+  totalDistributionAmount: string;
+  propertyId?: number;
+  notes?: string;
+}
+
+/** Distribution event the API created; extra keys (allocations, GL entries) pass through. */
+export interface RealEstateDistributionResult {
+  id?: number;
+  eventNumber?: string;
+  eventDate?: string;
+  distributionCategory?: RealEstateDistributionCategory;
+  totalDistributionAmount?: DecimalValue;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export const realEstateAPI = {
+  getProperties: (fundId?: number) =>
+    api.get<APIResponse<any[]>>('/real-estate/properties', { params: { fundId } }),
+
+  getProperty: (id: number) => api.get<APIResponse<any>>(`/real-estate/properties/${id}`),
+
+  createProperty: (data: any) => api.post<APIResponse<any>>('/real-estate/properties', data),
+
+  updateProperty: (id: number, data: any) => api.patch<APIResponse<any>>(`/real-estate/properties/${id}`, data),
+
+  deleteProperty: (id: number) => api.delete<APIResponse>(`/real-estate/properties/${id}`),
+
+  getPropertyDebt: (propertyId: number) =>
+    api.get<APIResponse<any[]>>(`/real-estate/properties/${propertyId}/debt`),
+
+  createPropertyDebt: (propertyId: number, data: any) =>
+    api.post<APIResponse<any>>(`/real-estate/properties/${propertyId}/debt`, data),
+
+  drawDebt: (debtId: number, data: PropertyDrawPayload) =>
+    api.post<APIResponse<any>>(`/real-estate/debt/${debtId}/draw`, data),
+
+  getFundSummary: (fundId: number) => api.get<APIResponse<any>>(`/real-estate/funds/${fundId}/summary`),
+
+  calculateFee: (data: any) => api.post<APIResponse<any>>('/real-estate/fees/calculate', data),
+
+  calculatePromoteWaterfall: (data: any) =>
+    api.post<APIResponse<any>>('/real-estate/promote-waterfall/calculate', data),
+
+  createDistribution: (fundId: number, data: RealEstateDistributionPayload) =>
+    api.post<APIResponse<RealEstateDistributionResult>>(`/real-estate/funds/${fundId}/distributions`, data),
+};
+
+// Hedge Fund API (share classes, NAV, subscriptions/redemptions, HWM & crystallization, analytics)
+export type HedgeOrderType = 'subscription' | 'redemption' | 'side_pocket_transfer';
+
+export interface RedemptionBatchRequest {
+  investorEntityId: number;
+  requestedAmount: string;
+  waiveLockUp?: boolean;
+  waiveNotice?: boolean;
+}
+
+export interface RedemptionBatchPayload {
+  shareClassId: number;
+  settlementDate: string;
+  requestDate?: string;
+  requests: RedemptionBatchRequest[];
+}
+
+export interface RedemptionBatchOrderResult {
+  id?: number;
+  investorEntityId: number;
+  requestedAmount?: DecimalValue;
+  approvedAmount?: DecimalValue;
+  gatedAmount?: DecimalValue;
+  shares?: DecimalValue;
+  status?: string;
+  reason?: string | null;
+  [key: string]: unknown;
+}
+
+export interface RedemptionBatchResult {
+  fundGateApplied?: boolean;
+  fundGatePct?: DecimalValue;
+  totalRequested?: DecimalValue;
+  totalApproved?: DecimalValue;
+  totalGated?: DecimalValue;
+  orders?: RedemptionBatchOrderResult[];
+  results?: RedemptionBatchOrderResult[];
+  [key: string]: unknown;
+}
+
+export interface SeriesRollUpPayload {
+  shareClassId: number;
+  asOfDate?: string;
+  navPerShare?: string;
+}
+
+export interface SeriesRollUpResult {
+  rolledUp?: Array<Record<string, unknown>> | number;
+  skipped?: Array<Record<string, unknown>> | number;
+  [key: string]: unknown;
+}
+
+export interface CrystallizePayload {
+  shareClassId: number;
+  crystallizationDate: string;
+  navPerShare?: string;
+}
+
+export const hedgeFundAPI = {
+  getShareClasses: (fundId: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/share-classes`),
+
+  createShareClass: (fundId: number, data: any) =>
+    api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/share-classes`, data),
+
+  updateShareClass: (id: number, data: any) => api.patch<APIResponse<any>>(`/hedge-funds/share-classes/${id}`, data),
+
+  getNavValuations: (fundId: number, shareClassId?: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/nav`, { params: { shareClassId } }),
+
+  strikeNav: (fundId: number, data: any) => api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/nav/strike`, data),
+
+  getOrders: (fundId: number, params?: any) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/orders`, { params }),
+
+  submitOrder: (fundId: number, data: any) => api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/orders`, data),
+
+  getHighWaterMarks: (fundId: number) =>
+    api.get<APIResponse<any[]>>(`/hedge-funds/funds/${fundId}/high-water-marks`),
+
+  crystallize: (fundId: number, data: CrystallizePayload) =>
+    api.post<APIResponse<any>>(`/hedge-funds/funds/${fundId}/crystallize`, data),
+
+  getAnalytics: (fundId: number, shareClassId?: number) =>
+    api.get<APIResponse<any>>(`/hedge-funds/funds/${fundId}/analytics`, { params: { shareClassId } }),
+
+  processRedemptionBatch: (fundId: number, data: RedemptionBatchPayload) =>
+    api.post<APIResponse<RedemptionBatchResult>>(`/hedge-funds/funds/${fundId}/orders/process-batch`, data),
+
+  rollUpSeries: (fundId: number, data: SeriesRollUpPayload) =>
+    api.post<APIResponse<SeriesRollUpResult>>(`/hedge-funds/funds/${fundId}/series/roll-up`, data),
+};
+
+// LP Portal API (investor-scoped overview, notices, documents, hedge positions, ILPA & K-1)
+export interface LpPortalScope {
+  investorEntityId?: number;
+}
+
+export interface LpPortalInvestor {
+  id: number;
+  name: string;
+  investorType?: string | null;
+  email?: string | null;
+  [key: string]: unknown;
+}
+
+export interface LpPortalFundRef {
+  id: number;
+  name: string;
+  currency?: string | null;
+  assetClass?: string | null;
+  [key: string]: unknown;
+}
+
+export interface LpPortalSummary {
+  totalCommitment: DecimalValue;
+  totalCalled: DecimalValue;
+  totalReturned: DecimalValue;
+  unfunded: DecimalValue;
+  hedgeNav: DecimalValue;
+  activeFundsCount: number;
+}
+
+export interface LpPortalCommitment {
+  id: number;
+  fundId: number;
+  investorEntityId?: number;
+  fund?: LpPortalFundRef | null;
+  commitmentAmount?: DecimalValue;
+  capitalCalled?: DecimalValue;
+  capitalReturned?: DecimalValue;
+  unfundedCommitment?: DecimalValue;
+  status?: string;
+  [key: string]: unknown;
+}
+
+export type LpPortalRecord = Record<string, unknown>;
+
+export interface LpPortalOverview {
+  investor: LpPortalInvestor | null;
+  summary: LpPortalSummary;
+  commitments: LpPortalCommitment[];
+  recentTransactions: LpPortalRecord[];
+  availableInvestors?: LpPortalInvestor[];
+}
+
+export interface IlpaStatementParams extends LpPortalScope {
+  startDate?: string;
+  endDate?: string;
+  format?: 'json' | 'csv';
+}
+
+export interface K1PackageParams extends LpPortalScope {
+  taxYear?: number;
+}
+
+/** ILPA quarterly statement. Sections are key/value maps whose keys name their own meaning. */
+export interface IlpaStatement {
+  fund?: LpPortalFundRef | null;
+  investor?: LpPortalInvestor | null;
+  period?: { startDate?: string; endDate?: string } | null;
+  capitalAccount?: Record<string, DecimalValue> | null;
+  feesAndCarry?: Record<string, DecimalValue> | null;
+  performance?: Record<string, DecimalValue> | null;
+  [key: string]: unknown;
+}
+
+export interface K1Package {
+  fund?: LpPortalFundRef | null;
+  investor?: LpPortalInvestor | null;
+  taxYear?: number;
+  [key: string]: unknown;
+}
+
+export const lpPortalAPI = {
+  getOverview: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalOverview>>('/lp-portal/overview', { params: { investorEntityId } }),
+
+  getCapitalNotices: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/capital-notices', { params: { investorEntityId } }),
+
+  getDocuments: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/documents', { params: { investorEntityId } }),
+
+  getHedgePositions: (investorEntityId?: number) =>
+    api.get<APIResponse<LpPortalRecord[] | LpPortalRecord>>('/lp-portal/hedge-positions', { params: { investorEntityId } }),
+
+  getIlpaStatement: (fundId: number, params?: IlpaStatementParams) =>
+    api.get<APIResponse<IlpaStatement> | Blob>(`/lp-portal/ilpa-statement/${fundId}`, {
+      params,
+      ...(params?.format === 'csv' ? { responseType: 'blob' as const } : {}),
+    }),
+
+  getK1Package: (fundId: number, params?: K1PackageParams) =>
+    api.get<APIResponse<K1Package>>(`/lp-portal/k1/${fundId}`, { params }),
+
+  downloadK1Pdf: (fundId: number, params?: K1PackageParams) =>
+    api.get<Blob>(`/lp-portal/k1/${fundId}`, { params: { ...params, format: 'pdf' }, responseType: 'blob', timeout: 60000 }),
+};
+
 // Configuration API
 export const configurationAPI = {
-  // System Settings
+  // System configuration persisted in Postgres
+  getSystem: () => api.get<APIResponse<any>>('/configuration/system'),
+
+  updateSystem: (payload: Record<string, any>) => api.put<APIResponse<any>>('/configuration/system', payload),
+
+  updateSystemKey: (key: string, payload: Record<string, any>) =>
+    api.put<APIResponse<any>>(`/configuration/system/${encodeURIComponent(key)}`, payload),
+
+  // Per-user preferences
+  getPreferences: () => api.get<APIResponse<any>>('/configuration/preferences'),
+
+  updatePreferences: (payload: Record<string, any>) =>
+    api.put<APIResponse<any>>('/configuration/preferences', payload),
+
+  getAuditLogs: (params?: {
+    entityType?: string;
+    action?: string;
+    userId?: number;
+    riskLevel?: string;
+    startDate?: string;
+    endDate?: string;
+    page?: number;
+    limit?: number;
+  }) => api.get<APIResponse<any>>('/configuration/audit-logs', { params }),
+
+  // Legacy system settings helpers (admin console)
   getSystemSettings: () => api.get<APIResponse<any>>('/configuration/system'),
 
   updateSystemSettings: (data: {

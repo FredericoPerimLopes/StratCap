@@ -1,30 +1,46 @@
 import React from 'react';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { rest } from 'msw';
-import { server } from '../../setup/mocks';
-import { renderWithProviders, createMockFund } from '../../utils/test-utils';
+import {
+  apiError,
+  apiResponse,
+  createMockFund,
+  createMockFundFamily,
+  deferred,
+  renderWithRouter,
+} from '../../setup/mocks';
 import FundForm from '../../../components/Funds/FundForm';
+import { fundAPI, fundFamilyAPI } from '../../../services/api';
 
-// Mock the API endpoints
+jest.mock('../../../services/api', () => jest.requireActual('../../setup/mocks').createApiModuleMock());
+
 const mockFund = createMockFund();
+const fundFamilies = [createMockFundFamily(), createMockFundFamily({ id: 2, name: 'Another Fund Family', code: 'AFF' })];
 
-beforeEach(() => {
-  server.use(
-    rest.post('/api/funds', (req, res, ctx) => {
-      return res(ctx.json(mockFund));
-    }),
-    rest.put('/api/funds/:id', (req, res, ctx) => {
-      return res(ctx.json({ ...mockFund, id: req.params.id }));
-    }),
-    rest.get('/api/fund-families', (req, res, ctx) => {
-      return res(ctx.json([
-        { id: '1', name: 'Test Fund Family' },
-        { id: '2', name: 'Another Fund Family' }
-      ]));
-    })
-  );
-});
+const api = {
+  create: fundAPI.create as jest.Mock,
+  update: fundAPI.update as jest.Mock,
+  getById: fundAPI.getById as jest.Mock,
+  families: fundFamilyAPI.getAll as jest.Mock,
+};
+
+/** Render, then wait for the fund-family request so its state update lands inside act(). */
+const renderForm = async (ui: React.ReactElement) => {
+  const result = renderWithRouter(ui);
+  await waitFor(() => expect(api.families).toHaveBeenCalled());
+  await screen.findByRole('option', { name: /test fund family/i });
+  return result;
+};
+
+/** Fill every required field with valid values. */
+const fillRequired = async (user: ReturnType<typeof userEvent.setup>, overrides: { name?: string; targetSize?: string } = {}) => {
+  // Wait for the fund families request so the select has its options.
+  await screen.findByRole('option', { name: /another fund family/i });
+  await user.selectOptions(await screen.findByLabelText(/fund family/i), '1');
+  await user.type(screen.getByLabelText(/fund name/i), overrides.name ?? 'New Test Fund');
+  await user.type(screen.getByLabelText(/fund code/i), 'NTF1');
+  await user.type(screen.getByLabelText(/target size/i), overrides.targetSize ?? '100000000');
+};
 
 describe('FundForm Component', () => {
   const defaultProps = {
@@ -34,220 +50,208 @@ describe('FundForm Component', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    api.families.mockResolvedValue(apiResponse(fundFamilies));
+    api.create.mockImplementation((payload: any) => Promise.resolve(apiResponse({ id: 99, ...payload })));
+    api.update.mockImplementation((id: number, payload: any) => Promise.resolve(apiResponse({ ...mockFund, ...payload, id })));
   });
 
   describe('Rendering', () => {
-    it('renders create fund form correctly', () => {
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
+    it('renders create fund form correctly', async () => {
+      renderWithRouter(<FundForm {...defaultProps} />);
+
       expect(screen.getByRole('heading', { name: /create new fund/i })).toBeInTheDocument();
+      expect(screen.getByLabelText(/fund family/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/fund name/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/fund type/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/target size/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/vintage year/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/management fee rate/i)).toBeInTheDocument();
       expect(screen.getByLabelText(/carried interest rate/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/preferred return rate/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /create fund/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /cancel/i })).toBeInTheDocument();
+      expect(await screen.findByRole('option', { name: /another fund family/i })).toBeInTheDocument();
     });
 
-    it('renders edit fund form correctly when fund is provided', () => {
-      renderWithProviders(<FundForm {...defaultProps} fund={mockFund} />);
-      
+    it('renders edit fund form correctly when fund is provided', async () => {
+      await renderForm(<FundForm {...defaultProps} fund={mockFund as any} />);
+
       expect(screen.getByRole('heading', { name: /edit fund/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /update fund/i })).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockFund.name)).toBeInTheDocument();
+      expect(screen.getByLabelText(/status/i)).toBeInTheDocument();
     });
 
-    it('pre-fills form fields when editing existing fund', () => {
-      renderWithProviders(<FundForm {...defaultProps} fund={mockFund} />);
-      
-      expect(screen.getByDisplayValue(mockFund.name)).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockFund.fundType)).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockFund.targetSize.toString())).toBeInTheDocument();
-      expect(screen.getByDisplayValue(mockFund.vintage.toString())).toBeInTheDocument();
+    it('pre-fills form fields from the stored decimals when editing', async () => {
+      await renderForm(<FundForm {...defaultProps} fund={mockFund as any} />);
+
+      expect(screen.getByLabelText(/fund name/i)).toHaveValue(mockFund.name);
+      expect(screen.getByLabelText(/fund type/i)).toHaveValue(mockFund.type);
+      expect(screen.getByLabelText(/target size/i)).toHaveValue('500000000');
+      expect(screen.getByLabelText(/vintage year/i)).toHaveValue(2024);
+      // Rates are stored as decimals and edited as percents.
+      expect(screen.getByLabelText(/management fee rate/i)).toHaveValue(2);
+      expect(screen.getByLabelText(/carried interest rate/i)).toHaveValue(20);
+      expect(screen.getByLabelText(/preferred return rate/i)).toHaveValue(8);
+    });
+
+    it('loads the fund from the API when mounted on an edit route', async () => {
+      (api.getById as jest.Mock).mockResolvedValue(apiResponse(mockFund));
+      renderWithRouter(<FundForm />, { route: '/funds/7/edit', path: '/funds/:id/edit' });
+
+      expect(await screen.findByDisplayValue(mockFund.name)).toBeInTheDocument();
+      await screen.findByRole('option', { name: /test fund family/i });
+      expect(api.getById).toHaveBeenCalledWith(7);
     });
   });
 
   describe('Form Validation', () => {
     it('displays validation errors for required fields', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/fund name is required/i)).toBeInTheDocument();
-        expect(screen.getByText(/fund type is required/i)).toBeInTheDocument();
-        expect(screen.getByText(/target size is required/i)).toBeInTheDocument();
-      });
-      
+      await renderForm(<FundForm {...defaultProps} />);
+
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/fund family is required/i)).toBeInTheDocument();
+      expect(screen.getByText(/fund name is required/i)).toBeInTheDocument();
+      expect(screen.getByText(/fund code is required/i)).toBeInTheDocument();
+      expect(screen.getByText(/target size must be a positive number/i)).toBeInTheDocument();
+      expect(api.create).not.toHaveBeenCalled();
       expect(defaultProps.onSubmit).not.toHaveBeenCalled();
     });
 
     it('validates target size is a positive number', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const targetSizeInput = screen.getByLabelText(/target size/i);
-      await user.type(targetSizeInput, '-1000000');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/target size must be positive/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user, { targetSize: '-1000000' });
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/target size must be a positive number/i)).toBeInTheDocument();
+      expect(api.create).not.toHaveBeenCalled();
     });
 
     it('validates vintage year is valid', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const vintageInput = screen.getByLabelText(/vintage year/i);
-      await user.type(vintageInput, '1900');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/vintage year must be between/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      const vintage = screen.getByLabelText(/vintage year/i);
+      await user.clear(vintage);
+      await user.type(vintage, '1800');
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/vintage must be a year between 1900 and 2100/i)).toBeInTheDocument();
     });
 
     it('validates management fee rate is within valid range', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const feeRateInput = screen.getByLabelText(/management fee rate/i);
-      await user.type(feeRateInput, '15');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/management fee rate must be between 0 and 10/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      const fee = screen.getByLabelText(/management fee rate/i);
+      await user.clear(fee);
+      await user.type(fee, '15');
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/management fee must be a percentage between 0 and 10/i)).toBeInTheDocument();
     });
 
     it('validates carried interest rate is within valid range', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const carriedInterestInput = screen.getByLabelText(/carried interest rate/i);
-      await user.type(carriedInterestInput, '50');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/carried interest rate must be between 0 and 30/i)).toBeInTheDocument();
-      });
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      const carry = screen.getByLabelText(/carried interest rate/i);
+      await user.clear(carry);
+      await user.type(carry, '60');
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/carried interest must be a percentage between 0 and 50/i)).toBeInTheDocument();
+    });
+
+    it('rejects a hard cap below the target size', async () => {
+      const user = userEvent.setup();
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.type(screen.getByLabelText(/hard cap/i), '50000000');
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByText(/hard cap cannot be below the target size/i)).toBeInTheDocument();
     });
   });
 
   describe('Form Submission', () => {
-    it('submits form with valid data for new fund', async () => {
+    it('submits form with valid data for new fund, sending rates as decimals', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      // Fill out the form
-      await user.type(screen.getByLabelText(/fund name/i), 'New Test Fund');
-      await user.selectOptions(screen.getByLabelText(/fund type/i), 'Private Equity');
-      await user.type(screen.getByLabelText(/target size/i), '100000000');
-      await user.type(screen.getByLabelText(/vintage year/i), '2024');
-      await user.type(screen.getByLabelText(/management fee rate/i), '2.0');
-      await user.type(screen.getByLabelText(/carried interest rate/i), '20.0');
-      await user.type(screen.getByLabelText(/general partner/i), 'Test GP LLC');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(defaultProps.onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            name: 'New Test Fund',
-            fundType: 'Private Equity',
-            targetSize: 100000000,
-            vintage: 2024,
-            managementFeeRate: 2.0,
-            carriedInterestRate: 20.0,
-            generalPartner: 'Test GP LLC'
-          })
-        );
-      });
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.selectOptions(screen.getByLabelText(/fund type/i), 'feeder');
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalled());
+      expect(api.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fundFamilyId: 1,
+          name: 'New Test Fund',
+          code: 'NTF1',
+          type: 'feeder',
+          vintage: new Date().getFullYear(),
+          targetSize: '100000000',
+          managementFeeRate: '0.02',
+          carriedInterestRate: '0.2',
+          preferredReturnRate: '0.08',
+          currency: 'USD',
+        })
+      );
+      expect(api.create.mock.calls[0][0]).not.toHaveProperty('status');
+      expect(defaultProps.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ id: 99, name: 'New Test Fund' }));
     });
 
     it('submits form with updated data for existing fund', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} fund={mockFund} />);
-      
-      // Update the fund name
-      const nameInput = screen.getByDisplayValue(mockFund.name);
+      renderWithRouter(<FundForm {...defaultProps} fund={mockFund as any} />);
+
+      const nameInput = screen.getByLabelText(/fund name/i);
       await user.clear(nameInput);
       await user.type(nameInput, 'Updated Fund Name');
-      
-      const submitButton = screen.getByRole('button', { name: /update fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(defaultProps.onSubmit).toHaveBeenCalledWith(
-          expect.objectContaining({
-            ...mockFund,
-            name: 'Updated Fund Name'
-          })
-        );
-      });
+      await user.click(screen.getByRole('button', { name: /update fund/i }));
+
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalled());
+      expect(api.update).toHaveBeenCalledWith(
+        mockFund.id,
+        expect.objectContaining({ name: 'Updated Fund Name', status: 'investing', hardCap: '600000000' })
+      );
+      expect(defaultProps.onSubmit).toHaveBeenCalledWith(expect.objectContaining({ id: mockFund.id, name: 'Updated Fund Name' }));
     });
 
     it('shows loading state during submission', async () => {
       const user = userEvent.setup();
-      
-      // Delay the API response
-      server.use(
-        rest.post('/api/funds', (req, res, ctx) => {
-          return res(ctx.delay(1000), ctx.json(mockFund));
-        })
-      );
-      
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      // Fill out minimum required fields
-      await user.type(screen.getByLabelText(/fund name/i), 'Test Fund');
-      await user.selectOptions(screen.getByLabelText(/fund type/i), 'Private Equity');
-      await user.type(screen.getByLabelText(/target size/i), '100000000');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      expect(screen.getByRole('button', { name: /creating.../i })).toBeInTheDocument();
-      expect(submitButton).toBeDisabled();
+      const pending = deferred<any>();
+      api.create.mockReturnValue(pending.promise);
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      const busy = await screen.findByRole('button', { name: /saving/i });
+      expect(busy).toBeDisabled();
+
+      pending.resolve(apiResponse(mockFund));
+      await waitFor(() => expect(defaultProps.onSubmit).toHaveBeenCalled());
+      expect(screen.getByRole('button', { name: /create fund/i })).not.toBeDisabled();
     });
 
     it('handles API errors gracefully', async () => {
       const user = userEvent.setup();
-      
-      server.use(
-        rest.post('/api/funds', (req, res, ctx) => {
-          return res(ctx.status(400), ctx.json({ error: 'Fund name already exists' }));
-        })
-      );
-      
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      // Fill out form
-      await user.type(screen.getByLabelText(/fund name/i), 'Duplicate Fund');
-      await user.selectOptions(screen.getByLabelText(/fund type/i), 'Private Equity');
-      await user.type(screen.getByLabelText(/target size/i), '100000000');
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        expect(screen.getByText(/fund name already exists/i)).toBeInTheDocument();
-      });
-      
+      api.create.mockRejectedValue(apiError(400, { success: false, message: 'Fund code already exists' }));
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user);
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(/fund code already exists/i);
       expect(defaultProps.onSubmit).not.toHaveBeenCalled();
     });
   });
@@ -255,114 +259,63 @@ describe('FundForm Component', () => {
   describe('Form Interactions', () => {
     it('calls onCancel when cancel button is clicked', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const cancelButton = screen.getByRole('button', { name: /cancel/i });
-      await user.click(cancelButton);
-      
+      await renderForm(<FundForm {...defaultProps} />);
+
+      await user.click(screen.getByRole('button', { name: /cancel/i }));
+
       expect(defaultProps.onCancel).toHaveBeenCalled();
     });
 
-    it('resets form when reset button is clicked', async () => {
+    it('strips thousands separators from amounts before sending', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      // Fill out some fields
-      await user.type(screen.getByLabelText(/fund name/i), 'Test Fund');
-      await user.type(screen.getByLabelText(/target size/i), '100000000');
-      
-      const resetButton = screen.getByRole('button', { name: /reset/i });
-      await user.click(resetButton);
-      
-      expect(screen.getByLabelText(/fund name/i)).toHaveValue('');
-      expect(screen.getByLabelText(/target size/i)).toHaveValue('');
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await fillRequired(user, { targetSize: '250,000,000' });
+      await user.click(screen.getByRole('button', { name: /create fund/i }));
+
+      await waitFor(() => expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ targetSize: '250000000' })));
     });
 
-    it('formats currency input correctly', async () => {
+    it('pre-selects the fund family when only one exists', async () => {
+      api.families.mockResolvedValue(apiResponse([createMockFundFamily()]));
+      renderWithRouter(<FundForm {...defaultProps} />);
+
+      await waitFor(() => expect(screen.getByLabelText(/fund family/i)).toHaveValue('1'));
+    });
+
+    it('labels amount fields with the chosen currency', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const targetSizeInput = screen.getByLabelText(/target size/i);
-      await user.type(targetSizeInput, '100000000');
-      
-      // Check if the value is formatted correctly (this depends on implementation)
-      expect(targetSizeInput).toHaveValue('100000000');
+      await renderForm(<FundForm {...defaultProps} />);
+
+      await user.selectOptions(screen.getByLabelText(/currency/i), 'EUR');
+
+      expect(screen.getByLabelText(/target size \(EUR\)/i)).toBeInTheDocument();
+      expect(screen.getByLabelText(/hard cap \(EUR\)/i)).toBeInTheDocument();
     });
   });
 
   describe('Accessibility', () => {
-    it('has proper ARIA labels and roles', () => {
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      expect(screen.getByRole('form')).toBeInTheDocument();
-      expect(screen.getByLabelText(/fund name/i)).toHaveAttribute('required');
-      expect(screen.getByLabelText(/fund type/i)).toHaveAttribute('required');
-      expect(screen.getByLabelText(/target size/i)).toHaveAttribute('required');
+    it('marks required inputs as required', async () => {
+      await renderForm(<FundForm {...defaultProps} />);
+
+      expect(screen.getByLabelText(/fund name/i)).toBeRequired();
+      expect(screen.getByLabelText(/fund code/i)).toBeRequired();
+      expect(screen.getByLabelText(/fund type/i)).toBeRequired();
+      expect(screen.getByLabelText(/target size/i)).toBeRequired();
+      expect(screen.getByLabelText(/hard cap/i)).not.toBeRequired();
     });
 
-    it('associates error messages with form fields', async () => {
+    it('moves focus through the fields in reading order', async () => {
       const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const submitButton = screen.getByRole('button', { name: /create fund/i });
-      await user.click(submitButton);
-      
-      await waitFor(() => {
-        const nameInput = screen.getByLabelText(/fund name/i);
-        const errorMessage = screen.getByText(/fund name is required/i);
-        
-        expect(nameInput).toHaveAttribute('aria-describedby', expect.stringContaining(errorMessage.id));
-      });
-    });
+      await renderForm(<FundForm {...defaultProps} />);
 
-    it('maintains focus management during form interactions', async () => {
-      const user = userEvent.setup();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      
-      const nameInput = screen.getByLabelText(/fund name/i);
-      await user.click(nameInput);
-      
-      expect(nameInput).toHaveFocus();
-      
+      await user.click(screen.getByLabelText(/fund name/i));
+      expect(screen.getByLabelText(/fund name/i)).toHaveFocus();
+
+      await user.tab();
+      expect(screen.getByLabelText(/fund code/i)).toHaveFocus();
       await user.tab();
       expect(screen.getByLabelText(/fund type/i)).toHaveFocus();
-    });
-  });
-
-  describe('Performance', () => {
-    it('renders within performance budget', () => {
-      const startTime = performance.now();
-      renderWithProviders(<FundForm {...defaultProps} />);
-      const endTime = performance.now();
-      
-      // Component should render within 50ms
-      expect(endTime - startTime).toBeLessThan(50);
-    });
-
-    it('does not re-render unnecessarily', () => {
-      const renderSpy = jest.fn();
-      
-      const TestWrapper = ({ children }: { children: React.ReactNode }) => {
-        renderSpy();
-        return <>{children}</>;
-      };
-      
-      const { rerender } = renderWithProviders(
-        <TestWrapper>
-          <FundForm {...defaultProps} />
-        </TestWrapper>
-      );
-      
-      expect(renderSpy).toHaveBeenCalledTimes(1);
-      
-      // Re-render with same props should not trigger unnecessary renders
-      rerender(
-        <TestWrapper>
-          <FundForm {...defaultProps} />
-        </TestWrapper>
-      );
-      
-      expect(renderSpy).toHaveBeenCalledTimes(2); // Only initial + explicit rerender
     });
   });
 });

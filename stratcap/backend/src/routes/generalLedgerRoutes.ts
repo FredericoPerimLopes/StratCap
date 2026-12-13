@@ -2,6 +2,11 @@ import { Router } from 'express';
 import { GeneralLedgerController } from '../controllers/generalLedgerController';
 import { protect, authorize } from '../middleware/auth';
 
+// Roles come from User.role: admin | manager | analyst | viewer.
+const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
+const REVIEW_ROLES = ['admin', 'manager', 'analyst'];
+const WRITE_ROLES = ['admin', 'manager'];
+
 const router = Router();
 const generalLedgerController = new GeneralLedgerController();
 
@@ -10,64 +15,69 @@ router.use(protect);
 
 // GL Account Management
 router.post('/accounts', 
-  authorize('fund_manager', 'accountant', 'admin'), 
+  authorize(...WRITE_ROLES), 
   generalLedgerController.createGLAccount
 );
 
 router.get('/accounts', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getChartOfAccounts
 );
 
 router.get('/accounts/:accountId/balance', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getAccountBalance
 );
 
 router.get('/accounts/:accountId/activity', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getAccountActivity
 );
 
 // Journal Entry Management
 router.post('/journal-entries', 
-  authorize('fund_manager', 'accountant'), 
+  authorize(...WRITE_ROLES), 
   generalLedgerController.createJournalEntry
 );
 
 router.post('/journal-entries/automated', 
-  authorize('fund_manager', 'accountant', 'system'), 
+  authorize(...WRITE_ROLES), 
   generalLedgerController.createAutomatedJournalEntry
 );
 
+router.get('/journal-entries',
+  authorize(...READ_ROLES),
+  generalLedgerController.getJournalEntries
+);
+
 router.get('/journal-entries/:id', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getJournalEntry
 );
 
 router.post('/journal-entries/:id/post', 
-  authorize('fund_manager', 'accountant'), 
+  authorize(...WRITE_ROLES), 
   generalLedgerController.postJournalEntry
 );
 
 router.post('/journal-entries/:id/reverse', 
-  authorize('fund_manager', 'accountant'), 
+  authorize(...WRITE_ROLES), 
   generalLedgerController.reverseJournalEntry
 );
 
 router.post('/journal-entries/validate', 
-  authorize('fund_manager', 'accountant', 'analyst'), 
+  authorize(...REVIEW_ROLES), 
   generalLedgerController.validateJournalEntry
 );
 
 // Financial Reporting
 router.get('/trial-balance', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getTrialBalance
 );
 
 router.get('/dashboard-metrics', 
-  authorize('fund_manager', 'accountant', 'analyst', 'viewer'), 
+  authorize(...READ_ROLES), 
   generalLedgerController.getDashboardMetrics
 );
 

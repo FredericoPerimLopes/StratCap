@@ -5,6 +5,15 @@ import CashFlowAnalyticsService from '../services/CashFlowAnalyticsService';
 import HypotheticalScenarioService from '../services/HypotheticalScenarioService';
 import InvestorStatementService from '../services/InvestorStatementService';
 import ExportService from '../services/ExportService';
+import {
+  enforceLinkedInvestorScope,
+  parseFormat,
+  parseId,
+  parseOptionalDate,
+  parseTaxYear,
+  safeFileToken,
+} from './LpPortalController';
+import { IlpaQuarterlyReport } from '../services/InvestorStatementService';
 
 export class AnalyticsController {
 
@@ -17,7 +26,8 @@ export class AnalyticsController {
       const { asOfDate, includeUnrealized, benchmarkType } = req.query;
 
       const asOf = asOfDate ? new Date(asOfDate as string) : undefined;
-      const includeUnreal = includeUnrealized === 'true';
+      // Mark-to-market NAV is part of fund performance unless the caller opts out.
+      const includeUnreal = includeUnrealized !== 'false';
 
       // Get performance metrics
       const performanceMetrics = await PerformanceAnalyticsService.calculateFundPerformance(
@@ -740,6 +750,87 @@ export class AnalyticsController {
       next(error);
     }
   }
+
+  /**
+   * ILPA v2.0 quarterly report for a fund (all investors, or one with ?investorId=).
+   * GET /funds/:fundId/ilpa-report?investorId=&startDate=&endDate=&format=json|csv
+   */
+  async getIlpaReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fundId = parseId(req.params.fundId, 'fundId');
+      const format = parseFormat(req.query.format, ['json', 'csv'] as const, 'json');
+      const investorId = enforceLinkedInvestorScope(req, req.query.investorId);
+
+      const report = await InvestorStatementService.generateIlpaQuarterlyReport(fundId, {
+        investorId,
+        startDate: parseOptionalDate(req.query.startDate, 'startDate'),
+        endDate: parseOptionalDate(req.query.endDate, 'endDate'),
+      });
+      sendIlpaReport(res, report, format);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * ILPA v2.0 quarterly report for one investor's position in a fund.
+   * GET /investors/:investorId/funds/:fundId/ilpa-report?startDate=&endDate=&format=json|csv
+   */
+  async getInvestorIlpaReport(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fundId = parseId(req.params.fundId, 'fundId');
+      const format = parseFormat(req.query.format, ['json', 'csv'] as const, 'json');
+      const investorId = enforceLinkedInvestorScope(req, parseId(req.params.investorId, 'investorId'));
+
+      const report = await InvestorStatementService.generateIlpaQuarterlyReport(fundId, {
+        investorId,
+        startDate: parseOptionalDate(req.query.startDate, 'startDate'),
+        endDate: parseOptionalDate(req.query.endDate, 'endDate'),
+      });
+      sendIlpaReport(res, report, format);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Schedule K-1 (Form 1065) package for an investor in a fund.
+   * GET /investors/:investorId/funds/:fundId/k1-package?taxYear=&format=json|pdf
+   */
+  async getScheduleK1Package(req: Request, res: Response, next: NextFunction): Promise<void> {
+    try {
+      const fundId = parseId(req.params.fundId, 'fundId');
+      const investorId = enforceLinkedInvestorScope(req, parseId(req.params.investorId, 'investorId'))!;
+      const format = parseFormat(req.query.format, ['json', 'pdf'] as const, 'json');
+      const taxYear = parseTaxYear(req.query.taxYear);
+
+      const k1 = await InvestorStatementService.generateScheduleK1Package(investorId, fundId, taxYear);
+      if (format === 'pdf') {
+        const pdf = await InvestorStatementService.renderScheduleK1Pdf(k1);
+        const filename = `K1_${taxYear}_${safeFileToken(k1.partnershipInfo.code)}_investor-${investorId}.pdf`;
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        res.setHeader('Content-Length', String(pdf.length));
+        res.status(200).end(pdf);
+        return;
+      }
+      res.status(200).json({ success: true, data: k1 });
+    } catch (error) {
+      next(error);
+    }
+  }
+}
+
+function sendIlpaReport(res: Response, report: IlpaQuarterlyReport, format: 'json' | 'csv'): void {
+  if (format === 'csv') {
+    const suffix = report.investor ? `_investor-${report.investor.id}` : '';
+    const filename = `ILPA_${safeFileToken(report.fundSummary.code)}_${report.period.quarter}${suffix}.csv`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.status(200).send(InvestorStatementService.formatIlpaReportCsv(report));
+    return;
+  }
+  res.status(200).json({ success: true, data: report });
 }
 
 export default new AnalyticsController();

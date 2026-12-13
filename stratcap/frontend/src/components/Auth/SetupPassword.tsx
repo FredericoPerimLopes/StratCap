@@ -103,8 +103,7 @@ const SetupPassword: React.FC = () => {
 
     setIsLoading(true);
     try {
-      // In real app, this would be an API call to set password
-      console.log('Setting up password for user:', { email, token, password: formData.password });
+      // In real app, this would be an API call to set password (never log the password)
       
       // Simulate API call
       await new Promise(resolve => setTimeout(resolve, 2000));

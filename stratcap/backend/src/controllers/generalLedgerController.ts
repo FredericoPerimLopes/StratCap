@@ -1,8 +1,19 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { Transaction } from 'sequelize';
-import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions } from '../services/GeneralLedgerService';
+import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
+import { AppError } from '../middleware/errorHandler';
+
+/** Map an error to its HTTP status: AppError carries one, anything else is a 400. */
+const errorStatus = (error: unknown): number =>
+  error instanceof AppError ? error.statusCode : 400;
+
+const parseOptionalFundId = (raw: unknown): number | undefined | null => {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+};
 
 export class GeneralLedgerController {
   private generalLedgerService: GeneralLedgerService;
@@ -15,22 +26,37 @@ export class GeneralLedgerController {
    * Create a new GL account
    */
   createGLAccount = async (req: AuthRequest, res: Response): Promise<void> => {
-    const transaction: Transaction = await sequelize.transaction();
-    
-    try {
-      const request: GLAccountRequest = {
-        accountNumber: req.body.accountNumber,
-        accountName: req.body.accountName,
-        accountType: req.body.accountType,
-        category: req.body.category,
-        subCategory: req.body.subCategory,
-        parentAccountId: req.body.parentAccountId,
-        requiresSubAccount: req.body.requiresSubAccount,
-        allowsDirectPosting: req.body.allowsDirectPosting,
-        description: req.body.description,
-        metadata: req.body.metadata,
-      };
+    const request: GLAccountRequest = {
+      accountNumber: req.body.accountNumber,
+      accountName: req.body.accountName,
+      accountType: req.body.accountType,
+      category: req.body.category,
+      normalBalance: req.body.normalBalance,
+      fundId: req.body.fundId === undefined || req.body.fundId === null || req.body.fundId === '' ? null : req.body.fundId,
+      subCategory: req.body.subCategory,
+      parentAccountId: req.body.parentAccountId,
+      requiresSubAccount: req.body.requiresSubAccount,
+      allowsDirectPosting: req.body.allowsDirectPosting,
+      description: req.body.description,
+      metadata: req.body.metadata,
+    };
 
+    // Validate enums before opening a transaction: an invalid enum value sent to Postgres
+    // would otherwise surface as "current transaction is aborted".
+    try {
+      GeneralLedgerService.validateGLAccountRequest(request);
+      if (request.fundId !== null && request.fundId !== undefined) request.fundId = Number(request.fundId);
+    } catch (error) {
+      res.status(errorStatus(error)).json({
+        success: false,
+        message: error instanceof Error ? error.message : 'Invalid GL account',
+      });
+      return;
+    }
+
+    const transaction: Transaction = await sequelize.transaction();
+
+    try {
       const glAccount = await this.generalLedgerService.createGLAccount(
         request,
         req.user?.id || 1,
@@ -47,7 +73,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -88,7 +114,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -130,7 +156,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -162,7 +188,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -196,7 +222,56 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
+        success: false,
+        message,
+      });
+    }
+  };
+
+  /**
+   * List journal entries (GET /api/general-ledger/journal-entries)
+   */
+  getJournalEntries = async (req: AuthRequest, res: Response): Promise<void> => {
+    try {
+      const parseDate = (value: unknown): Date | undefined => {
+        if (!value) return undefined;
+        const d = new Date(value as string);
+        return isNaN(d.getTime()) ? undefined : d;
+      };
+      const validStatuses = ['draft', 'posted', 'reversed'];
+      const status = req.query.status as string | undefined;
+      if (status && !validStatuses.includes(status)) {
+        res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        return;
+      }
+
+      const filters: JournalEntryFilters = {
+        fundId: req.query.fundId !== undefined && req.query.fundId !== '' ? Number(req.query.fundId) : undefined,
+        status: status as JournalEntryFilters['status'],
+        sourceType: req.query.sourceType as string | undefined,
+        startDate: parseDate(req.query.startDate),
+        endDate: parseDate(req.query.endDate),
+        search: req.query.search as string | undefined,
+        page: req.query.page ? Number(req.query.page) : undefined,
+        limit: req.query.limit ? Number(req.query.limit) : undefined,
+      };
+
+      if (filters.fundId !== undefined && !Number.isInteger(filters.fundId)) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
+
+      const result = await this.generalLedgerService.getJournalEntries(filters);
+
+      res.json({
+        success: true,
+        data: result.entries,
+        pagination: result.pagination,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'An error occurred';
+      res.status(500).json({
         success: false,
         message,
       });
@@ -229,32 +304,41 @@ export class GeneralLedgerController {
    */
   getTrialBalance = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
+      const asOfDate = req.query.asOfDate ? new Date(req.query.asOfDate as string) : new Date();
+      if (isNaN(asOfDate.getTime())) {
+        res.status(400).json({ success: false, message: 'Invalid asOfDate' });
+        return;
+      }
+      const fundId = parseOptionalFundId(req.query.fundId);
+      if (fundId === null) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
+      }
       const options: TrialBalanceOptions = {
-        asOfDate: new Date(req.query.asOfDate as string),
-        fundId: req.query.fundId ? parseInt(req.query.fundId as string) : undefined,
+        asOfDate,
+        fundId,
         includeInactive: req.query.includeInactive === 'true',
         accountType: req.query.accountType as string,
         category: req.query.category as string,
       };
 
       const trialBalance = await this.generalLedgerService.getTrialBalance(options);
+      const totals = GeneralLedgerService.sumTrialBalance(trialBalance);
       
       res.json({
         success: true,
         data: {
           asOfDate: options.asOfDate,
+          fundId: options.fundId ?? null,
           accounts: trialBalance,
-          totalDebits: trialBalance.reduce((sum, account) => 
-            sum + parseFloat(account.debitBalance), 0
-          ).toString(),
-          totalCredits: trialBalance.reduce((sum, account) => 
-            sum + parseFloat(account.creditBalance), 0
-          ).toString(),
+          totalDebits: totals.totalDebits,
+          totalCredits: totals.totalCredits,
+          isBalanced: totals.isBalanced,
         },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -282,7 +366,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -294,36 +378,27 @@ export class GeneralLedgerController {
    */
   getChartOfAccounts = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const includeInactive = req.query.includeInactive === 'true';
-      const accountType = req.query.accountType as string;
-      
-      // This would use the GLAccount model directly
-      const { GLAccount } = await import('../models/GLAccount');
-      
-      const whereClause: any = {};
-      if (!includeInactive) {
-        whereClause.isActive = true;
-      }
-      if (accountType) {
-        whereClause.accountType = accountType;
+      const fundId = parseOptionalFundId(req.query.fundId);
+      if (fundId === null) {
+        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        return;
       }
 
-      const accounts = await GLAccount.findAll({
-        where: whereClause,
-        include: [
-          { model: GLAccount, as: 'parent' },
-          { model: GLAccount, as: 'children' },
-        ],
-        order: [['accountNumber', 'ASC']],
+      const accounts = await this.generalLedgerService.getAccounts({
+        fundId,
+        includeInactive: req.query.includeInactive === 'true',
+        accountType: (req.query.accountType as string) || undefined,
+        category: (req.query.category as string) || undefined,
+        fundOnly: req.query.fundOnly === 'true',
       });
-      
+
       res.json({
         success: true,
         data: accounts,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -392,7 +467,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -414,26 +489,16 @@ export class GeneralLedgerController {
         includeInactive: false,
       });
 
-      // Calculate key metrics
-      const assets = trialBalance
-        .filter(account => account.accountType === 'asset')
-        .reduce((sum, account) => sum + parseFloat(account.debitBalance || '0'), 0);
+      // Calculate key metrics from signed net balances (debit-normal: net, credit-normal: -net)
+      const sumNet = (type: string, sign: 1 | -1) => trialBalance
+        .filter(account => account.accountType === type)
+        .reduce((sum, account) => sum + sign * parseFloat(account.netBalance || '0'), 0);
 
-      const liabilities = trialBalance
-        .filter(account => account.accountType === 'liability')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const equity = trialBalance
-        .filter(account => account.accountType === 'equity')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const revenue = trialBalance
-        .filter(account => account.accountType === 'revenue')
-        .reduce((sum, account) => sum + parseFloat(account.creditBalance || '0'), 0);
-
-      const expenses = trialBalance
-        .filter(account => account.accountType === 'expense')
-        .reduce((sum, account) => sum + parseFloat(account.debitBalance || '0'), 0);
+      const assets = sumNet('asset', 1);
+      const liabilities = sumNet('liability', -1);
+      const equity = sumNet('equity', -1);
+      const revenue = sumNet('revenue', -1);
+      const expenses = sumNet('expense', 1);
 
       const netIncome = revenue - expenses;
 
@@ -480,7 +545,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });
@@ -562,7 +627,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
+      res.status(errorStatus(error)).json({
         success: false,
         message,
       });

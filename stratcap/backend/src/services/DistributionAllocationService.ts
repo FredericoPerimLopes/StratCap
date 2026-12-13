@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { Transaction } from 'sequelize';
 import DistributionEvent from '../models/DistributionEvent';
 import WaterfallCalculation from '../models/WaterfallCalculation';
 import WaterfallTier from '../models/WaterfallTier';
@@ -23,12 +24,13 @@ class DistributionAllocationService {
   async allocateToInvestors(
     calculation: WaterfallCalculation,
     tiers: WaterfallTier[],
-    commitments: any[]
+    commitments: any[],
+    transaction?: Transaction
   ): Promise<DistributionEvent[]> {
     const allDistributionEvents: DistributionEvent[] = [];
 
     for (const _tier of tiers) {
-      const tierEvents = await this.allocateTierToInvestors(calculation, _tier, commitments);
+      const tierEvents = await this.allocateTierToInvestors(calculation, _tier, commitments, transaction);
       allDistributionEvents.push(...tierEvents);
     }
 
@@ -41,7 +43,8 @@ class DistributionAllocationService {
   private async allocateTierToInvestors(
     calculation: WaterfallCalculation,
     tier: WaterfallTier,
-    commitments: any[]
+    commitments: any[],
+    transaction?: Transaction
   ): Promise<DistributionEvent[]> {
     const distributionEvents: DistributionEvent[] = [];
     
@@ -56,7 +59,8 @@ class DistributionAllocationService {
         calculation,
         tier,
         lpAllocations,
-        this.getEventTypeForTier(tier.tierType, 'lp')
+        this.getEventTypeForTier(tier.tierType, 'lp'),
+        transaction
       );
       distributionEvents.push(...lpEvents);
     }
@@ -67,7 +71,8 @@ class DistributionAllocationService {
         calculation,
         tier,
         gpAmount,
-        this.getEventTypeForTier(tier.tierType, 'gp')
+        this.getEventTypeForTier(tier.tierType, 'gp'),
+        transaction
       );
       distributionEvents.push(...gpEvents);
     }
@@ -86,17 +91,26 @@ class DistributionAllocationService {
     const allocations: InvestorAllocation[] = [];
 
     // Calculate total basis for percentage calculations
+    let effectiveBasis = allocationBasis;
     let totalBasis = new Decimal(0);
-    
+
     commitments.forEach(commitment => {
-      const basisAmount = this.getBasisAmount(commitment, allocationBasis);
+      const basisAmount = this.getBasisAmount(commitment, effectiveBasis);
       totalBasis = totalBasis.plus(basisAmount);
     });
 
+    if (effectiveBasis === 'contributed_capital' && totalBasis.eq(0)) {
+      effectiveBasis = 'commitment';
+      commitments.forEach(commitment => {
+        const basisAmount = this.getBasisAmount(commitment, effectiveBasis);
+        totalBasis = totalBasis.plus(basisAmount);
+      });
+    }
+
     // Calculate individual allocations
     commitments.forEach(commitment => {
-      const basisAmount = this.getBasisAmount(commitment, allocationBasis);
-      const allocationPercentage = totalBasis.gt(0) 
+      const basisAmount = this.getBasisAmount(commitment, effectiveBasis);
+      const allocationPercentage = totalBasis.gt(0)
         ? basisAmount.div(totalBasis).mul(100)
         : new Decimal(0);
       const allocationAmount = totalAmount.mul(allocationPercentage).div(100);
@@ -107,7 +121,7 @@ class DistributionAllocationService {
           commitmentId: commitment.id,
           allocationPercentage,
           allocationAmount,
-          allocationBasis,
+          allocationBasis: effectiveBasis,
         });
       }
     });
@@ -138,7 +152,8 @@ class DistributionAllocationService {
     calculation: WaterfallCalculation,
     tier: WaterfallTier,
     allocations: InvestorAllocation[],
-    eventType: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains'
+    eventType: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains',
+    transaction?: Transaction
   ): Promise<DistributionEvent[]> {
     const events: DistributionEvent[] = [];
 
@@ -147,7 +162,8 @@ class DistributionAllocationService {
       const withholdingAmount = await this.calculateWithholding(
         allocation.investorEntityId,
         allocation.allocationAmount,
-        eventType
+        eventType,
+        transaction
       );
 
       const netDistribution = allocation.allocationAmount.minus(withholdingAmount);
@@ -158,7 +174,8 @@ class DistributionAllocationService {
       // Calculate cumulative amount for this investor
       const cumulativeAmount = await this.calculateCumulativeDistribution(
         allocation.investorEntityId,
-        allocation.allocationAmount
+        allocation.allocationAmount,
+        transaction
       );
 
       const event = await DistributionEvent.create({
@@ -175,7 +192,7 @@ class DistributionAllocationService {
         withholdingAmount: withholdingAmount.gt(0) ? withholdingAmount.toString() : undefined,
         netDistribution: netDistribution.toString(),
         paymentStatus: 'pending',
-      });
+      }, { transaction });
 
       events.push(event);
     }
@@ -190,14 +207,16 @@ class DistributionAllocationService {
     calculation: WaterfallCalculation,
     _tier: WaterfallTier,
     gpAmount: Decimal,
-    eventType: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains'
+    eventType: 'return_of_capital' | 'preferred_return' | 'catch_up' | 'carried_interest' | 'capital_gains',
+    transaction?: Transaction
   ): Promise<DistributionEvent[]> {
     // Get the fund and its management company
     const fund = await Fund.findByPk(calculation.fundId, {
       include: [{
         model: FundFamily,
         as: 'fundFamily'
-      }]
+      }],
+      transaction,
     });
 
     if (!fund || !fund.fundFamily) {
@@ -209,7 +228,8 @@ class DistributionAllocationService {
       where: {
         name: fund.fundFamily.managementCompany,
         type: 'institution'
-      }
+      },
+      transaction,
     });
 
     // If GP entity doesn't exist, create it
@@ -222,13 +242,16 @@ class DistributionAllocationService {
         domicile: 'US', // Default, should be configurable
         accreditedInvestor: true,
         qualifiedPurchaser: true,
-        kycStatus: 'approved',
-        amlStatus: 'approved',
+        // System-created GP record: KYC/AML have not actually been performed, so leave them
+        // pending for compliance to complete rather than asserting an approval.
+        kycStatus: 'pending',
+        amlStatus: 'pending',
         metadata: {
           isGP: true,
+          isSystemGP: true,
           fundFamilyId: fund.fundFamilyId
         }
-      });
+      }, { transaction });
     }
 
     // Find or create GP commitment for this fund
@@ -236,7 +259,8 @@ class DistributionAllocationService {
       where: {
         fundId: calculation.fundId,
         investorEntityId: gpEntity.id
-      }
+      },
+      transaction,
     });
 
     if (!gpCommitment) {
@@ -256,7 +280,7 @@ class DistributionAllocationService {
         metadata: {
           isGPCommitment: true
         }
-      });
+      }, { transaction });
     }
 
     // Calculate cumulative amount for this GP and event type
@@ -264,7 +288,8 @@ class DistributionAllocationService {
       where: {
         investorEntityId: gpEntity.id,
         eventType: eventType
-      }
+      },
+      transaction,
     });
 
     const previousTotal = previousDistributions.reduce(
@@ -287,7 +312,7 @@ class DistributionAllocationService {
       taxClassification: eventType === 'carried_interest' ? 'ordinary_income' : 'capital_gains',
       netDistribution: gpAmount.toString(),
       paymentStatus: 'pending',
-    });
+    }, { transaction });
 
     return [gpEvent];
   }
@@ -298,13 +323,14 @@ class DistributionAllocationService {
   private async calculateWithholding(
     investorEntityId: number,
     distributionAmount: Decimal,
-    eventType: string
+    eventType: string,
+    transaction?: Transaction
   ): Promise<Decimal> {
     // Simplified withholding calculation - in production this would be more complex
     // based on investor tax status, jurisdiction, etc.
     
     try {
-      const investor = await InvestorEntity.findByPk(investorEntityId);
+      const investor = await InvestorEntity.findByPk(investorEntityId, { transaction });
       if (!investor) {
         return new Decimal(0);
       }
@@ -352,7 +378,8 @@ class DistributionAllocationService {
    */
   private async calculateCumulativeDistribution(
     investorEntityId: number,
-    currentDistribution: Decimal
+    currentDistribution: Decimal,
+    transaction?: Transaction
   ): Promise<Decimal> {
     try {
       const previousDistributions = await DistributionEvent.findAll({
@@ -360,6 +387,7 @@ class DistributionAllocationService {
           investorEntityId,
           paymentStatus: ['processed', 'paid'],
         },
+        transaction,
       });
 
       const previousTotal = previousDistributions.reduce((sum, dist) => {
@@ -388,7 +416,8 @@ class DistributionAllocationService {
       case 'carried_interest':
         return party === 'gp' ? 'carried_interest' : 'capital_gains';
       case 'distribution':
-        return 'capital_gains';
+        // Return of Capital tier
+        return 'return_of_capital';
       case 'promote':
         return party === 'gp' ? 'carried_interest' : 'capital_gains';
       default:

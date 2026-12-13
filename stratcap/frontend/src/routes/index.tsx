@@ -41,6 +41,10 @@ import InvestorDetails from '../components/Investors/InvestorDetails';
 // Investor Transfer
 import { InvestorTransferWizard } from '../components/InvestorTransfer';
 
+// Commitments & Transactions
+import CommitmentsPage from '../pages/commitments/CommitmentsPage';
+import TransactionsPage from '../pages/transactions/TransactionsPage';
+
 // Capital Activities
 import CapitalActivityList from '../components/CapitalActivities/CapitalActivityList';
 import CapitalActivityForm from '../components/CapitalActivities/CapitalActivityForm';
@@ -71,6 +75,20 @@ import PivotTableBuilder from '../components/DataAnalysis/PivotTableBuilder';
 // General Ledger
 import JournalEntryForm from '../components/GeneralLedger/JournalEntryForm';
 import TrialBalance from '../components/GeneralLedger/TrialBalance';
+import JournalEntriesHistory from '../components/GeneralLedger/JournalEntriesHistory';
+
+// Portfolio Investments
+import InvestmentsPage from '../pages/investments/InvestmentsPage';
+
+// Multi-Strategy Operations
+import RealEstatePage from '../pages/real-estate/RealEstatePage';
+import HedgeFundPage from '../pages/hedge-funds/HedgeFundPage';
+
+// LP Portal
+import LpPortalPage from '../pages/lp-portal/LpPortalPage';
+
+// Documents
+import DocumentsPage from '../components/Documents/DocumentsPage';
 
 // Configuration Management
 import SystemSettings from '../components/Configuration/SystemSettings';
@@ -79,11 +97,8 @@ import UserPreferences from '../components/Configuration/UserPreferences';
 // Protected Route Component
 const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
-  
-  console.log('ProtectedRoute: isAuthenticated =', isAuthenticated);
-  
+
   if (!isAuthenticated) {
-    console.log('Not authenticated, redirecting to /auth/login');
     return <Navigate to="/auth/login" replace />;
   }
   
@@ -109,10 +124,6 @@ const DashboardLayoutWrapper = () => {
 const AppRoutes: React.FC = () => {
   return (
     <Routes>
-        {/* Test Routes */}
-        <Route path="/test" element={<div style={{fontSize: '24px', color: 'orange'}}>TEST ROUTE WORKS</div>} />
-        <Route path="/debug" element={<div style={{fontSize: '24px', color: 'purple'}}>Current URL: {window.location.pathname}</div>} />
-        
         {/* Auth Routes */}
         <Route path="/auth" element={<AuthLayoutWrapper />}>
           <Route path="login" element={<Login />} />
@@ -168,12 +179,15 @@ const AppRoutes: React.FC = () => {
           <Route path="fee-management">
             <Route index element={<FeeManagementDashboard />} />
             <Route path="calculation" element={<FeeCalculationForm />} />
+            <Route path="calculations/new" element={<FeeCalculationForm />} />
+            <Route path="calculations/:id/edit" element={<FeeCalculationForm />} />
           </Route>
 
           {/* Fund Configuration */}
           <Route path="fund-configuration">
             <Route index element={<FundConfigurationList />} />
             <Route path="new" element={<FundConfigurationWizard />} />
+            <Route path="wizard" element={<FundConfigurationWizard />} />
             <Route path=":id/edit" element={<FundConfigurationWizard />} />
           </Route>
 
@@ -187,6 +201,22 @@ const AppRoutes: React.FC = () => {
             <Route path="transfer/:id/edit" element={<InvestorTransferWizard />} />
           </Route>
 
+          {/* Portfolio Investments & Valuations */}
+          <Route path="investments" element={<InvestmentsPage />} />
+
+          {/* Multi-Strategy Operations */}
+          <Route path="real-estate" element={<RealEstatePage />} />
+          <Route path="hedge-funds" element={<HedgeFundPage />} />
+
+          {/* LP Portal (investor-scoped; GPs preview any LP) */}
+          <Route path="lp-portal" element={<LpPortalPage />} />
+
+          {/* Commitments */}
+          <Route path="commitments" element={<CommitmentsPage />} />
+
+          {/* Transactions */}
+          <Route path="transactions" element={<TransactionsPage />} />
+
           {/* Capital Activities */}
           <Route path="capital-activities">
             <Route index element={<CapitalActivityList />} />
@@ -199,20 +229,6 @@ const AppRoutes: React.FC = () => {
           <Route path="waterfall">
             <Route index element={<WaterfallCalculation />} />
             <Route path="history" element={<WaterfallHistory />} />
-          </Route>
-
-          {/* Fee Management */}
-          <Route path="fee-management">
-            <Route index element={<FeeManagementDashboard />} />
-            <Route path="calculations/new" element={<FeeCalculationForm />} />
-            <Route path="calculations/:id/edit" element={<FeeCalculationForm />} />
-          </Route>
-
-          {/* Fund Configuration */}
-          <Route path="fund-configuration">
-            <Route index element={<FundConfigurationList />} />
-            <Route path="wizard" element={<FundConfigurationWizard />} />
-            <Route path=":id/edit" element={<FundConfigurationWizard />} />
           </Route>
 
           {/* Credit Facilities */}
@@ -237,7 +253,8 @@ const AppRoutes: React.FC = () => {
 
           {/* General Ledger */}
           <Route path="general-ledger">
-            <Route path="journal-entries" element={<JournalEntryForm />} />
+            <Route index element={<Navigate to="journal-entries" replace />} />
+            <Route path="journal-entries" element={<JournalEntriesHistory />} />
             <Route path="journal-entries/new" element={<JournalEntryForm />} />
             <Route path="journal-entries/:id/edit" element={<JournalEntryForm />} />
             <Route path="trial-balance" element={<TrialBalance />} />
@@ -253,10 +270,10 @@ const AppRoutes: React.FC = () => {
 
           {/* Documents */}
           <Route path="documents">
-            <Route index element={<div>Document List</div>} />
-            <Route path="upload" element={<div>Document Upload</div>} />
-            <Route path="approvals" element={<div>Document Approvals</div>} />
-            <Route path=":id" element={<div>Document Details</div>} />
+            <Route index element={<DocumentsPage />} />
+            <Route path="upload" element={<DocumentsPage />} />
+            <Route path="approvals" element={<DocumentsPage />} />
+            <Route path=":id" element={<DocumentsPage />} />
           </Route>
 
           {/* Configuration */}

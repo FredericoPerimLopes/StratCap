@@ -7,6 +7,8 @@ import cookieParser from 'cookie-parser';
 import { config } from './config/config';
 import { errorHandler, notFound } from './middleware/errorHandler';
 import logger from './utils/logger';
+import { protect, authorize } from './middleware/auth';
+import { auditTrail } from './middleware/auditMiddleware';
 
 // Import routes
 import authRoutes from './routes/auth';
@@ -25,6 +27,14 @@ import dataAnalysisRoutes from './routes/dataAnalysisRoutes';
 import generalLedgerRoutes from './routes/generalLedgerRoutes';
 import documentRoutes from './routes/document';
 import globalEntityRoutes from './routes/globalEntityRoutes';
+import investorClassRoutes from './routes/investorClass';
+import closingRoutes from './routes/closing';
+import investorTransferRoutes from './routes/investorTransfer';
+import investmentRoutes from './routes/investment';
+import configurationRoutes from './routes/configuration';
+import realEstateRoutes from './routes/realEstate';
+import hedgeFundRoutes from './routes/hedgeFund';
+import lpPortalRoutes from './routes/lpPortal';
 
 const app: Application = express();
 
@@ -70,8 +80,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Secrets health check (admin only)
-app.get('/health/secrets', (_req, res) => {
-  // In production, add authentication check here
+app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
   const { secretsManager } = require('./config/secrets');
   const secretsHealth = secretsManager.getHealthStatus();
   
@@ -83,23 +92,36 @@ app.get('/health/secrets', (_req, res) => {
   });
 });
 
+// Audit trail: records every successful authenticated POST/PUT/PATCH/DELETE under /api.
+app.use('/api', auditTrail);
+
 // API routes
+// Routers that do not authenticate internally get `protect` here. capitalActivityRoutes
+// is mounted at /api (which also covers /api/auth), so it protects each of its routes itself.
 app.use('/api/auth', authRoutes);
-app.use('/api/fund-families', fundFamilyRoutes);
+app.use('/api/fund-families', protect, fundFamilyRoutes);
 app.use('/api', capitalActivityRoutes); // Keep for backward compatibility but will be deprecated
-app.use('/api/funds', fundRoutes);
-app.use('/api/investors', investorRoutes);
-app.use('/api/commitments', commitmentRoutes);
-app.use('/api/transactions', transactionRoutes);
-app.use('/api/reports', reportRoutes);
+app.use('/api/funds', protect, fundRoutes);
+app.use('/api/investors', protect, investorRoutes);
+app.use('/api/investor-classes', investorClassRoutes);
+app.use('/api/commitments', protect, commitmentRoutes);
+app.use('/api/closings', closingRoutes);
+app.use('/api/investor-transfers', investorTransferRoutes);
+app.use('/api/transactions', protect, transactionRoutes);
+app.use('/api/reports', protect, reportRoutes);
 app.use('/api/fees', feeRoutes);
-app.use('/api/waterfall', waterfallRoutes);
+app.use('/api/waterfall', protect, waterfallRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/credit-facilities', creditFacilityRoutes);
 app.use('/api/data-analysis', dataAnalysisRoutes);
 app.use('/api/general-ledger', generalLedgerRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api/global-entities', globalEntityRoutes);
+app.use('/api/investments', protect, investmentRoutes);
+app.use('/api/configuration', configurationRoutes);
+app.use('/api/real-estate', protect, realEstateRoutes);
+app.use('/api/hedge-funds', protect, hedgeFundRoutes);
+app.use('/api/lp-portal', protect, lpPortalRoutes);
 
 // Error handling
 app.use(notFound);

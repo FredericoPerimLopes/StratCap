@@ -17,6 +17,7 @@ export interface MetricCard {
     trend: 'up' | 'down' | 'neutral';
   };
   loading?: boolean;
+  subtitle?: string;
 }
 
 export interface DashboardTemplateProps {
@@ -105,6 +106,11 @@ export const DashboardTemplate: React.FC<DashboardTemplateProps> = ({
                     >
                       {metric.value}
                     </Typography>
+                    {metric.subtitle && (
+                      <Typography variant="body2" color="text.secondary">
+                        {metric.subtitle}
+                      </Typography>
+                    )}
                     {metric.change && (
                       <Typography
                         variant="body2"

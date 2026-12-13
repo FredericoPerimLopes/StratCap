@@ -89,4 +89,11 @@ router.post('/preferred-return/calculate', waterfallController.calculatePreferre
  */
 router.post('/carried-interest/calculate', waterfallController.calculateCarriedInterest);
 
+/**
+ * @route POST /api/waterfall/clawback/calculate
+ * @desc Calculate GP clawback
+ * @access Private
+ */
+router.post('/clawback/calculate', waterfallController.calculateClawback);
+
 export default router;

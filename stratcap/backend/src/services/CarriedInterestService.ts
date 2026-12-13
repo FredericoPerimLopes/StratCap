@@ -1,4 +1,7 @@
 import { Decimal } from 'decimal.js';
+import { toDecimalRate } from './PreferredReturnService';
+
+export { toDecimalRate };
 
 interface CarriedInterestCalculation {
   carriedInterestEarned: Decimal;
@@ -15,10 +18,39 @@ interface HurdleCalculation {
   calculations: Record<string, any>;
 }
 
-interface ClawbackCalculation {
+export interface ClawbackInput {
+  /** Capital contributed by LPs (paid-in capital). */
+  totalContributions: Decimal.Value;
+  /** Cumulative distributions to all partners (LP + GP), including carry already paid. */
+  totalDistributions: Decimal.Value;
+  /** Cumulative carried interest paid to the GP. */
+  carriedInterestPaid: Decimal.Value;
+  /** Carry rate, as a fraction (0.2) or percentage (20). */
+  carriedInterestRate: Decimal.Value;
+  /** Preferred return owed to LPs before carry (absolute amount). Takes precedence over the rate. */
+  preferredReturnAmount?: Decimal.Value;
+  /** Hurdle rate (fraction or percentage) used with yearsOutstanding when no amount is given. */
+  preferredReturnRate?: Decimal.Value;
+  yearsOutstanding?: Decimal.Value;
+  compounding?: 'simple' | 'compound';
+  /** Remaining NAV (unrealized value). Included in the hypothetical liquidation when includeUnrealized. */
+  unrealizedValue?: Decimal.Value;
+  includeUnrealized?: boolean;
+  /** Carry held back in escrow. Defaults to carriedInterestPaid * escrowPercentage. */
+  escrowBalance?: Decimal.Value;
+  escrowPercentage?: Decimal.Value;
+  /** GP clawback is commonly capped net of taxes paid on carry (fraction or percentage). */
+  gpTaxRate?: Decimal.Value;
+}
+
+export interface ClawbackCalculation {
   clawbackRequired: Decimal;
   currentOverdistribution: Decimal;
   netCarriedInterest: Decimal;
+  entitledCarriedInterest: Decimal;
+  escrowBalance: Decimal;
+  escrowApplied: Decimal;
+  gpCashDue: Decimal;
   calculations: Record<string, any>;
 }
 
@@ -35,20 +67,33 @@ class CarriedInterestService {
     previousCarriedPaid?: Decimal
   ): Promise<CarriedInterestCalculation> {
     try {
-      // Check if hurdle rate is met (if applicable)
+      const carryDecimal = toDecimalRate(carriedInterestRate);
+
+      // Check if hurdle rate is met (if applicable): LPs must get capital back PLUS the hurdle
       let hurdleResult: HurdleCalculation | null = null;
-      if (hurdleRate) {
+      if (hurdleRate !== undefined && hurdleRate !== null) {
         hurdleResult = this.calculateHurdle(totalReturned, totalContributions, hurdleRate);
         if (!hurdleResult.hurdleMet) {
           return this.createZeroCarriedInterestResult(distributionAmount, hurdleResult);
         }
       }
 
-      // Calculate carried interest on the distribution
-      const carriedInterestEarned = distributionAmount.mul(carriedInterestRate).div(100);
-      
+      // Carry attributable to this distribution
+      const carriedInterestEarned = distributionAmount.mul(carryDecimal);
+
+      // Honor carry already paid: never pay more than cumulative carry owed on cumulative profit
+      let gpAmount = carriedInterestEarned;
+      let cumulativeCarryOwed: Decimal | null = null;
+      let remainingCarryOwed: Decimal | null = null;
+      if (previousCarriedPaid !== undefined && previousCarriedPaid !== null) {
+        const cumulativeProfit = Decimal.max(0, totalReturned.minus(totalContributions));
+        cumulativeCarryOwed = cumulativeProfit.mul(carryDecimal);
+        remainingCarryOwed = Decimal.max(0, cumulativeCarryOwed.minus(previousCarriedPaid));
+        gpAmount = Decimal.min(gpAmount, remainingCarryOwed);
+      }
+      gpAmount = Decimal.max(0, Decimal.min(gpAmount, distributionAmount));
+
       // Split between LP and GP
-      const gpAmount = carriedInterestEarned;
       const lpAmount = distributionAmount.minus(gpAmount);
 
       const calculations = {
@@ -62,15 +107,18 @@ class CarriedInterestService {
         },
         hurdleCalculation: hurdleResult?.calculations || null,
         carriedInterestCalculation: {
+          carryRateDecimal: carryDecimal.toString(),
           carriedInterestEarned: carriedInterestEarned.toString(),
+          cumulativeCarryOwed: cumulativeCarryOwed?.toString() ?? null,
+          remainingCarryOwed: remainingCarryOwed?.toString() ?? null,
           gpAmount: gpAmount.toString(),
           lpAmount: lpAmount.toString(),
-          formula: 'distributionAmount * (carriedInterestRate / 100)',
+          formula: 'gpAmount = min(distributionAmount * carryRate, cumulativeProfit * carryRate - previousCarriedPaid)',
         },
       };
 
       return {
-        carriedInterestEarned,
+        carriedInterestEarned: gpAmount,
         amountToDistribute: distributionAmount,
         lpAmount,
         gpAmount,
@@ -89,7 +137,9 @@ class CarriedInterestService {
     totalContributions: Decimal,
     hurdleRate: Decimal
   ): HurdleCalculation {
-    const hurdleAmount = totalContributions.mul(hurdleRate).div(100);
+    const hurdleDecimal = toDecimalRate(hurdleRate);
+    // Total required = return of capital PLUS the hurdle return on that capital
+    const hurdleAmount = totalContributions.plus(totalContributions.times(hurdleDecimal));
     const hurdleMet = totalReturned.gte(hurdleAmount);
     const excessAmount = totalReturned.minus(hurdleAmount);
 
@@ -97,10 +147,11 @@ class CarriedInterestService {
       totalReturned: totalReturned.toString(),
       totalContributions: totalContributions.toString(),
       hurdleRate: hurdleRate.toString(),
+      hurdleRateDecimal: hurdleDecimal.toString(),
       hurdleAmount: hurdleAmount.toString(),
       hurdleMet,
       excessAmount: excessAmount.toString(),
-      formula: 'hurdleAmount = totalContributions * (hurdleRate / 100)',
+      formula: 'hurdleAmount = totalContributions + totalContributions * hurdleRate',
     };
 
     return {
@@ -171,7 +222,7 @@ class CarriedInterestService {
       carriedInterestBase = hurdleResult.excessAmount;
     }
 
-    const carriedInterestEarned = carriedInterestBase.mul(carriedInterestRate).div(100);
+    const carriedInterestEarned = carriedInterestBase.mul(toDecimalRate(carriedInterestRate));
     const lpAmount = totalProfit.minus(carriedInterestEarned);
 
     const calculations = {
@@ -187,7 +238,7 @@ class CarriedInterestService {
         carriedInterestBase: carriedInterestBase.toString(),
         carriedInterestEarned: carriedInterestEarned.toString(),
         lpAmount: lpAmount.toString(),
-        formula: 'carriedInterest = totalProfit * (carriedInterestRate / 100)',
+        formula: 'carriedInterest = carriedInterestBase * carriedInterestRate',
       },
     };
 
@@ -215,7 +266,8 @@ class CarriedInterestService {
     calculations: Record<string, any>;
   }> {
     // Calculate target carried interest based on cumulative distributions
-    const targetCarriedInterest = cumulativeDistributions.mul(carriedInterestRate).div(100);
+    const carryDecimal = toDecimalRate(carriedInterestRate);
+    const targetCarriedInterest = cumulativeDistributions.mul(carryDecimal);
     
     // Calculate catch-up needed
     const catchUpNeeded = targetCarriedInterest.minus(cumulativeCarriedPaid);
@@ -223,7 +275,7 @@ class CarriedInterestService {
     
     // Remaining amount after catch-up goes to normal split
     const remainingAmount = distributionAmount.minus(catchUpAmount);
-    const normalCarriedInterest = remainingAmount.mul(carriedInterestRate).div(100);
+    const normalCarriedInterest = remainingAmount.mul(carryDecimal);
     
     const totalGPAmount = catchUpAmount.plus(normalCarriedInterest);
     const totalLPAmount = distributionAmount.minus(totalGPAmount);
@@ -264,52 +316,120 @@ class CarriedInterestService {
   }
 
   /**
-   * Calculate clawback provisions
+   * GP clawback / escrow calculation on a whole-fund (hypothetical liquidation) basis.
+   *
+   * Carry the GP is entitled to = min(carry% * total profit, value left after LPs receive
+   * contributed capital plus preferred return), i.e. a full catch-up European waterfall.
+   * Clawback = carry paid in excess of that entitlement, optionally reduced for GP taxes,
+   * satisfied first from escrow and then by GP cash.
+   *
+   * Accepts a ClawbackInput object, or the legacy positional form
+   * (totalDistributions, totalContributions, totalCarriedInterestPaid, carriedInterestRate).
    */
   async calculateClawback(
-    totalDistributions: Decimal,
-    totalContributions: Decimal,
-    totalCarriedInterestPaid: Decimal,
-    carriedInterestRate: Decimal
+    inputOrTotalDistributions: ClawbackInput | Decimal,
+    totalContributions?: Decimal,
+    totalCarriedInterestPaid?: Decimal,
+    carriedInterestRate?: Decimal
   ): Promise<ClawbackCalculation> {
-    // Calculate what carried interest should have been based on final results
-    const finalProfit = totalDistributions.minus(totalContributions);
-    const correctCarriedInterest = finalProfit.gt(0) 
-      ? finalProfit.mul(carriedInterestRate).div(100) 
-      : new Decimal(0);
+    const input: ClawbackInput = Decimal.isDecimal(inputOrTotalDistributions)
+      ? {
+          totalDistributions: inputOrTotalDistributions as Decimal,
+          totalContributions: totalContributions ?? 0,
+          carriedInterestPaid: totalCarriedInterestPaid ?? 0,
+          carriedInterestRate: carriedInterestRate ?? 0,
+        }
+      : inputOrTotalDistributions as ClawbackInput;
 
-    // Calculate overdistribution
-    const currentOverdistribution = totalCarriedInterestPaid.minus(correctCarriedInterest);
-    const clawbackRequired = currentOverdistribution.gt(0) ? currentOverdistribution : new Decimal(0);
-    
-    const netCarriedInterest = totalCarriedInterestPaid.minus(clawbackRequired);
-
-    const calculations = {
-      inputs: {
-        totalDistributions: totalDistributions.toString(),
-        totalContributions: totalContributions.toString(),
-        totalCarriedInterestPaid: totalCarriedInterestPaid.toString(),
-        carriedInterestRate: carriedInterestRate.toString(),
-      },
-      calculations: {
-        finalProfit: finalProfit.toString(),
-        correctCarriedInterest: correctCarriedInterest.toString(),
-        currentOverdistribution: currentOverdistribution.toString(),
-        clawbackRequired: clawbackRequired.toString(),
-        netCarriedInterest: netCarriedInterest.toString(),
-      },
-      formulas: {
-        finalProfit: 'totalDistributions - totalContributions',
-        correctCarriedInterest: 'finalProfit * (carriedInterestRate / 100)',
-        clawbackRequired: 'max(0, totalCarriedInterestPaid - correctCarriedInterest)',
-      },
+    const dec = (v: Decimal.Value | undefined, field: string): Decimal => {
+      if (v === undefined || v === null || v === '') return new Decimal(0);
+      let d: Decimal;
+      try {
+        d = new Decimal(v);
+      } catch {
+        throw new Error(`${field} must be a number`);
+      }
+      if (!d.isFinite() || d.lt(0)) throw new Error(`${field} must be a non-negative number`);
+      return d;
     };
+
+    const contributions = dec(input.totalContributions, 'totalContributions');
+    const distributions = dec(input.totalDistributions, 'totalDistributions');
+    const carryPaid = dec(input.carriedInterestPaid, 'carriedInterestPaid');
+    const carryRate = toDecimalRate(input.carriedInterestRate);
+    const unrealized = input.includeUnrealized === false ? new Decimal(0) : dec(input.unrealizedValue, 'unrealizedValue');
+
+    let preferredReturn: Decimal;
+    if (input.preferredReturnAmount !== undefined && input.preferredReturnAmount !== null && input.preferredReturnAmount !== '') {
+      preferredReturn = dec(input.preferredReturnAmount, 'preferredReturnAmount');
+    } else if (input.preferredReturnRate !== undefined && input.yearsOutstanding !== undefined) {
+      const rate = toDecimalRate(input.preferredReturnRate);
+      const years = dec(input.yearsOutstanding, 'yearsOutstanding');
+      preferredReturn = input.compounding === 'compound'
+        ? contributions.mul(rate.plus(1).pow(years).minus(1))
+        : contributions.mul(rate).mul(years);
+    } else {
+      preferredReturn = new Decimal(0);
+    }
+
+    // Hypothetical liquidation: everything distributed so far plus remaining NAV.
+    const totalValue = distributions.plus(unrealized);
+    const totalProfit = Decimal.max(0, totalValue.minus(contributions));
+    const lpHurdle = contributions.plus(preferredReturn);
+    const valueAboveHurdle = Decimal.max(0, totalValue.minus(lpHurdle));
+    const entitledCarry = Decimal.min(totalProfit.mul(carryRate), valueAboveHurdle);
+
+    const currentOverdistribution = carryPaid.minus(entitledCarry);
+    const grossClawback = Decimal.max(0, currentOverdistribution);
+    const taxRate = input.gpTaxRate !== undefined ? toDecimalRate(input.gpTaxRate) : new Decimal(0);
+    const clawbackRequired = grossClawback.mul(new Decimal(1).minus(Decimal.min(taxRate, 1))).toDecimalPlaces(2);
+
+    const escrowBalance = input.escrowBalance !== undefined && input.escrowBalance !== null && input.escrowBalance !== ''
+      ? dec(input.escrowBalance, 'escrowBalance')
+      : carryPaid.mul(toDecimalRate(input.escrowPercentage ?? 0));
+    const escrowApplied = Decimal.min(escrowBalance, clawbackRequired);
+    const gpCashDue = clawbackRequired.minus(escrowApplied);
+    const netCarriedInterest = carryPaid.minus(clawbackRequired);
 
     return {
       clawbackRequired,
       currentOverdistribution,
       netCarriedInterest,
-      calculations,
+      entitledCarriedInterest: entitledCarry,
+      escrowBalance,
+      escrowApplied,
+      gpCashDue,
+      calculations: {
+        inputs: {
+          totalContributions: contributions.toString(),
+          totalDistributions: distributions.toString(),
+          carriedInterestPaid: carryPaid.toString(),
+          carriedInterestRate: carryRate.toString(),
+          preferredReturn: preferredReturn.toString(),
+          unrealizedValue: unrealized.toString(),
+          gpTaxRate: taxRate.toString(),
+        },
+        calculations: {
+          totalValue: totalValue.toString(),
+          totalProfit: totalProfit.toString(),
+          lpHurdle: lpHurdle.toString(),
+          valueAboveHurdle: valueAboveHurdle.toString(),
+          entitledCarriedInterest: entitledCarry.toString(),
+          currentOverdistribution: currentOverdistribution.toString(),
+          grossClawback: grossClawback.toString(),
+          clawbackRequired: clawbackRequired.toString(),
+          escrowBalance: escrowBalance.toString(),
+          escrowApplied: escrowApplied.toString(),
+          gpCashDue: gpCashDue.toString(),
+          netCarriedInterest: netCarriedInterest.toString(),
+        },
+        formulas: {
+          totalValue: 'totalDistributions + unrealizedValue',
+          entitledCarriedInterest: 'min(carryRate * max(0, totalValue - contributions), max(0, totalValue - (contributions + preferredReturn)))',
+          clawbackRequired: 'max(0, carriedInterestPaid - entitledCarriedInterest) * (1 - gpTaxRate)',
+          gpCashDue: 'clawbackRequired - min(escrowBalance, clawbackRequired)',
+        },
+      },
     };
   }
 
@@ -358,7 +478,7 @@ class CarriedInterestService {
       };
     }
 
-    const carriedInterestEarned = distributionAmount.mul(applicableRate).div(100);
+    const carriedInterestEarned = distributionAmount.mul(toDecimalRate(applicableRate));
     const lpAmount = distributionAmount.minus(carriedInterestEarned);
 
     const calculations = {

@@ -5,7 +5,6 @@ import { createTestUser, createTestFundFamily, createTestFund, createTestInvesto
 
 describe('API Integration Tests', () => {
   let authToken: string;
-  let testUserId: number;
   let testFundFamilyId: number;
   let testFundId: number;
   let testInvestorId: number;
@@ -16,7 +15,6 @@ describe('API Integration Tests', () => {
     
     // Create test user and get auth token
     const testUser = await createTestUser();
-    testUserId = testUser.id;
     
     const authResponse = await request(app)
       .post('/api/auth/login')

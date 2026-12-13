@@ -46,6 +46,9 @@ import {
   deleteFund,
   clearError
 } from '../../store/slices/fundSlice';
+import { toNumber } from '../../utils/apiData';
+import { ASSET_CLASSES, ASSET_CLASS_LABELS, fundAssetClass } from '../../utils/strategy';
+import { StrategyChips } from '../../components/MultiStrategy/StrategyWidgets';
 
 // interface FundFormData {
 //   fundFamilyId?: number;
@@ -68,6 +71,7 @@ const FundsPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
+  const [filterAssetClass, setFilterAssetClass] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState<number | null>(null);
   // const [showCreateModal, setShowCreateModal] = useState(false);
   // const [formData, setFormData] = useState<FundFormData>({
@@ -130,20 +134,27 @@ const FundsPage: React.FC = () => {
                          (fund.code?.toLowerCase() || '').includes(searchTerm.toLowerCase());
     const matchesType = !filterType || fund.type === filterType;
     const matchesStatus = !filterStatus || fund.status === filterStatus;
-    
-    return matchesSearch && matchesType && matchesStatus;
+    const matchesAssetClass = !filterAssetClass || fundAssetClass(fund) === filterAssetClass;
+
+    return matchesSearch && matchesType && matchesStatus && matchesAssetClass;
   });
   
 
-  const formatCurrency = (amount: string | number) => {
-    const num = typeof amount === 'string' ? parseFloat(amount) : amount;
-    if (isNaN(num)) return '$0';
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0
-    }).format(num);
+  // Same whole-unit format as Fund Details, in the fund's own currency (EUR funds show €150,000,000).
+  const formatCurrency = (amount: string | number | null | undefined, currency?: string) => {
+    const amountValue = toNumber(amount);
+    const format = (code: string) =>
+      new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: code,
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 0
+      }).format(amountValue);
+    try {
+      return format(currency || 'USD');
+    } catch {
+      return format('USD');
+    }
   };
 
   const getStatusColor = (status: string): 'success' | 'warning' | 'info' | 'default' => {
@@ -207,7 +218,7 @@ const FundsPage: React.FC = () => {
       {/* Filters */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(4, 1fr)' }, gap: 3, alignItems: 'center' }}>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(5, 1fr)' }, gap: 3, alignItems: 'center' }}>
             <Box>
               <TextField
                 fullWidth
@@ -237,6 +248,21 @@ const FundsPage: React.FC = () => {
                   <MenuItem value="feeder">Feeder</MenuItem>
                   <MenuItem value="parallel">Parallel</MenuItem>
                   <MenuItem value="subsidiary">Subsidiary</MenuItem>
+                </Select>
+              </FormControl>
+            </Box>
+            <Box>
+              <FormControl fullWidth size="small">
+                <InputLabel>Strategy</InputLabel>
+                <Select
+                  value={filterAssetClass}
+                  label="Strategy"
+                  onChange={(e) => setFilterAssetClass(e.target.value)}
+                >
+                  <MenuItem value="">All Strategies</MenuItem>
+                  {ASSET_CLASSES.map((value) => (
+                    <MenuItem key={value} value={value}>{ASSET_CLASS_LABELS[value]}</MenuItem>
+                  ))}
                 </Select>
               </FormControl>
             </Box>
@@ -273,6 +299,7 @@ const FundsPage: React.FC = () => {
             <TableRow>
               <TableCell>Fund</TableCell>
               <TableCell>Type</TableCell>
+              <TableCell>Strategy</TableCell>
               <TableCell>Status</TableCell>
               <TableCell>Vintage</TableCell>
               <TableCell>Target Size</TableCell>
@@ -284,13 +311,13 @@ const FundsPage: React.FC = () => {
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                   <CircularProgress />
                 </TableCell>
               </TableRow>
             ) : filteredFunds.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 4 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
                   <Typography color="text.secondary">No funds found</Typography>
                 </TableCell>
               </TableRow>
@@ -307,6 +334,11 @@ const FundsPage: React.FC = () => {
                         <Typography variant="body2" color="text.secondary">
                           {fund.code || 'No Code'}
                         </Typography>
+                        {fund.parentFund && (
+                          <Typography variant="caption" color="text.secondary">
+                            Parent: {fund.parentFund.name}
+                          </Typography>
+                        )}
                       </Box>
                     </Box>
                   </TableCell>
@@ -319,6 +351,9 @@ const FundsPage: React.FC = () => {
                     />
                   </TableCell>
                   <TableCell>
+                    <StrategyChips fund={fund} />
+                  </TableCell>
+                  <TableCell>
                     <Chip 
                       label={fund.status} 
                       size="small" 
@@ -326,7 +361,7 @@ const FundsPage: React.FC = () => {
                     />
                   </TableCell>
                   <TableCell>{fund.vintage || 'N/A'}</TableCell>
-                  <TableCell>{formatCurrency(fund.targetSize || 0)}</TableCell>
+                  <TableCell>{formatCurrency(fund.targetSize, (fund as any).currency)}</TableCell>
                   <TableCell>{fund.managementFeeRate ? (parseFloat(fund.managementFeeRate) * 100).toFixed(1) + '%' : 'N/A'}</TableCell>
                   <TableCell>{fund.carriedInterestRate ? (parseFloat(fund.carriedInterestRate) * 100).toFixed(1) + '%' : 'N/A'}</TableCell>
                   <TableCell align="right">
@@ -379,7 +414,7 @@ const FundsPage: React.FC = () => {
         </DialogTitle>
         <DialogContent>
           <DialogContentText id="delete-dialog-description">
-            Are you sure you want to delete <strong>"{(funds || []).find(f => f.id === showDeleteModal)?.name || 'this fund'}"</strong>?
+            Are you sure you want to delete <strong>&quot;{(funds || []).find(f => f.id === showDeleteModal)?.name || 'this fund'}&quot;</strong>?
           </DialogContentText>
           <DialogContentText sx={{ mt: 1, color: 'text.secondary' }}>
             This action cannot be undone and will permanently remove all fund data, including investors, commitments, and transactions.

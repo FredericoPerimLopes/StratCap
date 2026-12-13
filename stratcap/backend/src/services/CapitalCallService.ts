@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { AppError } from '../middleware/errorHandler';
 import CapitalActivity from '../models/CapitalActivity';
 import CapitalAllocation from '../models/CapitalAllocation';
 import Commitment from '../models/Commitment';
@@ -6,6 +7,10 @@ import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
+import AllocationService from './AllocationService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { safeRecordCashTransaction } from './CashTransactionRecorder';
+import logger from '../utils/logger';
 
 export interface CapitalCallRequest {
   fundId: number;
@@ -40,9 +45,11 @@ export interface CapitalCallAllocationResult {
 
 class CapitalCallService {
   private notificationService: NotificationService;
+  private generalLedgerService: GeneralLedgerService;
 
   constructor() {
     this.notificationService = new NotificationService();
+    this.generalLedgerService = new GeneralLedgerService();
   }
 
   /**
@@ -52,7 +59,7 @@ class CapitalCallService {
     // Validate fund exists and is active
     const fund = await Fund.findByPk(request.fundId);
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
     }
 
     if (fund.status === 'closed') {
@@ -233,20 +240,42 @@ class CapitalCallService {
 
     let totalAllocated = new Decimal(0);
 
-    for (const commitment of commitments) {
+    // 1. Compute cent-rounded (rounded down) pro-rata amounts, capped at each unfunded commitment
+    const targetTotal = totalAmount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const planned = commitments
+      .map(commitment => {
+        const unfundedAmount = new Decimal(commitment.unfundedCommitment || 0);
+        const allocationPercentage = unfundedAmount.isZero() ? new Decimal(0) : unfundedAmount.div(totalUnfunded);
+        const rawAmount = targetTotal.mul(allocationPercentage);
+        const amount = Decimal.min(rawAmount, unfundedAmount).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+        return { commitment, unfundedAmount, allocationPercentage, amount };
+      })
+      .filter(p => !p.unfundedAmount.isZero()); // Skip fully funded commitments
+
+    // 2. Assign the penny residual to the largest eligible commitments (within their unfunded cap)
+    let residual = targetTotal.minus(planned.reduce((sum, p) => sum.add(p.amount), new Decimal(0)));
+    if (residual.gt(0)) {
+      const byLargest = [...planned].sort((a, b) =>
+        new Decimal(b.commitment.commitmentAmount || 0).cmp(new Decimal(a.commitment.commitmentAmount || 0)) ||
+        b.unfundedAmount.cmp(a.unfundedAmount)
+      );
+      for (const p of byLargest) {
+        if (residual.lte(0)) break;
+        const headroom = p.unfundedAmount.minus(p.amount);
+        if (headroom.lte(0)) continue;
+        const add = Decimal.min(headroom, residual).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+        if (add.lte(0)) continue;
+        p.amount = p.amount.add(add);
+        residual = residual.minus(add);
+      }
+    }
+
+    for (const { commitment, unfundedAmount, allocationPercentage, amount } of planned) {
       try {
-        const unfundedAmount = new Decimal(commitment.unfundedCommitment);
-        
-        if (unfundedAmount.isZero()) {
-          continue; // Skip fully funded commitments
+        const finalAllocationAmount = amount;
+        if (finalAllocationAmount.lte(0)) {
+          continue;
         }
-
-        // Calculate pro-rata allocation
-        const allocationPercentage = unfundedAmount.div(totalUnfunded);
-        const allocationAmount = totalAmount.mul(allocationPercentage);
-
-        // Ensure allocation doesn't exceed unfunded commitment
-        const finalAllocationAmount = Decimal.min(allocationAmount, unfundedAmount);
 
         const allocation = await CapitalAllocation.create({
           capitalActivityId: capitalActivity.id,
@@ -264,6 +293,7 @@ class CapitalCallService {
             unfundedCommitment: unfundedAmount.toString(),
             proRataPercentage: allocationPercentage.toString(),
             totalUnfunded: totalUnfunded.toString(),
+            roundingMethod: 'cents_round_down_with_residual_to_largest_commitment',
           },
         });
 
@@ -383,9 +413,16 @@ class CapitalCallService {
 
     // For now, allocate equally across classes (can be enhanced with class-specific rules)
     const numberOfClasses = commitmentsByClass.size;
-    const amountPerClass = totalAmount.div(numberOfClasses);
+    const targetTotal = totalAmount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
+    const baseAmountPerClass = targetTotal.div(numberOfClasses).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+    let classIndex = 0;
 
     for (const [_classId, classCommitments] of commitmentsByClass) {
+      classIndex++;
+      // Last class absorbs the cent remainder so class amounts sum to the call total
+      const amountPerClass = classIndex === numberOfClasses
+        ? targetTotal.minus(baseAmountPerClass.mul(numberOfClasses - 1))
+        : baseAmountPerClass;
       try {
         const proRataResult = await this.generateProRataAllocations(
           capitalActivity,
@@ -417,17 +454,17 @@ class CapitalCallService {
       include: [
         {
           model: CapitalAllocation,
-          as: 'allocations',
+          as: 'capitalAllocations',
         },
       ],
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     if (capitalActivity.status !== 'draft') {
-      throw new Error('Capital call must be in draft status to approve');
+      throw new AppError('Capital call must be in draft status to approve', 400);
     }
 
     // Update capital activity status
@@ -436,6 +473,22 @@ class CapitalCallService {
       approvedBy,
       approvedAt: new Date(),
     });
+
+    // Accrue the call in the GL: Dr Capital Call Receivable / Cr Partners Capital - Contributions.
+    // Best effort: a GL failure is logged and never blocks the approval.
+    if (new Decimal(capitalActivity.totalAmount || 0).gt(0)) {
+      await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'capital_call',
+        fundId: capitalActivity.fundId,
+        amount: capitalActivity.totalAmount,
+        entryDate: capitalActivity.eventDate || new Date(),
+        reference: capitalActivity.eventNumber,
+        description: `Capital call ${capitalActivity.eventNumber} approved`,
+        userId: approvedBy,
+        sourceId: capitalActivity.id,
+        breakdown: { phase: 'called' },
+      });
+    }
 
     // Update all allocations to notified status and send notifications
     const allocations = await CapitalAllocation.findAll({
@@ -448,14 +501,78 @@ class CapitalCallService {
       ],
     });
 
+    // Approval stands on its own: a missing template or a failed send is logged, not fatal.
+    const canNotify = await this.notificationService.hasActiveTemplate('capital_call');
+    if (!canNotify) {
+      logger.warn(`No active capital call notification template; approving capital call ${capitalActivityId} without sending notifications`);
+    }
+
     for (const allocation of allocations) {
       await allocation.update({ status: 'notified' });
-      
-      // Send notification
-      await this.notificationService.sendCapitalCallNotification(
-        allocation,
-        capitalActivity
-      );
+
+      if (!canNotify) continue;
+      try {
+        await this.notificationService.sendCapitalCallNotification(allocation, capitalActivity);
+      } catch (error) {
+        logger.warn(`Capital call ${capitalActivityId}: notification for allocation ${allocation.id} failed: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
+
+  /**
+   * Record an LP payment against a capital call allocation and post the cash receipt to the GL
+   * (Dr Cash / Cr Capital Call Receivable) for the newly received amount only.
+   */
+  async recordCapitalCallPayment(
+    allocationId: number,
+    paidAmount: string,
+    paidDate: Date,
+    notes?: string,
+    userId?: number
+  ): Promise<void> {
+    const allocation = await CapitalAllocation.findByPk(allocationId);
+    if (!allocation) {
+      throw new AppError('Capital allocation not found', 404);
+    }
+    const previouslyPaid = new Decimal(allocation.paidAmount || 0);
+
+    await new AllocationService().updateCapitalAllocationPayment(allocationId, paidAmount, paidDate, notes);
+
+    const received = new Decimal(paidAmount || 0).minus(previouslyPaid);
+    if (received.gt(0)) {
+      const capitalActivity = await CapitalActivity.findByPk(allocation.capitalActivityId);
+      if (capitalActivity) {
+        // Investor ledger row for the cash actually received (this payment's increment).
+        // The code carries the cumulative paid amount, so a retried call is not recorded twice.
+        const cumulativePaid = new Decimal(paidAmount || 0).toFixed(2);
+        await safeRecordCashTransaction({
+          fundId: capitalActivity.fundId,
+          commitmentId: allocation.commitmentId,
+          capitalActivityId: capitalActivity.id,
+          transactionType: 'capital_call',
+          amount: received,
+          transactionDate: paidDate,
+          effectiveDate: paidDate,
+          description: `Capital call ${capitalActivity.eventNumber} payment received`,
+          transactionCode: `CC-${capitalActivity.id}-A${allocationId}-${cumulativePaid}`,
+          batchId: capitalActivity.eventNumber,
+          referenceNumber: capitalActivity.eventNumber,
+          metadata: { allocationId, investorEntityId: allocation.investorEntityId, cumulativePaid, notes },
+        });
+
+        await this.generalLedgerService.safePostOperationalEvent({
+          eventType: 'capital_call',
+          fundId: capitalActivity.fundId,
+          amount: received.toString(),
+          entryDate: paidDate,
+          reference: capitalActivity.eventNumber,
+          description: `Capital call ${capitalActivity.eventNumber} payment received (allocation ${allocationId})`,
+          userId,
+          sourceId: allocationId,
+          investorId: allocation.investorEntityId,
+          breakdown: { phase: 'received' },
+        });
+      }
     }
   }
 
@@ -473,7 +590,7 @@ class CapitalCallService {
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     const allocations = await CapitalAllocation.findAll({

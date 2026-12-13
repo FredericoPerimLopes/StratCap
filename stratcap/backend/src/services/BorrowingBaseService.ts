@@ -6,14 +6,17 @@ import { Decimal } from 'decimal.js';
 import { CreditFacilityService } from './CreditFacilityService';
 import NotificationService from './NotificationService';
 import ApprovalWorkflowService from './ApprovalWorkflowService';
+import Commitment from '../models/Commitment';
+import InvestorEntity from '../models/InvestorEntity';
 
 export interface BorrowingBaseRequest {
   facilityId: string;
   calculatedBy: string;
   reportingDate: Date;
-  eligibleAssets: string;
-  ineligibleAssets: string;
-  advanceRate: string;
+  /** Manual override. When omitted the base is calculated from the fund's commitments. */
+  eligibleAssets?: string;
+  ineligibleAssets?: string;
+  advanceRate?: string;
   concentrationLimits?: any;
   assetDetails: any;
   exceptions?: any;
@@ -59,6 +62,63 @@ export interface ConcentrationTest {
   passed: boolean;
   excess?: Decimal;
 }
+
+export type InvestorBorrowingClass = 'institutional' | 'other' | 'excluded';
+
+export interface BorrowingBaseCalculationOptions {
+  /** Advance rates as fractions (0.9) or percentages (90). */
+  advanceRates?: Partial<Record<InvestorBorrowingClass, Decimal.Value>>;
+  /** Max share of the (pre-cap) borrowing base any single investor may contribute (fraction or %). */
+  concentrationCap?: Decimal.Value;
+  /** Investor entity ids to exclude from the base. */
+  excludedInvestorIds?: Array<number | string>;
+}
+
+export interface InvestorBorrowingBaseLine {
+  commitmentId: number;
+  investorEntityId: number;
+  investorName?: string;
+  investorType?: string;
+  classification: InvestorBorrowingClass;
+  exclusionReason?: string;
+  unfundedCommitment: string;
+  advanceRate: string;
+  grossAvailability: string;
+  concentrationExcess: string;
+  borrowingBaseContribution: string;
+}
+
+export interface DynamicBorrowingBaseResult {
+  facilityId: string;
+  fundId: number;
+  eligibleAssets: Decimal;
+  ineligibleAssets: Decimal;
+  grossBorrowingBase: Decimal;
+  concentrationExcess: Decimal;
+  totalBorrowingBase: Decimal;
+  effectiveAdvanceRate: Decimal; // percentage 0-100
+  facilityCommitment: Decimal;
+  outstandingBalance: Decimal;
+  availability: Decimal;
+  advanceRates: Record<InvestorBorrowingClass, string>;
+  concentrationCap: string;
+  investors: InvestorBorrowingBaseLine[];
+}
+
+const DEFAULT_ADVANCE_RATES: Record<InvestorBorrowingClass, Decimal> = {
+  institutional: new Decimal('0.90'),
+  other: new Decimal('0.65'),
+  excluded: new Decimal(0),
+};
+const DEFAULT_CONCENTRATION_CAP = new Decimal('0.20');
+
+/** Accept 0.9 or 90 for 90%. */
+const toFraction = (value: Decimal.Value | undefined | null, fallback: Decimal): Decimal => {
+  if (value === undefined || value === null || value === '') return fallback;
+  const d = new Decimal(value);
+  if (!d.isFinite() || d.lt(0)) return fallback;
+  return d.gt(1) ? d.div(100) : d;
+};
 
 export interface BorrowingBaseSummary {
   borrowingBaseId: string;
@@ -107,10 +167,36 @@ export class BorrowingBaseService {
       throw new Error('Facility does not require borrowing base calculations');
     }
 
+    // Manual figures when supplied; otherwise derive the base from the fund's commitments.
+    const hasManualFigures = request.eligibleAssets !== undefined && request.eligibleAssets !== null
+      && String(request.eligibleAssets) !== '';
+    let dynamicResult: DynamicBorrowingBaseResult | null = null;
+    if (!hasManualFigures) {
+      dynamicResult = await this.calculateBorrowingBase(request.facilityId, {
+        advanceRates: request.concentrationLimits?.advanceRates,
+        concentrationCap: request.concentrationLimits?.concentrationCap,
+        excludedInvestorIds: request.concentrationLimits?.excludedInvestorIds,
+      });
+      request = {
+        ...request,
+        eligibleAssets: dynamicResult.eligibleAssets.toFixed(2),
+        ineligibleAssets: dynamicResult.ineligibleAssets.toFixed(2),
+        advanceRate: dynamicResult.effectiveAdvanceRate.toFixed(4),
+        assetDetails: {
+          ...(request.assetDetails || {}),
+          source: 'commitments',
+          investors: dynamicResult.investors,
+          totalEligible: dynamicResult.eligibleAssets.toFixed(2),
+        },
+      };
+    }
+
     // Calculate total borrowing base
-    const eligibleAssets = new Decimal(request.eligibleAssets);
-    const advanceRate = new Decimal(request.advanceRate);
-    const totalBorrowingBase = eligibleAssets.times(advanceRate.dividedBy(100));
+    const eligibleAssets = new Decimal(request.eligibleAssets || 0);
+    const advanceRate = new Decimal(request.advanceRate || 0);
+    const totalBorrowingBase = dynamicResult
+      ? dynamicResult.totalBorrowingBase
+      : eligibleAssets.times(advanceRate.dividedBy(100));
 
     // Get next version number
     const latestVersion = await this.getLatestVersion(request.facilityId);
@@ -133,10 +219,10 @@ export class BorrowingBaseService {
       calculatedBy: request.calculatedBy,
       reportingDate: request.reportingDate,
       calculationDate: new Date(),
-      totalBorrowingBase: totalBorrowingBase.toString(),
-      eligibleAssets: request.eligibleAssets,
-      ineligibleAssets: request.ineligibleAssets,
-      advanceRate: request.advanceRate,
+      totalBorrowingBase: totalBorrowingBase.toFixed(2),
+      eligibleAssets: eligibleAssets.toFixed(2),
+      ineligibleAssets: new Decimal(request.ineligibleAssets || 0).toFixed(2),
+      advanceRate: advanceRate.toString(),
       concentrationLimits: request.concentrationLimits || {},
       eligibilityTests,
       concentrationTests,
@@ -156,7 +242,17 @@ export class BorrowingBaseService {
         },
       },
       notifications: {},
-      metadata: {},
+      metadata: dynamicResult
+        ? {
+            calculationSource: 'commitments',
+            grossBorrowingBase: dynamicResult.grossBorrowingBase.toFixed(2),
+            concentrationExcess: dynamicResult.concentrationExcess.toFixed(2),
+            availability: dynamicResult.availability.toFixed(2),
+            outstandingBalance: dynamicResult.outstandingBalance.toFixed(2),
+            advanceRates: dynamicResult.advanceRates,
+            concentrationCap: dynamicResult.concentrationCap,
+          }
+        : { calculationSource: 'manual' },
     };
 
     const borrowingBase = await BorrowingBase.create(borrowingBaseData, { transaction });
@@ -176,6 +272,130 @@ export class BorrowingBaseService {
     });
 
     return borrowingBase;
+  }
+
+  /**
+   * Borrowing base from the fund's active commitments (subscription line methodology).
+   *
+   * Each investor's unfunded commitment is advanced at a class rate (institutional 90%,
+   * other 65%, excluded 0% by default); any single investor's contribution is capped at
+   * concentrationCap of the pre-cap base. Availability = min(base, facility commitment and
+   * borrowingBaseLimit) - outstanding balance.
+   */
+  async calculateBorrowingBase(
+    facilityId: string,
+    options: BorrowingBaseCalculationOptions = {}
+  ): Promise<DynamicBorrowingBaseResult> {
+    const facility = await this.creditFacilityService.getFacilityById(facilityId);
+    const fundId = Number(facility.fundId);
+    const terms = facility.keyTerms?.borrowingBase || facility.securityInterest?.borrowingBase || {};
+
+    const rates: Record<InvestorBorrowingClass, Decimal> = {
+      institutional: toFraction(options.advanceRates?.institutional ?? terms.advanceRates?.institutional, DEFAULT_ADVANCE_RATES.institutional),
+      other: toFraction(options.advanceRates?.other ?? terms.advanceRates?.other, DEFAULT_ADVANCE_RATES.other),
+      excluded: new Decimal(0),
+    };
+    const cap = toFraction(options.concentrationCap ?? terms.concentrationCap, DEFAULT_CONCENTRATION_CAP);
+    const excludedIds = new Set(
+      [...(options.excludedInvestorIds || []), ...(terms.excludedInvestorIds || [])].map(id => String(id))
+    );
+
+    const commitments = await Commitment.findAll({
+      where: { fundId, status: 'active' },
+      include: [{ model: InvestorEntity, as: 'investorEntity' }],
+      order: [['id', 'ASC']],
+    });
+
+    type Line = {
+      commitment: Commitment;
+      investor?: InvestorEntity;
+      classification: InvestorBorrowingClass;
+      reason?: string;
+      unfunded: Decimal;
+      rate: Decimal;
+      gross: Decimal;
+    };
+    const lines: Line[] = commitments.map(commitment => {
+      const investor = (commitment as any).investorEntity as InvestorEntity | undefined;
+      const unfunded = Decimal.max(0, new Decimal(commitment.unfundedCommitment || 0));
+      let classification: InvestorBorrowingClass;
+      let reason: string | undefined;
+      if (excludedIds.has(String(commitment.investorEntityId))) {
+        classification = 'excluded';
+        reason = 'Excluded by facility terms';
+      } else if (investor?.metadata?.excludedFromBorrowingBase) {
+        classification = 'excluded';
+        reason = 'Investor flagged as excluded from borrowing base';
+      } else if (investor?.metadata?.isSystemGP) {
+        classification = 'excluded';
+        reason = 'GP commitment';
+      } else if (investor && (investor.kycStatus === 'rejected' || investor.kycStatus === 'expired')) {
+        classification = 'excluded';
+        reason = `KYC ${investor.kycStatus}`;
+      } else if (investor && (investor.type === 'institution' || investor.type === 'fund')) {
+        classification = 'institutional';
+      } else {
+        classification = 'other';
+      }
+      const rate = rates[classification];
+      return { commitment, investor, classification, reason, unfunded, rate, gross: unfunded.mul(rate) };
+    });
+
+    const grossBase = lines.reduce((sum, l) => sum.plus(l.gross), new Decimal(0));
+    const capAmount = grossBase.mul(cap);
+    let concentrationExcess = new Decimal(0);
+    const investors: InvestorBorrowingBaseLine[] = lines.map(l => {
+      const contribution = cap.gt(0) && l.gross.gt(capAmount) ? capAmount : l.gross;
+      const excess = l.gross.minus(contribution);
+      concentrationExcess = concentrationExcess.plus(excess);
+      return {
+        commitmentId: l.commitment.id,
+        investorEntityId: l.commitment.investorEntityId,
+        investorName: l.investor?.name,
+        investorType: l.investor?.type,
+        classification: l.classification,
+        exclusionReason: l.reason,
+        unfundedCommitment: l.unfunded.toFixed(2),
+        advanceRate: l.rate.toString(),
+        grossAvailability: l.gross.toFixed(2),
+        concentrationExcess: excess.toFixed(2),
+        borrowingBaseContribution: contribution.toFixed(2),
+      };
+    });
+
+    const totalBorrowingBase = grossBase.minus(concentrationExcess).toDecimalPlaces(2);
+    const eligibleAssets = lines.filter(l => l.classification !== 'excluded').reduce((sum, l) => sum.plus(l.unfunded), new Decimal(0));
+    const ineligibleAssets = lines.filter(l => l.classification === 'excluded').reduce((sum, l) => sum.plus(l.unfunded), new Decimal(0));
+    const effectiveAdvanceRate = eligibleAssets.gt(0) ? totalBorrowingBase.div(eligibleAssets).mul(100) : new Decimal(0);
+
+    const facilityCommitment = new Decimal(facility.totalCommitment || 0);
+    const outstandingBalance = new Decimal(facility.outstandingBalance || 0);
+    let ceiling = Decimal.min(totalBorrowingBase, facilityCommitment);
+    if (facility.borrowingBaseLimit) {
+      ceiling = Decimal.min(ceiling, new Decimal(facility.borrowingBaseLimit));
+    }
+    const availability = Decimal.max(0, ceiling.minus(outstandingBalance));
+
+    return {
+      facilityId,
+      fundId,
+      eligibleAssets,
+      ineligibleAssets,
+      grossBorrowingBase: grossBase,
+      concentrationExcess,
+      totalBorrowingBase,
+      effectiveAdvanceRate,
+      facilityCommitment,
+      outstandingBalance,
+      availability,
+      advanceRates: {
+        institutional: rates.institutional.toString(),
+        other: rates.other.toString(),
+        excluded: '0',
+      },
+      concentrationCap: cap.toString(),
+      investors,
+    };
   }
 
   /**

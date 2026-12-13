@@ -1,9 +1,14 @@
 import { Router } from 'express';
 import reportController from '../controllers/ReportController';
-import { validateParams, validateQuery, schemas } from '../middleware/validation';
+import { validateParams, validateQuery } from '../middleware/validation';
 import Joi from 'joi';
 
 const router = Router();
+
+const positiveId = Joi.number().integer().positive().required();
+const fundIdParams = Joi.object({ fundId: positiveId });
+const investorIdParams = Joi.object({ investorId: positiveId });
+const fundFamilyIdParams = Joi.object({ fundFamilyId: positiveId });
 
 // Additional validation schemas for reports
 const reportSchemas = {
@@ -34,12 +39,12 @@ const reportSchemas = {
 // Basic Report endpoints
 router.get('/dashboard', reportController.getDashboardMetrics);
 router.get('/fund/:fundId/performance', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
+  validateParams(fundIdParams), 
   validateQuery(reportSchemas.fundPerformanceQuery), 
   reportController.getFundPerformanceReport
 );
 router.get('/investor/:investorId/portfolio', 
-  validateParams(schemas.id.rename('id', 'investorId')), 
+  validateParams(investorIdParams), 
   validateQuery(reportSchemas.investorPortfolioQuery), 
   reportController.getInvestorPortfolioReport
 );
@@ -54,19 +59,19 @@ router.get('/commitments',
 
 // Enhanced Report endpoints
 router.get('/fund/:fundId/comprehensive', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
+  validateParams(fundIdParams), 
   reportController.getComprehensiveFundReport
 );
 router.get('/fund-family/:fundFamilyId/consolidation', 
-  validateParams(schemas.id.rename('id', 'fundFamilyId')), 
+  validateParams(fundFamilyIdParams), 
   reportController.getFundFamilyReport
 );
 router.get('/investor/:investorId/positions', 
-  validateParams(schemas.id.rename('id', 'investorId')), 
+  validateParams(investorIdParams), 
   reportController.getInvestorPositionReport
 );
 router.get('/fund/:fundId/fees', 
-  validateParams(schemas.id.rename('id', 'fundId')), 
+  validateParams(fundIdParams), 
   reportController.getFeeSummaryReport
 );
 

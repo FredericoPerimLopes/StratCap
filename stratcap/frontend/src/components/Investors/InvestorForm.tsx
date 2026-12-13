@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useDispatch } from 'react-redux';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box,
   Container,
@@ -16,12 +16,13 @@ import {
   Checkbox,
   FormControlLabel,
   Alert,
+  CircularProgress,
   Divider
 } from '@mui/material';
-import { AppDispatch } from '../../store/store';
-import { createInvestor, updateInvestor, Investor } from '../../store/slices/investorSlice';
-import { investorSchema, validateForm, formatDateForBackend, formatDateForInput } from '../../utils/validation';
+import { investorAPI } from '../../services/api';
+import { Investor } from '../../store/slices/investorSlice';
 import { InvestorFormData } from '../../types/api';
+import { apiErrorMessage, asRecord, stripEmpty } from '../../utils/apiData';
 
 interface InvestorFormProps {
   investor?: Investor;
@@ -29,42 +30,80 @@ interface InvestorFormProps {
   onCancel?: () => void;
 }
 
-const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCancel }) => {
-  const dispatch = useDispatch<AppDispatch>();
-  const [formData, setFormData] = useState<InvestorFormData>({
-    name: '',
-    legalName: '',
-    type: 'institution',
-    entityType: '',
-    taxId: '',
-    registrationNumber: '',
-    domicile: 'US',
-    taxResidence: '',
-    accreditedInvestor: false,
-    qualifiedPurchaser: false,
-    address: '',
-    city: '',
-    state: '',
-    postalCode: '',
-    country: '',
-    primaryContact: '',
-    primaryEmail: '',
-    primaryPhone: '',
-    kycStatus: 'pending',
-    kycDate: undefined,
-    amlStatus: 'pending',
-    amlDate: undefined,
-    notes: '',
-    metadata: {}
+const EMPTY_INVESTOR: InvestorFormData = {
+  name: '',
+  legalName: '',
+  type: 'institution',
+  entityType: '',
+  taxId: '',
+  registrationNumber: '',
+  domicile: 'US',
+  taxResidence: '',
+  accreditedInvestor: false,
+  qualifiedPurchaser: false,
+  address: '',
+  city: '',
+  state: '',
+  postalCode: '',
+  country: '',
+  primaryContact: '',
+  primaryEmail: '',
+  primaryPhone: '',
+  // Display-only defaults; KYC/AML are changed through their own endpoints, never this form.
+  kycStatus: 'pending',
+  amlStatus: 'pending',
+  notes: '',
+  metadata: {}
+};
+
+// Fields the create/update API accepts; KYC/AML have their own endpoints.
+const EDITABLE_TEXT_FIELDS = [
+  'name', 'legalName', 'entityType', 'taxId', 'registrationNumber', 'domicile', 'taxResidence',
+  'address', 'city', 'state', 'postalCode', 'country', 'primaryContact', 'primaryEmail', 'primaryPhone', 'notes'
+] as const;
+
+const toFormData = (investor: any): InvestorFormData => {
+  const next: any = { ...EMPTY_INVESTOR };
+  EDITABLE_TEXT_FIELDS.forEach((key) => {
+    next[key] = investor?.[key] ?? '';
   });
+  next.type = investor?.type || 'institution';
+  next.accreditedInvestor = Boolean(investor?.accreditedInvestor);
+  next.qualifiedPurchaser = Boolean(investor?.qualifiedPurchaser);
+  next.metadata = investor?.metadata && typeof investor.metadata === 'object' ? investor.metadata : {};
+  return next;
+};
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCancel }) => {
+  const navigate = useNavigate();
+  const { id: routeId } = useParams<{ id: string }>();
+  const investorId = investor?.id ?? (routeId ? Number(routeId) : undefined);
+  const isEdit = Boolean(investorId);
+
+  const [formData, setFormData] = useState<InvestorFormData>(investor ? toFormData(investor) : EMPTY_INVESTOR);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingInvestor, setLoadingInvestor] = useState(Boolean(!investor && routeId));
+  const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     if (investor) {
-      setFormData(investor);
+      setFormData(toFormData(investor));
+      return;
     }
-  }, [investor]);
+    if (!routeId) return;
+    setLoadingInvestor(true);
+    investorAPI
+      .getById(Number(routeId))
+      .then((res) => {
+        const record = asRecord(res.data);
+        if (record) setFormData(toFormData(record));
+      })
+      .catch((err) => setErrors({ general: apiErrorMessage(err, 'Failed to load investor') }))
+      .finally(() => setLoadingInvestor(false));
+  }, [investor, routeId]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement> | { target: { name: string; value: string } }) => {
     const { name, value } = e.target;
@@ -73,85 +112,99 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
       ...prev,
       [name]: type === 'checkbox' ? (e.target as HTMLInputElement).checked : value
     }));
-    // Clear error when user starts typing
     if (errors[name]) {
       setErrors(prev => ({ ...prev, [name]: '' }));
     }
   };
 
+  const validate = (): Record<string, string> => {
+    const next: Record<string, string> = {};
+    if (!formData.name?.trim()) next.name = 'Name is required';
+    if (!formData.legalName?.trim()) next.legalName = 'Legal name is required';
+    if (!/^[A-Za-z]{2}$/.test((formData.domicile || '').trim())) next.domicile = 'Domicile must be a 2-letter country code';
+    // Tax residence is optional: only validate it when the user entered something.
+    const taxResidence = (formData.taxResidence || '').trim();
+    if (taxResidence && !/^[A-Za-z]{2}$/.test(taxResidence)) next.taxResidence = 'Tax residence must be a 2-letter country code';
+    const email = (formData.primaryEmail || '').trim();
+    if (email && !EMAIL_PATTERN.test(email)) next.primaryEmail = 'Invalid email format';
+    return next;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
+    setSuccess(null);
 
-    // Validate form
-    const { errors: validationErrors, isValid } = await validateForm(investorSchema, formData);
-    if (!isValid) {
+    const validationErrors = validate();
+    if (Object.keys(validationErrors).length) {
       setErrors(validationErrors);
-      setIsLoading(false);
       return;
     }
+    setErrors({});
+    setIsLoading(true);
+
+    const text: Record<string, any> = {};
+    EDITABLE_TEXT_FIELDS.forEach((key) => {
+      text[key] = (formData as any)[key];
+    });
+    text.domicile = String(text.domicile || '').trim().toUpperCase();
+    if (text.taxResidence) text.taxResidence = String(text.taxResidence).trim().toUpperCase();
+
+    // The API rejects empty strings for optional fields, so drop them entirely.
+    const payload: Record<string, any> = {
+      ...stripEmpty(text),
+      type: formData.type || 'institution',
+      accreditedInvestor: Boolean(formData.accreditedInvestor),
+      qualifiedPurchaser: Boolean(formData.qualifiedPurchaser),
+    };
+    if (formData.metadata && Object.keys(formData.metadata).length) payload.metadata = formData.metadata;
 
     try {
-      // Format dates for backend and ensure required fields
-      const submissionData: InvestorFormData = {
-        name: formData.name || '',
-        legalName: formData.legalName || '',
-        type: formData.type || 'institution',
-        domicile: formData.domicile || 'US',
-        accreditedInvestor: formData.accreditedInvestor || false,
-        qualifiedPurchaser: formData.qualifiedPurchaser || false,
-        kycStatus: formData.kycStatus || 'pending',
-        amlStatus: formData.amlStatus || 'pending',
-        entityType: formData.entityType,
-        taxId: formData.taxId,
-        registrationNumber: formData.registrationNumber,
-        taxResidence: formData.taxResidence,
-        address: formData.address,
-        city: formData.city,
-        state: formData.state,
-        postalCode: formData.postalCode,
-        country: formData.country,
-        primaryContact: formData.primaryContact,
-        primaryEmail: formData.primaryEmail,
-        primaryPhone: formData.primaryPhone,
-        kycDate: formatDateForBackend(formData.kycDate),
-        amlDate: formatDateForBackend(formData.amlDate),
-        notes: formData.notes,
-        metadata: formData.metadata || {}
-      };
-
-      let result;
-      if (investor?.id) {
-        result = await dispatch(updateInvestor({ id: investor.id, data: submissionData })).unwrap();
+      const res = isEdit && investorId
+        ? await investorAPI.update(investorId, payload)
+        : await investorAPI.create(payload);
+      const saved = asRecord<Investor>(res.data);
+      setSuccess(isEdit ? 'Investor updated.' : 'Investor created.');
+      if (onSubmit && saved) {
+        onSubmit(saved);
       } else {
-        result = await dispatch(createInvestor(submissionData)).unwrap();
-      }
-
-      if (onSubmit) {
-        onSubmit(result.data);
+        setTimeout(() => navigate(isEdit && investorId ? `/investors/${investorId}` : '/investors'), 800);
       }
     } catch (error) {
-      console.error('Failed to save investor:', error);
-      setErrors({ general: 'Failed to save investor. Please try again.' });
+      setErrors({ general: apiErrorMessage(error, 'Failed to save investor') });
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleCancel = () => (onCancel ? onCancel() : navigate('/investors'));
+
+  if (loadingInvestor) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 300 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
+
   return (
     <Container maxWidth="lg">
       <Paper elevation={3} sx={{ p: 4, mt: 2 }}>
         <Typography variant="h4" component="h2" gutterBottom sx={{ mb: 3, fontWeight: 'bold' }}>
-          {investor ? 'Edit Investor' : 'Create New Investor'}
+          {isEdit ? 'Edit Investor' : 'Create New Investor'}
         </Typography>
-        
+
         {errors.general && (
           <Alert severity="error" sx={{ mb: 3 }}>
             {errors.general}
           </Alert>
         )}
+        {success && (
+          <Alert severity="success" sx={{ mb: 3 }}>
+            {success}
+          </Alert>
+        )}
 
-        <Box component="form" onSubmit={handleSubmit} sx={{ mt: 2 }}>
+        <Box component="form" onSubmit={handleSubmit} noValidate sx={{ mt: 2 }}>
           {/* Basic Information */}
           <Paper elevation={1} sx={{ p: 3, mb: 3, bgcolor: 'grey.50' }}>
             <Typography variant="h6" component="h3" gutterBottom sx={{ mb: 3, fontWeight: 'medium' }}>
@@ -266,12 +319,14 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
               <Grid size={{ xs: 12, md: 6 }}>
                 <TextField
                   name="taxResidence"
-                  label="Tax Residence"
+                  label="Tax Residence (optional)"
                   value={formData.taxResidence || ''}
                   onChange={handleChange}
                   fullWidth
                   inputProps={{ maxLength: 2 }}
                   placeholder="US"
+                  error={!!errors.taxResidence}
+                  helperText={errors.taxResidence || 'Leave blank if same as domicile'}
                   variant="outlined"
                 />
               </Grid>
@@ -414,77 +469,11 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
             </Grid>
           </Paper>
 
-          {/* Compliance Status */}
-          <Paper elevation={1} sx={{ p: 3, mb: 3, bgcolor: 'grey.50' }}>
-            <Typography variant="h6" component="h3" gutterBottom sx={{ mb: 3, fontWeight: 'medium' }}>
-              Compliance Status
-            </Typography>
-            <Grid container spacing={3}>
-              <Grid size={{ xs: 12, md: 6 }}>
-                <FormControl fullWidth>
-                  <FormLabel component="label">KYC Status</FormLabel>
-                  <Select
-                    name="kycStatus"
-                    value={formData.kycStatus || 'pending'}
-                    onChange={handleChange}
-                    variant="outlined"
-                  >
-                    <MenuItem value="pending">Pending</MenuItem>
-                    <MenuItem value="approved">Approved</MenuItem>
-                    <MenuItem value="rejected">Rejected</MenuItem>
-                    <MenuItem value="expired">Expired</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-
-              <Grid size={{ xs: 12, md: 6 }}>
-                <TextField
-                  name="kycDate"
-                  label="KYC Date"
-                  type="date"
-                  value={formatDateForInput(formData.kycDate)}
-                  onChange={handleChange}
-                  fullWidth
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
-                  variant="outlined"
-                />
-              </Grid>
-
-              <Grid size={{ xs: 12, md: 6 }}>
-                <FormControl fullWidth>
-                  <FormLabel component="label">AML Status</FormLabel>
-                  <Select
-                    name="amlStatus"
-                    value={formData.amlStatus || 'pending'}
-                    onChange={handleChange}
-                    variant="outlined"
-                  >
-                    <MenuItem value="pending">Pending</MenuItem>
-                    <MenuItem value="approved">Approved</MenuItem>
-                    <MenuItem value="rejected">Rejected</MenuItem>
-                    <MenuItem value="expired">Expired</MenuItem>
-                  </Select>
-                </FormControl>
-              </Grid>
-
-              <Grid size={{ xs: 12, md: 6 }}>
-                <TextField
-                  name="amlDate"
-                  label="AML Date"
-                  type="date"
-                  value={formatDateForInput(formData.amlDate)}
-                  onChange={handleChange}
-                  fullWidth
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
-                  variant="outlined"
-                />
-              </Grid>
-            </Grid>
-          </Paper>
+          {isEdit && (
+            <Alert severity="info" sx={{ mb: 3 }}>
+              KYC and AML statuses are reviewed and approved from the investor detail page.
+            </Alert>
+          )}
 
           {/* Notes */}
           <Box sx={{ mb: 3 }}>
@@ -504,16 +493,14 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
           {/* Form Actions */}
           <Divider sx={{ mb: 3 }} />
           <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 2, pt: 2 }}>
-            {onCancel && (
-              <Button
-                type="button"
-                variant="outlined"
-                onClick={onCancel}
-                size="large"
-              >
-                Cancel
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="outlined"
+              onClick={handleCancel}
+              size="large"
+            >
+              Cancel
+            </Button>
             <Button
               type="submit"
               variant="contained"
@@ -521,7 +508,7 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
               size="large"
               color="primary"
             >
-              {isLoading ? 'Saving...' : investor ? 'Update Investor' : 'Create Investor'}
+              {isLoading ? 'Saving...' : isEdit ? 'Update Investor' : 'Create Investor'}
             </Button>
           </Box>
         </Box>

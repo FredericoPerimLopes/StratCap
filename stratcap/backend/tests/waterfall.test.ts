@@ -1,21 +1,74 @@
 import { Decimal } from 'decimal.js';
 import WaterfallCalculationService from '../src/services/WaterfallCalculationService';
 import WaterfallController from '../src/controllers/WaterfallController';
+import DistributionAllocationService from '../src/services/DistributionAllocationService';
+import TierAuditService from '../src/services/TierAuditService';
 import Fund from '../src/models/Fund';
 import Commitment from '../src/models/Commitment';
 import WaterfallCalculation from '../src/models/WaterfallCalculation';
+import WaterfallTier from '../src/models/WaterfallTier';
+import sequelize from '../src/db/database';
 import { Request, Response } from 'express';
 
-// Mock database models
+// Mock database models. WaterfallTier stays real so tier rows expose their Decimal getters;
+// its create() is spied below to build unsaved instances instead of inserting.
 jest.mock('../src/models/Fund');
 jest.mock('../src/models/Commitment');
 jest.mock('../src/models/WaterfallCalculation');
-jest.mock('../src/models/WaterfallTier');
 jest.mock('../src/models/DistributionEvent');
+jest.mock('../src/models/TierAudit');
+// Collaborators with their own suites: stub them so this suite exercises the tier math only.
+jest.mock('../src/services/DistributionAllocationService');
+jest.mock('../src/services/TierAuditService');
+// This suite is a pure unit test: stub the model registry so tests/setup.ts neither wires
+// associations between auto-mocked classes nor syncs a real database.
+jest.mock('../src/models', () => ({
+  sequelize: { sync: jest.fn(), close: jest.fn() },
+  User: {},
+}));
 
-const MockedFund = Fund as jest.MockedClass<typeof Fund>;
-const MockedCommitment = Commitment as jest.MockedClass<typeof Commitment>;
-const MockedWaterfallCalculation = WaterfallCalculation as jest.MockedClass<typeof WaterfallCalculation>;
+// jest.mock() auto-mocks every static method, but the Sequelize static signatures (generic
+// `this: ModelStatic<M>` overloads) don't expose the jest.Mock API to TypeScript, so view the
+// mocked models as plain records of jest.Mock functions.
+type MockedModel = Record<string, jest.Mock>;
+const MockedFund = Fund as unknown as MockedModel;
+const MockedCommitment = Commitment as unknown as MockedModel;
+const MockedWaterfallCalculation = WaterfallCalculation as unknown as MockedModel;
+
+beforeEach(() => {
+  // Run managed transactions in-process instead of opening a Postgres connection.
+  jest
+    .spyOn(sequelize, 'transaction')
+    .mockImplementation((async (cb: (t: unknown) => unknown) => cb({})) as any);
+
+  let tierId = 0;
+  jest
+    .spyOn(WaterfallTier, 'create')
+    .mockImplementation((async (data: Record<string, unknown>) =>
+      WaterfallTier.build({ id: ++tierId, ...data } as any)) as any);
+
+  // Split each tier into an LP event and a GP (carried interest) event by the tier's allocation,
+  // mirroring how DistributionAllocationService tags events for the summary metrics.
+  const lpEventType: Record<string, string> = {
+    distribution: 'return_of_capital',
+    preferred_return: 'preferred_return',
+  };
+  (DistributionAllocationService.prototype.allocateToInvestors as jest.Mock).mockImplementation(
+    async (_calculation: unknown, tiers: WaterfallTier[]) =>
+      tiers.flatMap((tier) => {
+        const amount = tier.distributedAmountDecimal;
+        const gpAmount = amount.mul(tier.gpAllocationDecimal).div(100);
+        return [
+          {
+            eventType: lpEventType[tier.tierType] ?? 'capital_gains',
+            distributionAmountDecimal: amount.minus(gpAmount),
+          },
+          { eventType: 'carried_interest', distributionAmountDecimal: gpAmount },
+        ];
+      })
+  );
+  (TierAuditService.prototype.generateAuditTrail as jest.Mock).mockResolvedValue([]);
+});
 
 describe('WaterfallCalculationService', () => {
   let service: WaterfallCalculationService;
@@ -61,7 +114,7 @@ describe('WaterfallCalculationService', () => {
     // Setup mocks
     MockedFund.findByPk.mockResolvedValue(mockFund);
     MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-    MockedWaterfallCalculation.create.mockImplementation((data) => ({
+    MockedWaterfallCalculation.create.mockImplementation((data: Record<string, unknown>) => ({
       id: 1,
       ...data,
       update: jest.fn(),
@@ -133,7 +186,9 @@ describe('WaterfallCalculationService', () => {
 
       const result = await service.calculateWaterfall(inputs);
 
-      expect(result.summary.totalDistributed.toString()).toBe('2000000');
+      // Catch-up sizing divides by (c - k), so Decimal's 20-significant-digit default precision can
+      // leave a sub-cent residue; everything must still be distributed to well within a cent.
+      expect(result.summary.totalDistributed.minus('2000000').abs().lt('0.000001')).toBe(true);
       expect(result.summary.carriedInterestAmount.gt(0)).toBe(true);
     });
 
@@ -216,7 +271,7 @@ describe('WaterfallController', () => {
       body: {},
       params: {},
       query: {},
-      user: { id: 1 },
+      user: { id: 1 } as unknown as Request['user'],
     };
 
     mockResponse = {
@@ -475,7 +530,7 @@ describe('Performance Tests', () => {
   });
 
   it('should handle concurrent calculation requests', async () => {
-    const promises = Array.from({ length: 10 }, (_, i) => {
+    const promises = Array.from({ length: 10 }, () => {
       const inputs = {
         fundId: 1,
         distributionAmount: new Decimal('100000'),
@@ -500,6 +555,30 @@ describe('Edge Cases and Error Handling', () => {
 
   beforeEach(() => {
     service = new WaterfallCalculationService();
+    // Reset implementations explicitly: jest.clearAllMocks() keeps them, so a rejection set by
+    // one test would otherwise leak into the next.
+    MockedFund.findByPk.mockReset().mockResolvedValue({
+      id: 1,
+      name: 'Test Fund',
+      preferredReturnRate: '8.0',
+      carriedInterestRate: '20.0',
+    });
+    MockedCommitment.findAll.mockReset().mockResolvedValue([
+      {
+        id: 1,
+        fundId: 1,
+        investorEntityId: 1,
+        commitmentAmount: '500000.00',
+        capitalCalled: '300000.00',
+        commitmentDate: new Date('2023-01-01'),
+      },
+    ]);
+    MockedWaterfallCalculation.findAll.mockReset().mockResolvedValue([]);
+    MockedWaterfallCalculation.create.mockReset().mockImplementation((data: Record<string, unknown>) => ({
+      id: 1,
+      ...data,
+      update: jest.fn(),
+    }));
   });
 
   it('should handle zero distribution amount', async () => {
@@ -514,7 +593,8 @@ describe('Edge Cases and Error Handling', () => {
     const result = await service.calculateWaterfall(inputs);
 
     expect(result.summary.totalDistributed.toString()).toBe('0');
-    expect(result.tiers).toHaveLength(0);
+    // The run stops after the first tier once nothing remains, and that tier distributes nothing.
+    expect(result.tiers.every(tier => tier.distributedAmountDecimal.isZero())).toBe(true);
   });
 
   it('should handle very small distribution amounts', async () => {

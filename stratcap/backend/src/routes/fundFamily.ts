@@ -28,6 +28,7 @@ router.get(
 router.patch(
   '/:id',
   validateParams(schemas.id),
+  validate(schemas.updateFundFamily),
   fundFamilyController.update
 );
 

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import api from '../../services/api';
+import { apiErrorMessage } from '../../utils/apiData';
 import {
   UserPlusIcon,
   EyeIcon,
@@ -57,7 +59,7 @@ const UserRegistration: React.FC = () => {
       uppercase: /[A-Z]/.test(password),
       lowercase: /[a-z]/.test(password),
       number: /\d/.test(password),
-      special: /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password)
+      special: /[!@#$%^&*()_+\-=[\]{};':"\\|,.<>/?]/.test(password)
     };
 
     const score = Object.values(checks).filter(Boolean).length;
@@ -146,30 +148,19 @@ const UserRegistration: React.FC = () => {
 
     setIsLoading(true);
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/auth/register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          firstName: formData.firstName,
-          lastName: formData.lastName,
-          email: formData.email,
-          password: formData.password,
-          organizationRole: formData.organizationRole
-        }),
+      // The shared client already points at the API base (`…/api`).
+      await api.post('/auth/register', {
+        firstName: formData.firstName.trim(),
+        lastName: formData.lastName.trim(),
+        email: formData.email.trim(),
+        password: formData.password,
+        role: formData.organizationRole,
       });
-
-      if (response.ok) {
-        navigate('/auth/registration-success', { 
-          state: { email: formData.email }
-        });
-      } else {
-        const errorData = await response.json();
-        setErrors({ submit: errorData.message || 'Registration failed. Please try again.' });
-      }
+      navigate('/auth/registration-success', {
+        state: { email: formData.email }
+      });
     } catch (error) {
-      setErrors({ submit: 'Network error. Please check your connection and try again.' });
+      setErrors({ submit: apiErrorMessage(error, 'Registration failed. Please try again.') });
     } finally {
       setIsLoading(false);
     }
@@ -303,13 +294,10 @@ const UserRegistration: React.FC = () => {
                     }`}
                   >
                     <option value="">Select your role...</option>
-                    <option value="fund_manager">Fund Manager</option>
-                    <option value="investment_professional">Investment Professional</option>
-                    <option value="operations_manager">Operations Manager</option>
-                    <option value="compliance_officer">Compliance Officer</option>
-                    <option value="financial_analyst">Financial Analyst</option>
-                    <option value="administrator">Administrator</option>
-                    <option value="other">Other</option>
+                    {/* Admin accounts cannot be self-registered. */}
+                    <option value="manager">Manager</option>
+                    <option value="analyst">Analyst</option>
+                    <option value="viewer">Viewer (read-only)</option>
                   </select>
                   {errors.organizationRole && (
                     <p className="mt-1 text-sm text-red-600">{errors.organizationRole}</p>
@@ -539,7 +527,7 @@ const UserRegistration: React.FC = () => {
                       <h4 className="text-sm font-medium text-blue-800">Security Notice</h4>
                       <div className="mt-1 text-sm text-blue-700">
                         <p>• Your account will require administrator approval before activation</p>
-                        <p>• You'll receive an email confirmation once your account is approved</p>
+                        <p>• You&apos;ll receive an email confirmation once your account is approved</p>
                         <p>• Multi-factor authentication will be enabled by default</p>
                       </div>
                     </div>

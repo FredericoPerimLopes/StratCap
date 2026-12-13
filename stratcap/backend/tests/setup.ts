@@ -1,6 +1,6 @@
 // Set test environment
 process.env.NODE_ENV = 'test';
-process.env.DB_NAME = 'stratcap_test';
+process.env.DB_NAME = process.env.DB_NAME || 'stratcap_test';
 
 // Increase timeout for database operations
 jest.setTimeout(30000);
@@ -12,18 +12,21 @@ jest.mock('nodemailer', () => ({
   })),
 }));
 
-// Global test setup
-beforeAll(async () => {
-  // Setup test database
-  const { sequelize } = require('../src/models');
-  await sequelize.sync({ force: true });
-});
+// Only suites that really need Postgres opt in via RUN_DB_TESTS=true.
+// Pure/mocked unit suites must never open a database connection.
+const runDbTests = process.env.RUN_DB_TESTS === 'true';
 
-afterAll(async () => {
-  // Cleanup test database
-  const { sequelize } = require('../src/models');
-  await sequelize.close();
-});
+if (runDbTests) {
+  beforeAll(async () => {
+    const { sequelize } = require('../src/models');
+    await sequelize.sync({ force: true });
+  });
+
+  afterAll(async () => {
+    const { sequelize } = require('../src/models');
+    await sequelize.close();
+  });
+}
 
 afterEach(() => {
   // Clear all mocks after each test

@@ -1,680 +1,305 @@
-import { Request, Response } from 'express';
-import { Decimal } from 'decimal.js';
-import FundController from '../src/controllers/FundController';
-import Fund from '../src/models/Fund';
-import FundFamily from '../src/models/FundFamily';
-import Commitment from '../src/models/Commitment';
-import CapitalActivity from '../src/models/CapitalActivity';
+import { Response } from 'express';
+import { Op } from 'sequelize';
+import { FundController } from '../src/controllers/FundController';
+import { AppError } from '../src/middleware/errorHandler';
+import { Fund, FundFamily, Commitment, sequelize } from '../src/models';
 
-// Mock models
-jest.mock('../src/models/Fund');
-jest.mock('../src/models/FundFamily');
-jest.mock('../src/models/Commitment');
-jest.mock('../src/models/CapitalActivity');
+// Pure unit suite: the model registry is replaced with plain jest.fn() stubs (the controller and the
+// tenant-scope middleware both import from it), so no Postgres connection is opened.
+jest.mock('../src/models', () => {
+  const model = () => ({
+    findByPk: jest.fn(),
+    findAll: jest.fn(),
+    findAndCountAll: jest.fn(),
+    create: jest.fn(),
+    count: jest.fn(),
+  });
+  return {
+    Fund: model(),
+    FundFamily: model(),
+    Commitment: model(),
+    CapitalActivity: model(),
+    InvestorClass: model(),
+    User: model(),
+    sequelize: { transaction: jest.fn(), sync: jest.fn(), close: jest.fn() },
+  };
+});
 
-const MockedFund = Fund as jest.MockedClass<typeof Fund>;
-const MockedFundFamily = FundFamily as jest.MockedClass<typeof FundFamily>;
-const MockedCommitment = Commitment as jest.MockedClass<typeof Commitment>;
-const MockedCapitalActivity = CapitalActivity as jest.MockedClass<typeof CapitalActivity>;
+type MockedModel = Record<string, jest.Mock>;
+const MockedFund = Fund as unknown as MockedModel;
+const MockedFundFamily = FundFamily as unknown as MockedModel;
+const MockedCommitment = Commitment as unknown as MockedModel;
+const MockedInvestorClass = (jest.requireMock('../src/models') as Record<string, MockedModel>).InvestorClass;
+const mockedTransaction = (sequelize as unknown as { transaction: jest.Mock }).transaction;
+
+const admin = { id: 1, role: 'admin' };
+const manager = { id: 2, role: 'manager' };
+
+const fundRecord = (overrides: Record<string, unknown> = {}) => {
+  const fund: any = {
+    id: 1,
+    fundFamilyId: 10,
+    parentFundId: null,
+    name: 'Test Fund I',
+    managementFeeRate: '0.02',
+    carriedInterestRate: '0.20',
+    preferredReturnRate: '0.08',
+    status: 'fundraising',
+    ...overrides,
+  };
+  fund.update = jest.fn(async (changes: Record<string, unknown>) => Object.assign(fund, changes));
+  fund.destroy = jest.fn(async () => undefined);
+  return fund;
+};
+
+const makeReq = (overrides: Record<string, any> = {}) =>
+  ({ body: {}, params: {}, query: {}, user: admin, ...overrides }) as any;
+
+const makeRes = () => {
+  const res: any = {};
+  res.status = jest.fn(() => res);
+  res.json = jest.fn(() => res);
+  return res as Response & { status: jest.Mock; json: jest.Mock };
+};
+
+/** Runs a handler and returns the response plus whatever it passed to next(). */
+const run = async (handler: (req: any, res: any, next: any) => Promise<void>, req: any) => {
+  const res = makeRes();
+  const next = jest.fn();
+  await handler(req, res, next);
+  return { res, next, error: next.mock.calls[0]?.[0] as AppError | undefined };
+};
 
 describe('FundController', () => {
   let controller: FundController;
-  let mockRequest: Partial<Request>;
-  let mockResponse: Partial<Response>;
-  let mockJson: jest.Mock;
-  let mockStatus: jest.Mock;
 
   beforeEach(() => {
     controller = new FundController();
-    mockJson = jest.fn();
-    mockStatus = jest.fn().mockReturnValue({ json: mockJson });
-    
-    mockRequest = {
-      body: {},
-      params: {},
-      query: {},
-      user: { id: 1 },
-    };
-
-    mockResponse = {
-      json: mockJson,
-      status: mockStatus,
-    };
-
-    // Setup default mocks
-    MockedFundFamily.findByPk.mockResolvedValue({
-      id: 1,
-      name: 'Test Fund Family',
-      status: 'active',
-    });
-  });
-
-  afterEach(() => {
-    jest.clearAllMocks();
+    mockedTransaction.mockImplementation(async (cb: (t: unknown) => unknown) => cb({}));
+    // A non-admin with one assigned fund family (id 10).
+    MockedFundFamily.findAll.mockResolvedValue([{ id: 10 }]);
   });
 
   describe('createFund', () => {
-    it('should create fund successfully', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        type: 'master',
-        status: 'fundraising',
-        targetSize: '100000000.00',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-        preferredReturnRate: '8.0',
-        vintage: 2024,
-      };
+    it('creates the fund with a default investor class inside a transaction', async () => {
+      const created = fundRecord();
+      MockedFund.create.mockResolvedValue(created);
+      MockedInvestorClass.create.mockResolvedValue({ id: 99 });
+      MockedFund.findByPk.mockResolvedValue({ ...created, investorClasses: [{ id: 99 }] });
 
-      MockedFund.create.mockResolvedValue(mockFund);
-      
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        type: 'master',
-        targetSize: '100000000',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-        preferredReturnRate: '8.0',
-        vintage: 2024,
-        currency: 'USD',
-        jurisdiction: 'Delaware',
-      };
+      const body = { name: 'Test Fund I', fundFamilyId: 10, type: 'master', targetSize: '100000000' };
+      const { res, next } = await run(controller.createFund, makeReq({ body }));
 
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(201);
-      expect(mockJson).toHaveBeenCalledWith(
+      expect(next).not.toHaveBeenCalled();
+      expect(mockedTransaction).toHaveBeenCalledTimes(1);
+      expect(MockedFund.create).toHaveBeenCalledWith(body, { transaction: {} });
+      expect(MockedInvestorClass.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          success: true,
-          data: mockFund,
-          message: 'Fund created successfully',
-        })
+          fundId: 1,
+          code: 'CLASS_A',
+          isDefault: true,
+          managementFeeRate: '0.02',
+          carriedInterestRate: '0.20',
+          preferredReturnRate: '0.08',
+        }),
+        { transaction: {} }
       );
+      expect(res.status).toHaveBeenCalledWith(201);
+      expect(res.json).toHaveBeenCalledWith({ success: true, data: expect.objectContaining({ id: 1 }) });
     });
 
-    it('should return 400 for missing required fields', async () => {
-      mockRequest.body = {
-        name: 'Test Fund I',
-        // Missing required fields
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Missing required fields: fundFamilyId, fundType, targetSize, managementFeeRate, carriedInterestRate',
-      });
+    it('rejects a fund family outside the user tenant scope with 403', async () => {
+      const { error } = await run(controller.createFund, makeReq({ user: manager, body: { fundFamilyId: 11 } }));
+      expect(error).toBeInstanceOf(AppError);
+      expect(error!.statusCode).toBe(403);
+      expect(MockedFund.create).not.toHaveBeenCalled();
     });
 
-    it('should return 404 for non-existent fund family', async () => {
-      MockedFundFamily.findByPk.mockResolvedValue(null);
-      
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 999,
-        type: 'master',
-        targetSize: '100000000',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Fund family with ID 999 not found',
-      });
+    it('rejects a non-existent parent fund with 404', async () => {
+      MockedFund.findByPk.mockResolvedValue(null);
+      const { error } = await run(controller.createFund, makeReq({ body: { fundFamilyId: 10, parentFundId: 42 } }));
+      expect(error!.statusCode).toBe(404);
+      expect(error!.message).toBe('Parent fund not found');
     });
 
-    it('should return 400 for invalid fund type', async () => {
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        fundType: 'invalid_type',
-        targetSize: '100000000',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Invalid fund type. Must be one of: private_equity, hedge_fund, real_estate, infrastructure, credit',
-      });
-    });
-
-    it('should return 400 for invalid target size', async () => {
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        type: 'master',
-        targetSize: '0',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Target size must be greater than 0',
-      });
+    it('rejects an invalid parentFundId with 400', async () => {
+      const { error } = await run(controller.createFund, makeReq({ body: { fundFamilyId: 10, parentFundId: 'abc' } }));
+      expect(error!.statusCode).toBe(400);
     });
   });
 
   describe('getFunds', () => {
-    it('should return paginated funds', async () => {
-      const mockFunds = [
-        {
-          id: 1,
-          name: 'Test Fund I',
-          type: 'master',
-          status: 'active',
-          targetSize: '100000000.00',
-          raisedToDate: '75000000.00',
-        },
-        {
-          id: 2,
-          name: 'Test Fund II',
-          type: 'master',
-          status: 'fundraising',
-          targetSize: '150000000.00',
-          raisedToDate: '25000000.00',
-        },
-      ];
+    it('returns paginated funds', async () => {
+      MockedFund.findAndCountAll.mockResolvedValue({ count: 45, rows: [fundRecord(), fundRecord({ id: 2 })] });
 
-      MockedFund.findAndCountAll.mockResolvedValue({
-        rows: mockFunds,
-        count: 2,
-      });
+      const { res } = await run(controller.getFunds, makeReq({ query: { page: '2', limit: '20' } }));
 
-      mockRequest.query = { page: '1', limit: '10' };
+      expect(MockedFund.findAndCountAll).toHaveBeenCalledWith(
+        expect.objectContaining({ where: {}, limit: 20, offset: 20, order: [['createdAt', 'desc']] })
+      );
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json.mock.calls[0][0].pagination).toEqual({ total: 45, page: 2, limit: 20, pages: 3 });
+    });
 
-      await controller.getFunds(mockRequest as Request, mockResponse as Response);
+    it('filters by fund family, status, vintage and asset class', async () => {
+      MockedFund.findAndCountAll.mockResolvedValue({ count: 0, rows: [] });
 
-      expect(mockJson).toHaveBeenCalledWith({
-        success: true,
-        data: {
-          funds: mockFunds,
-          pagination: {
-            page: 1,
-            limit: 10,
-            total: 2,
-            pages: 1,
-          },
-        },
+      await run(
+        controller.getFunds,
+        makeReq({ query: { fundFamilyId: '10', status: 'investing', vintage: '2024', assetClass: 'real_estate' } })
+      );
+
+      expect(MockedFund.findAndCountAll.mock.calls[0][0].where).toEqual({
+        fundFamilyId: '10',
+        status: 'investing',
+        vintage: '2024',
+        assetClass: 'real_estate',
       });
     });
 
-    it('should filter funds by fund family', async () => {
-      const mockFunds = [
-        {
-          id: 1,
-          name: 'Test Fund I',
-          fundFamilyId: 1,
-          type: 'master',
-        },
-      ];
-
-      MockedFund.findAndCountAll.mockResolvedValue({
-        rows: mockFunds,
-        count: 1,
-      });
-
-      mockRequest.query = { fundFamilyId: '1' };
-
-      await controller.getFunds(mockRequest as Request, mockResponse as Response);
-
-      expect(MockedFund.findAndCountAll).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            fundFamilyId: 1,
-          }),
-        })
-      );
+    it('scopes non-admins to their assigned fund families', async () => {
+      MockedFund.findAndCountAll.mockResolvedValue({ count: 0, rows: [] });
+      await run(controller.getFunds, makeReq({ user: manager }));
+      const where = MockedFund.findAndCountAll.mock.calls[0][0].where;
+      expect(where.fundFamilyId).toEqual({ [Op.in]: [10] });
     });
 
-    it('should filter funds by status', async () => {
-      mockRequest.query = { status: 'active' };
-
-      await controller.getFunds(mockRequest as Request, mockResponse as Response);
-
-      expect(MockedFund.findAndCountAll).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            status: 'active',
-          }),
-        })
-      );
+    it('rejects an unknown asset class with 400', async () => {
+      const { error } = await run(controller.getFunds, makeReq({ query: { assetClass: 'crypto' } }));
+      expect(error!.statusCode).toBe(400);
+      expect(MockedFund.findAndCountAll).not.toHaveBeenCalled();
     });
   });
 
   describe('getFundById', () => {
-    it('should return fund details with related data', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        type: 'master',
-        status: 'active',
-        targetSize: '100000000.00',
-        raisedToDate: '75000000.00',
-        commitments: [
-          {
-            id: 1,
-            investorEntityId: 1,
-            commitmentAmount: '5000000.00',
-            capitalCalled: '3000000.00',
-          },
-        ],
-        capitalActivities: [
-          {
-            id: 1,
-            activityType: 'capital_call',
-            totalAmount: '10000000.00',
-            status: 'completed',
-          },
-        ],
-      };
-
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-      mockRequest.params = { id: '1' };
-
-      await controller.getFundById(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith({
-        success: true,
-        data: mockFund,
-      });
+    it('returns the fund with its related data', async () => {
+      MockedFund.findByPk.mockResolvedValue(fundRecord({ commitments: [], capitalActivities: [] }));
+      const { res } = await run(controller.getFundById, makeReq({ params: { id: '1' } }));
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(res.json.mock.calls[0][0].data.id).toBe(1);
     });
 
-    it('should return 404 for non-existent fund', async () => {
+    it('returns 404 for a missing fund', async () => {
       MockedFund.findByPk.mockResolvedValue(null);
-      mockRequest.params = { id: '999' };
+      const { error } = await run(controller.getFundById, makeReq({ params: { id: '999' } }));
+      expect(error!.statusCode).toBe(404);
+    });
 
-      await controller.getFundById(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Fund with ID 999 not found',
-      });
+    it("returns 403 for another tenant's fund", async () => {
+      MockedFund.findByPk.mockResolvedValue(fundRecord({ fundFamilyId: 11 }));
+      const { error } = await run(controller.getFundById, makeReq({ user: manager, params: { id: '1' } }));
+      expect(error!.statusCode).toBe(403);
     });
   });
 
   describe('updateFund', () => {
-    it('should update fund successfully', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        status: 'fundraising',
-        update: jest.fn().mockResolvedValue({
-          id: 1,
-          name: 'Test Fund I',
-          status: 'active',
-        }),
-      };
+    it('updates the fund', async () => {
+      const fund = fundRecord();
+      MockedFund.findByPk.mockResolvedValueOnce(fund).mockResolvedValueOnce({ ...fund, name: 'Renamed' });
 
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-      
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { status: 'active' };
+      const { res } = await run(controller.updateFund, makeReq({ params: { id: '1' }, body: { name: 'Renamed' } }));
 
-      await controller.updateFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockFund.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'active',
-        })
-      );
+      expect(fund.update).toHaveBeenCalledWith({ name: 'Renamed' });
+      expect(res.json.mock.calls[0][0].data.name).toBe('Renamed');
     });
 
-    it('should return 404 for non-existent fund', async () => {
+    it('returns 404 for a missing fund', async () => {
       MockedFund.findByPk.mockResolvedValue(null);
-      
-      mockRequest.params = { id: '999' };
-      mockRequest.body = { status: 'active' };
-
-      await controller.updateFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(404);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Fund with ID 999 not found',
-      });
+      const { error } = await run(controller.updateFund, makeReq({ params: { id: '999' }, body: {} }));
+      expect(error!.statusCode).toBe(404);
     });
 
-    it('should return 400 for invalid status update', async () => {
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { status: 'invalid_status' };
+    it('rejects making a fund its own parent', async () => {
+      MockedFund.findByPk.mockResolvedValue(fundRecord());
+      const { error } = await run(controller.updateFund, makeReq({ params: { id: '1' }, body: { parentFundId: 1 } }));
+      expect(error!.statusCode).toBe(400);
+      expect(error!.message).toBe('A fund cannot be its own parent');
+    });
 
-      await controller.updateFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Invalid status. Must be one of: fundraising, active, closed, liquidated',
-      });
+    it('rejects a circular fund hierarchy', async () => {
+      // Fund 1 -> parent 2, but fund 2's parent is already fund 1.
+      MockedFund.findByPk
+        .mockResolvedValueOnce(fundRecord())
+        .mockResolvedValueOnce(fundRecord({ id: 2, parentFundId: 1 }));
+      const { error } = await run(controller.updateFund, makeReq({ params: { id: '1' }, body: { parentFundId: 2 } }));
+      expect(error!.statusCode).toBe(400);
+      expect(error!.message).toMatch(/circular/);
     });
   });
 
-  describe('getFundPerformance', () => {
-    it('should calculate fund performance metrics', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        targetSize: '100000000.00',
-        raisedToDate: '75000000.00',
-      };
+  describe('deleteFund', () => {
+    it('refuses to delete a fund with commitments', async () => {
+      const fund = fundRecord();
+      MockedFund.findByPk.mockResolvedValue(fund);
+      MockedCommitment.count.mockResolvedValue(3);
 
-      const mockCommitments = [
-        {
-          id: 1,
-          commitmentAmount: '5000000.00',
-          capitalCalled: '3000000.00',
-          capitalReturned: '2500000.00',
-        },
-        {
-          id: 2,
-          commitmentAmount: '3000000.00',
-          capitalCalled: '2000000.00',
-          capitalReturned: '1800000.00',
-        },
-      ];
+      const { error } = await run(controller.deleteFund, makeReq({ params: { id: '1' } }));
 
-      const mockActivities = [
-        {
-          id: 1,
-          activityType: 'capital_call',
-          totalAmount: '5000000.00',
-          status: 'completed',
-          activityDate: new Date('2023-01-01'),
-        },
-        {
-          id: 2,
-          activityType: 'distribution',
-          totalAmount: '4300000.00',
-          status: 'completed',
-          activityDate: new Date('2024-01-01'),
-        },
-      ];
-
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-      MockedCapitalActivity.findAll.mockResolvedValue(mockActivities);
-
-      mockRequest.params = { id: '1' };
-
-      await controller.getFundPerformance(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            fund: mockFund,
-            metrics: expect.objectContaining({
-              totalCommitments: expect.any(String),
-              totalCalled: expect.any(String),
-              totalReturned: expect.any(String),
-              netCashFlow: expect.any(String),
-              callRate: expect.any(String),
-              distributionRate: expect.any(String),
-            }),
-          }),
-        })
-      );
+      expect(error!.statusCode).toBe(400);
+      expect(fund.destroy).not.toHaveBeenCalled();
     });
 
-    it('should handle fund with no commitments', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        targetSize: '100000000.00',
-        raisedToDate: '0.00',
-      };
+    it('deletes a fund without commitments', async () => {
+      const fund = fundRecord();
+      MockedFund.findByPk.mockResolvedValue(fund);
+      MockedCommitment.count.mockResolvedValue(0);
 
-      MockedFund.findByPk.mockResolvedValue(mockFund);
+      const { res } = await run(controller.deleteFund, makeReq({ params: { id: '1' } }));
+
+      expect(fund.destroy).toHaveBeenCalled();
+      expect(res.json).toHaveBeenCalledWith({ success: true, message: 'Fund deleted successfully' });
+    });
+  });
+
+  describe('getFundMetrics', () => {
+    it('aggregates commitment totals, call rate and return rate', async () => {
+      MockedFund.findByPk.mockResolvedValue(fundRecord());
+      MockedCommitment.findAll.mockResolvedValue([
+        { commitmentAmount: '6000000', capitalCalled: '3000000', capitalReturned: '1500000', unfundedCommitment: '3000000' },
+        { commitmentAmount: '4000000', capitalCalled: '2000000', capitalReturned: '500000', unfundedCommitment: '2000000' },
+      ]);
+
+      const { res } = await run(controller.getFundMetrics, makeReq({ params: { id: '1' } }));
+
+      expect(MockedCommitment.findAll).toHaveBeenCalledWith({ where: { fundId: '1', status: 'active' } });
+      expect(res.json.mock.calls[0][0].data).toEqual({
+        totalCommitments: '10000000',
+        totalCalled: '5000000',
+        totalReturned: '2000000',
+        totalUnfunded: '5000000',
+        commitmentCount: 2,
+        callRate: 0.5,
+        returnRate: 0.4,
+      });
+    });
+
+    it('handles a fund with no commitments', async () => {
+      MockedFund.findByPk.mockResolvedValue(fundRecord());
       MockedCommitment.findAll.mockResolvedValue([]);
-      MockedCapitalActivity.findAll.mockResolvedValue([]);
-
-      mockRequest.params = { id: '1' };
-
-      await controller.getFundPerformance(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            metrics: expect.objectContaining({
-              totalCommitments: '0',
-              totalCalled: '0',
-              totalReturned: '0',
-            }),
-          }),
-        })
-      );
+      const { res } = await run(controller.getFundMetrics, makeReq({ params: { id: '1' } }));
+      expect(res.json.mock.calls[0][0].data).toMatchObject({ commitmentCount: 0, callRate: 0, returnRate: 0 });
     });
   });
 
-  describe('closeFund', () => {
-    it('should close fund successfully', async () => {
-      const mockFund = {
-        id: 1,
-        status: 'active',
-        update: jest.fn().mockResolvedValue({
-          id: 1,
-          status: 'closed',
-          closingDate: new Date(),
-        }),
-      };
-
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-      
-      mockRequest.params = { id: '1' };
-      mockRequest.body = { 
-        closingNotes: 'Fund closed due to completion of investment period',
-        finalSize: '95000000',
-      };
-
-      await controller.closeFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockFund.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          status: 'closed',
-          closingDate: expect.any(Date),
-          closingNotes: 'Fund closed due to completion of investment period',
-          finalSize: '95000000',
-        })
-      );
+  describe('updateFundStatus', () => {
+    it('moves the fund to a new lifecycle status', async () => {
+      const fund = fundRecord();
+      MockedFund.findByPk.mockResolvedValue(fund);
+      const { res } = await run(controller.updateFundStatus, makeReq({ params: { id: '1' }, body: { status: 'closed' } }));
+      expect(fund.update).toHaveBeenCalledWith({ status: 'closed' });
+      expect(res.json.mock.calls[0][0].message).toBe('Fund status updated to closed');
     });
 
-    it('should return 400 for fund not in active status', async () => {
-      const mockFund = {
-        id: 1,
-        status: 'fundraising',
-      };
-
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-      
-      mockRequest.params = { id: '1' };
-
-      await controller.closeFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith({
-        error: 'Only active funds can be closed',
-      });
-    });
-  });
-
-  describe('getFundAnalytics', () => {
-    it('should return comprehensive fund analytics', async () => {
-      const mockFund = {
-        id: 1,
-        name: 'Test Fund I',
-        inceptionDate: new Date('2023-01-01'),
-        targetSize: '100000000.00',
-      };
-
-      MockedFund.findByPk.mockResolvedValue(mockFund);
-
-      // Mock analytics data
-      const mockCommitments = [
-        {
-          commitmentAmount: '10000000.00',
-          capitalCalled: '8000000.00',
-          capitalReturned: '9000000.00',
-          commitmentDate: new Date('2023-02-01'),
-        },
-      ];
-
-      MockedCommitment.findAll.mockResolvedValue(mockCommitments);
-
-      mockRequest.params = { id: '1' };
-
-      await controller.getFundAnalytics(mockRequest as Request, mockResponse as Response);
-
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          success: true,
-          data: expect.objectContaining({
-            fund: mockFund,
-            analytics: expect.objectContaining({
-              irr: expect.any(String),
-              multiple: expect.any(String),
-              dpi: expect.any(String),
-              rvpi: expect.any(String),
-              tvpi: expect.any(String),
-              calledPercentage: expect.any(String),
-              distributedPercentage: expect.any(String),
-              fundAge: expect.any(Number),
-            }),
-          }),
-        })
-      );
-    });
-  });
-
-  describe('Error Handling', () => {
-    it('should handle database errors gracefully', async () => {
-      MockedFund.create.mockRejectedValue(new Error('Database connection failed'));
-      
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        type: 'master',
-        targetSize: '100000000',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(500);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          error: 'Internal server error',
-          details: 'Database connection failed',
-        })
-      );
+    it('rejects an invalid status with 400', async () => {
+      const { error } = await run(controller.updateFundStatus, makeReq({ params: { id: '1' }, body: { status: 'active' } }));
+      expect(error!.statusCode).toBe(400);
+      expect(MockedFund.findByPk).not.toHaveBeenCalled();
     });
 
-    it('should handle invalid decimal values', async () => {
-      mockRequest.body = {
-        name: 'Test Fund I',
-        fundFamilyId: 1,
-        type: 'master',
-        targetSize: 'invalid_number',
-        managementFeeRate: '2.0',
-        carriedInterestRate: '20.0',
-      };
-
-      await controller.createFund(mockRequest as Request, mockResponse as Response);
-
-      expect(mockStatus).toHaveBeenCalledWith(400);
-      expect(mockJson).toHaveBeenCalledWith(
-        expect.objectContaining({
-          error: expect.stringContaining('Invalid target size format'),
-        })
-      );
+    it('passes database errors to the error handler', async () => {
+      MockedFund.findByPk.mockRejectedValue(new Error('Database connection failed'));
+      const { error } = await run(controller.updateFundStatus, makeReq({ params: { id: '1' }, body: { status: 'closed' } }));
+      expect(error!.message).toBe('Database connection failed');
     });
-  });
-});
-
-describe('Fund Model Validation', () => {
-  it('should validate fund creation with all required fields', () => {
-    const fundData = {
-      name: 'Test Fund I',
-      fundFamilyId: 1,
-      fundType: 'private_equity',
-      targetSize: '100000000.00',
-      managementFeeRate: '2.0',
-      carriedInterestRate: '20.0',
-      preferredReturnRate: '8.0',
-      vintage: 2024,
-      currency: 'USD',
-      jurisdiction: 'Delaware',
-      status: 'fundraising',
-    };
-
-    // Mock the create method to return the data
-    MockedFund.create.mockResolvedValue(fundData);
-
-    expect(fundData.name).toBeDefined();
-    expect(fundData.targetSize).toBeDefined();
-    expect(parseFloat(fundData.managementFeeRate)).toBeGreaterThan(0);
-    expect(parseFloat(fundData.carriedInterestRate)).toBeGreaterThan(0);
-  });
-
-  it('should validate fee rates are within reasonable ranges', () => {
-    const validFund = {
-      managementFeeRate: '2.5', // 2.5% - reasonable
-      carriedInterestRate: '20.0', // 20% - standard
-      preferredReturnRate: '8.0', // 8% - reasonable
-    };
-
-    expect(parseFloat(validFund.managementFeeRate)).toBeLessThanOrEqual(5); // Max 5%
-    expect(parseFloat(validFund.carriedInterestRate)).toBeLessThanOrEqual(30); // Max 30%
-    expect(parseFloat(validFund.preferredReturnRate)).toBeLessThanOrEqual(15); // Max 15%
-  });
-});
-
-describe('Fund Analytics Calculations', () => {
-  it('should calculate IRR correctly for simple cash flows', () => {
-    const cashFlows = [
-      { date: new Date('2023-01-01'), amount: -1000000 }, // Initial investment
-      { date: new Date('2024-01-01'), amount: 1200000 },  // Return after 1 year
-    ];
-
-    // Simple IRR calculation: 20% return over 1 year
-    const expectedIRR = 0.20; // 20%
-    const actualReturn = (1200000 - 1000000) / 1000000;
-    
-    expect(actualReturn).toBeCloseTo(expectedIRR, 2);
-  });
-
-  it('should calculate multiple correctly', () => {
-    const totalInvested = new Decimal('1000000');
-    const totalReturned = new Decimal('1500000');
-    const multiple = totalReturned.div(totalInvested);
-
-    expect(multiple.toString()).toBe('1.5'); // 1.5x multiple
-  });
-
-  it('should calculate DPI (Distributions to Paid-In) correctly', () => {
-    const totalDistributions = new Decimal('800000');
-    const totalPaidIn = new Decimal('1000000');
-    const dpi = totalDistributions.div(totalPaidIn);
-
-    expect(dpi.toString()).toBe('0.8'); // 0.8x DPI
-  });
-
-  it('should calculate TVPI (Total Value to Paid-In) correctly', () => {
-    const totalDistributions = new Decimal('800000');
-    const residualValue = new Decimal('400000');
-    const totalPaidIn = new Decimal('1000000');
-    const tvpi = totalDistributions.plus(residualValue).div(totalPaidIn);
-
-    expect(tvpi.toString()).toBe('1.2'); // 1.2x TVPI
   });
 });

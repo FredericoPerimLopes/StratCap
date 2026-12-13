@@ -11,6 +11,7 @@ import DistributionAllocation from './DistributionAllocation';
 import NotificationTemplate from './NotificationTemplate';
 import Transaction from './Transaction';
 import Investment from './Investment';
+import InvestmentValuation from './InvestmentValuation';
 import Closing from './Closing';
 import FeeCalculation from './FeeCalculation';
 import FeeCharge from './FeeCharge';
@@ -27,6 +28,34 @@ import GlobalEntity from './GlobalEntity';
 import AuditLog from './AuditLog';
 import NotificationQueue from './NotificationQueue';
 import SystemConfiguration from './SystemConfiguration';
+import WorkflowConfiguration from './WorkflowConfiguration';
+import UserPreference from './UserPreference';
+import { CreditFacility, initCreditFacility } from './CreditFacility';
+import { CreditDrawdown, initCreditDrawdown } from './CreditDrawdown';
+import { CreditPaydown, initCreditPaydown } from './CreditPaydown';
+import { BorrowingBase, initBorrowingBase } from './BorrowingBase';
+import { UserSession, initUserSession } from './UserSession';
+import { LoginAttempt, initLoginAttempt } from './LoginAttempt';
+import { PasswordResetToken, initPasswordResetToken } from './PasswordResetToken';
+// GL models call .init() and wire their own associations when imported.
+import GLAccount from './GLAccount';
+import GLAccountMapping from './GLAccountMapping';
+import { JournalEntry, JournalEntryLineItem } from './JournalEntry';
+import RealEstateProperty from './RealEstateProperty';
+import PropertyDebt from './PropertyDebt';
+import HedgeShareClass from './HedgeShareClass';
+import NavValuation from './NavValuation';
+import SubscriptionRedemption from './SubscriptionRedemption';
+import InvestorHighWaterMark from './InvestorHighWaterMark';
+
+// These models export an init function instead of initializing on import.
+initCreditFacility(sequelize);
+initCreditDrawdown(sequelize);
+initCreditPaydown(sequelize);
+initBorrowingBase(sequelize);
+initUserSession(sequelize);
+initLoginAttempt(sequelize);
+initPasswordResetToken(sequelize);
 
 const models = {
   User,
@@ -35,6 +64,8 @@ const models = {
   InvestorEntity,
   InvestorClass,
   SystemConfiguration,
+  WorkflowConfiguration,
+  UserPreference,
   NotificationTemplate,
   Commitment,
   CapitalActivity,
@@ -42,6 +73,7 @@ const models = {
   DistributionAllocation,
   Transaction,
   Investment,
+  InvestmentValuation,
   Closing,
   FeeCalculation,
   FeeCharge,
@@ -57,6 +89,23 @@ const models = {
   GlobalEntity,
   AuditLog,
   NotificationQueue,
+  CreditFacility,
+  CreditDrawdown,
+  CreditPaydown,
+  BorrowingBase,
+  UserSession,
+  LoginAttempt,
+  PasswordResetToken,
+  GLAccount,
+  GLAccountMapping,
+  JournalEntry,
+  JournalEntryLineItem,
+  RealEstateProperty,
+  PropertyDebt,
+  HedgeShareClass,
+  NavValuation,
+  SubscriptionRedemption,
+  InvestorHighWaterMark,
 };
 
 // Initialize associations
@@ -65,6 +114,33 @@ Object.values(models).forEach((model: any) => {
     model.associate(models);
   }
 });
+
+// Credit facility and auth model associations (aliases match the services' includes)
+CreditFacility.belongsTo(Fund, { foreignKey: 'fundId', as: 'fund' });
+Fund.hasMany(CreditFacility, { foreignKey: 'fundId', as: 'creditFacilities' });
+for (const [child, alias] of [
+  [CreditDrawdown, 'drawdowns'],
+  [CreditPaydown, 'paydowns'],
+  [BorrowingBase, 'borrowingBases'],
+] as const) {
+  (child as any).belongsTo(CreditFacility, { foreignKey: 'facilityId', as: 'facility' });
+  CreditFacility.hasMany(child as any, { foreignKey: 'facilityId', as: alias });
+}
+CreditDrawdown.belongsTo(User, { foreignKey: 'requestedBy', as: 'requestedByUser' });
+CreditDrawdown.belongsTo(User, { foreignKey: 'approvedBy', as: 'approvedByUser' });
+CreditPaydown.belongsTo(User, { foreignKey: 'initiatedBy', as: 'initiatedByUser' });
+CreditPaydown.belongsTo(User, { foreignKey: 'processedBy', as: 'processedByUser' });
+BorrowingBase.belongsTo(User, { foreignKey: 'calculatedBy', as: 'calculatedByUser' });
+BorrowingBase.belongsTo(User, { foreignKey: 'approvedBy', as: 'approvedByUser' });
+UserSession.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+PasswordResetToken.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+
+// Configuration model associations (aliases match the models' declared association fields)
+WorkflowConfiguration.belongsTo(Fund, { foreignKey: 'fundId', as: 'fund' });
+WorkflowConfiguration.belongsTo(User, { foreignKey: 'createdBy', as: 'creator' });
+WorkflowConfiguration.belongsTo(User, { foreignKey: 'lastModifiedBy', as: 'lastModifier' });
+UserPreference.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+User.hasMany(UserPreference, { foreignKey: 'userId', as: 'preferences' });
 
 export {
   sequelize,
@@ -77,6 +153,7 @@ export {
   CapitalActivity,
   Transaction,
   Investment,
+  InvestmentValuation,
   Closing,
   FeeCalculation,
   FeeCharge,
@@ -93,6 +170,25 @@ export {
   AuditLog,
   NotificationQueue,
   SystemConfiguration,
+  WorkflowConfiguration,
+  UserPreference,
+  CreditFacility,
+  CreditDrawdown,
+  CreditPaydown,
+  BorrowingBase,
+  UserSession,
+  LoginAttempt,
+  PasswordResetToken,
+  GLAccount,
+  GLAccountMapping,
+  JournalEntry,
+  JournalEntryLineItem,
+  RealEstateProperty,
+  PropertyDebt,
+  HedgeShareClass,
+  NavValuation,
+  SubscriptionRedemption,
+  InvestorHighWaterMark,
 };
 
 export default models;

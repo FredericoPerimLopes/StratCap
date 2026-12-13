@@ -30,7 +30,11 @@ export const investorSchema = yup.object().shape({
   taxId: yup.string(),
   registrationNumber: yup.string(),
   domicile: yup.string().length(2).required('Domicile is required'),
-  taxResidence: yup.string().length(2),
+  // Optional: an empty field is allowed, a filled one must be a 2-letter code.
+  taxResidence: yup
+    .string()
+    .transform((value) => (value === '' ? undefined : value))
+    .length(2, 'Tax residence must be a 2-letter country code'),
   accreditedInvestor: yup.boolean().default(false),
   qualifiedPurchaser: yup.boolean().default(false),
   address: yup.string(),

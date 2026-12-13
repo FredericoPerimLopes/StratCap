@@ -3,6 +3,7 @@ import PDFDocument from 'pdfkit';
 import { createObjectCsvWriter } from 'csv-writer';
 import { Op } from 'sequelize';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { 
   Fund,
@@ -12,9 +13,28 @@ import {
   CapitalActivity,
   FeeCalculation
 } from '../models';
+import { AppError } from '../middleware/errorHandler';
+
+/**
+ * Directory for generated export artifacts (outside the repository).
+ */
+export const getExportDir = (): string => {
+  const dir = path.join(process.env.UPLOAD_DIR || os.tmpdir(), 'stratcap-exports');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+};
+
+/** File extension for each export format ('excel' is written as .xlsx) */
+const FORMAT_EXTENSIONS: Record<string, string> = {
+  csv: 'csv',
+  excel: 'xlsx',
+  xlsx: 'xlsx',
+  pdf: 'pdf',
+  json: 'json',
+};
 
 interface ExportOptions {
-  format: 'csv' | 'excel' | 'pdf' | 'json';
+  format: 'csv' | 'excel' | 'xlsx' | 'pdf' | 'json';
   includeHeaders?: boolean;
   customColumns?: string[];
   dateFormat?: 'iso' | 'us' | 'eu';
@@ -84,7 +104,7 @@ export class ExportService {
     });
 
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
     }
 
     const transactions = await Transaction.findAll({
@@ -113,7 +133,7 @@ export class ExportService {
   ): Promise<{ filePath: string; fileName: string }> {
     const investor = await InvestorEntity.findByPk(investorId);
     if (!investor) {
-      throw new Error('Investor not found');
+      throw new AppError('Investor not found', 404);
     }
 
     const commitments = await Commitment.findAll({
@@ -196,14 +216,8 @@ export class ExportService {
 
     const feeCalculations = await FeeCalculation.findAll({
       where: whereClause,
-      include: [
-        { model: Fund, as: 'fund' },
-        {
-          model: Commitment,
-          as: 'commitment',
-          include: [{ model: InvestorEntity, as: 'investorEntity' }]
-        }
-      ],
+      // FeeCalculation is fund-level (no Commitment association)
+      include: [{ model: Fund, as: 'fund' }],
       order: [['calculationDate', 'desc']]
     });
 
@@ -290,7 +304,7 @@ export class ExportService {
     
     // Generate chart image (placeholder implementation)
     const fileName = `${chartType}_${fundId}_${Date.now()}.${format}`;
-    const filePath = path.join(process.cwd(), 'exports', fileName);
+    const filePath = path.join(getExportDir(), fileName);
     
     // In production, this would generate actual chart images
     fs.writeFileSync(filePath, JSON.stringify(chartData, null, 2));
@@ -306,22 +320,21 @@ export class ExportService {
     baseFileName: string,
     options: ExportOptions
   ): Promise<{ filePath: string; fileName: string }> {
-    const timestamp = new Date().toISOString().slice(0, 10);
-    const fileName = `${baseFileName}_${timestamp}.${options.format}`;
-    const exportDir = path.join(process.cwd(), 'exports');
-    
-    // Ensure export directory exists
-    if (!fs.existsSync(exportDir)) {
-      fs.mkdirSync(exportDir, { recursive: true });
+    const extension = FORMAT_EXTENSIONS[options.format];
+    if (!extension) {
+      throw new AppError(`Unsupported export format: ${options.format}`, 400);
     }
-    
-    const filePath = path.join(exportDir, fileName);
+    const timestamp = new Date().toISOString().slice(0, 10);
+    const safeBaseName = baseFileName.replace(/[^A-Za-z0-9_-]/g, '_');
+    const fileName = `${safeBaseName}_${timestamp}_${Date.now()}.${extension}`;
+    const filePath = path.join(getExportDir(), fileName);
 
     switch (options.format) {
       case 'csv':
         await this.exportToCSV(data, filePath, options);
         break;
       case 'excel':
+      case 'xlsx':
         await this.exportToExcel(data, filePath, options);
         break;
       case 'pdf':
@@ -331,7 +344,7 @@ export class ExportService {
         await this.exportToJSON(data, filePath, options);
         break;
       default:
-        throw new Error(`Unsupported export format: ${options.format}`);
+        throw new AppError(`Unsupported export format: ${options.format}`, 400);
     }
 
     return { filePath, fileName };
@@ -342,7 +355,9 @@ export class ExportService {
    */
   private async exportToCSV(data: any[], filePath: string, options: ExportOptions): Promise<void> {
     if (data.length === 0) {
-      throw new Error('No data to export');
+      // Empty result set: write an empty CSV rather than failing the export
+      fs.writeFileSync(filePath, options.customColumns ? options.customColumns.join(',') + '\n' : '');
+      return;
     }
 
     const headers = options.customColumns || Object.keys(data[0]);
@@ -372,7 +387,7 @@ export class ExportService {
       xlsx.utils.book_append_sheet(workbook, summarySheet, 'Summary');
     }
 
-    xlsx.writeFile(workbook, filePath);
+    xlsx.writeFile(workbook, filePath, { bookType: 'xlsx' });
   }
 
   /**
@@ -380,7 +395,12 @@ export class ExportService {
    */
   private async exportToPDF(data: any[], filePath: string, options: ExportOptions): Promise<void> {
     const doc = new PDFDocument({ margin: 50 });
-    doc.pipe(fs.createWriteStream(filePath));
+    const stream = fs.createWriteStream(filePath);
+    const finished = new Promise<void>((resolve, reject) => {
+      stream.on('finish', () => resolve());
+      stream.on('error', reject);
+    });
+    doc.pipe(stream);
 
     // Add title
     doc.fontSize(16).text('Report Export', { align: 'center' });
@@ -414,6 +434,7 @@ export class ExportService {
     }
 
     doc.end();
+    await finished;
   }
 
   /**
@@ -553,18 +574,20 @@ export class ExportService {
     
     feeCalculations.forEach(fee => {
       data.push({
-        'Calculation Date': fee.calculationDate.toISOString().split('T')[0],
+        'Calculation Date': fee.calculationDate ? new Date(fee.calculationDate).toISOString().split('T')[0] : '',
         'Fund Code': fee.fund?.code || '',
         'Fund Name': fee.fund?.name || '',
-        'Investor Name': fee.commitment?.investorEntity?.name || '',
         'Fee Type': fee.feeType,
-        'Basis': parseFloat(fee.basis),
-        'Rate': (parseFloat(fee.rate) * 100).toFixed(4) + '%',
-        'Amount': parseFloat(fee.totalAmount),
-        'Period Start': fee.periodStart?.toISOString().split('T')[0] || '',
-        'Period End': fee.periodEnd?.toISOString().split('T')[0] || '',
-        'Status': fee.status,
-        'Paid Date': fee.paidDate?.toISOString().split('T')[0] || ''
+        'Basis': fee.basis,
+        'Basis Amount': parseFloat(fee.basisAmount || '0'),
+        'Rate': fee.feeRate !== undefined && fee.feeRate !== null
+          ? (parseFloat(fee.feeRate) > 1 ? parseFloat(fee.feeRate) : parseFloat(fee.feeRate) * 100).toFixed(4) + '%'
+          : '',
+        'Gross Amount': parseFloat(fee.grossFeeAmount || '0'),
+        'Net Amount': parseFloat(fee.netFeeAmount || '0'),
+        'Period Start': fee.periodStartDate ? new Date(fee.periodStartDate).toISOString().split('T')[0] : '',
+        'Period End': fee.periodEndDate ? new Date(fee.periodEndDate).toISOString().split('T')[0] : '',
+        'Status': fee.status
       });
     });
 
@@ -643,7 +666,7 @@ export class ExportService {
       case 'capital_activities':
         return this.getCapitalActivitiesForPivot(filters);
       default:
-        throw new Error(`Unsupported data source: ${dataSource}`);
+        throw new AppError(`Unsupported data source: ${dataSource}`, 400);
     }
   }
 

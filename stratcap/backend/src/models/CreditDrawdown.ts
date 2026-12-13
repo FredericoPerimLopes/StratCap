@@ -185,7 +185,7 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
         },
       },
       requestedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: false,
         references: {
           model: 'Users',
@@ -193,7 +193,7 @@ export function initCreditDrawdown(sequelize: Sequelize): typeof CreditDrawdown 
         },
       },
       approvedBy: {
-        type: DataTypes.UUID,
+        type: DataTypes.INTEGER,
         allowNull: true,
         references: {
           model: 'Users',

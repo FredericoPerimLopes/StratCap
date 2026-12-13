@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import FeeController from '../controllers/FeeController';
-import { validateQuery } from '../middleware/validation';
+import { handleExpressValidator } from '../middleware/validation';
+import { protect } from '../middleware/auth';
 import { body, param, query } from 'express-validator';
 
 const router = Router();
@@ -47,18 +48,30 @@ const feeBasisValidation = [
   body('currency').optional().isLength({ min: 3, max: 3 }).withMessage('Currency must be a 3-character code'),
 ];
 
+// Health check endpoint
+router.get('/health', (_req, res) => {
+  res.json({
+    success: true,
+    message: 'Fee service is healthy',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// Everything below requires a signed-in user.
+router.use(protect);
+
 // Management Fee Routes
 router.post(
   '/funds/:fundId/management-fees/calculate',
   managementFeeValidation,
-  validateQuery,
+  handleExpressValidator,
   feeController.calculateManagementFee
 );
 
 router.post(
   '/calculations/:calculationId/true-up',
   trueUpValidation,
-  validateQuery,
+  handleExpressValidator,
   feeController.createManagementFeetrueUp
 );
 
@@ -66,7 +79,7 @@ router.post(
 router.post(
   '/funds/:fundId/carried-interest/calculate',
   carriedInterestValidation,
-  validateQuery,
+  handleExpressValidator,
   feeController.calculateCarriedInterest
 );
 
@@ -79,14 +92,14 @@ router.get(
     query('endDate').optional().isISO8601().withMessage('End date must be a valid date'),
     query('feeType').optional().isIn(['management', 'carried_interest', 'other']).withMessage('Invalid fee type'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.getFeeCalculations
 );
 
 router.post(
   '/calculations/:calculationId/post',
   [param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required')],
-  validateQuery,
+  handleExpressValidator,
   feeController.postFeeCalculation
 );
 
@@ -96,7 +109,7 @@ router.post(
     param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required'),
     body('reason').isString().isLength({ min: 10 }).withMessage('Reversal reason is required and must be at least 10 characters'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.reverseFeeCalculation
 );
 
@@ -104,7 +117,7 @@ router.post(
 router.post(
   '/calculations/:calculationId/offsets',
   offsetValidation,
-  validateQuery,
+  handleExpressValidator,
   feeController.createFeeOffset
 );
 
@@ -114,14 +127,14 @@ router.post(
     param('offsetId').isInt({ min: 1 }).withMessage('Valid offset ID is required'),
     body('userId').optional().isInt({ min: 1 }).withMessage('Valid user ID is required'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.approveFeeOffset
 );
 
 router.get(
   '/offsets/pending',
   [query('fundId').optional().isInt({ min: 1 }).withMessage('Fund ID must be a valid integer')],
-  validateQuery,
+  handleExpressValidator,
   feeController.getPendingOffsets
 );
 
@@ -131,7 +144,7 @@ router.get(
     param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
     query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('Year must be a valid year'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.getOffsetSummary
 );
 
@@ -139,7 +152,7 @@ router.get(
 router.post(
   '/funds/:fundId/basis/snapshot',
   feeBasisValidation,
-  validateQuery,
+  handleExpressValidator,
   feeController.createFeeBasisSnapshot
 );
 
@@ -151,7 +164,7 @@ router.get(
     query('startDate').optional().isISO8601().withMessage('Start date must be a valid date'),
     query('endDate').optional().isISO8601().withMessage('End date must be a valid date'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.getFeeBasisHistory
 );
 
@@ -162,17 +175,8 @@ router.get(
     param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
     query('year').optional().isInt({ min: 2000, max: 2100 }).withMessage('Year must be a valid year'),
   ],
-  validateQuery,
+  handleExpressValidator,
   feeController.getFeeSummary
 );
-
-// Health check endpoint
-router.get('/health', (_req, res) => {
-  res.json({
-    success: true,
-    message: 'Fee service is healthy',
-    timestamp: new Date().toISOString(),
-  });
-});
 
 export default router;

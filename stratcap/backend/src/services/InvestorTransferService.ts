@@ -5,6 +5,42 @@ import Fund from '../models/Fund';
 import User from '../models/User';
 import NotificationService from './NotificationService';
 import { Op } from 'sequelize';
+import { Decimal } from 'decimal.js';
+import { AppError } from '../middleware/errorHandler';
+
+/** Body of POST /api/investor-transfers (the frontend transfer wizard). */
+export interface CreateTransferInput {
+  fundId: number;
+  commitmentId: number;
+  transferorId: number;
+  transfereeId?: number;
+  transferType: 'full' | 'partial';
+  transferAmount?: string | number;
+  transferPercentage?: string | number;
+  transferDate: Date | string;
+  effectiveDate: Date | string;
+  transferReason: string;
+  pricePerUnit?: string | number;
+  totalConsideration?: string | number;
+  notes?: string;
+}
+
+const isBlank = (value: unknown): boolean => value === undefined || value === null || value === '';
+
+/** Parse an optional money/percent value; throws a 400 when present but not a non-negative number. */
+const optionalDecimal = (value: unknown, field: string): Decimal | undefined => {
+  if (isBlank(value)) return undefined;
+  let d: Decimal;
+  try {
+    d = new Decimal(value as Decimal.Value);
+  } catch {
+    throw new AppError(`${field} must be a number`, 400);
+  }
+  if (!d.isFinite() || d.isNegative()) {
+    throw new AppError(`${field} must be a non-negative number`, 400);
+  }
+  return d;
+};
 
 export interface TransferStep {
   step: number;
@@ -89,7 +125,7 @@ class InvestorTransferService {
     commitmentId: number,
     transferorId: number,
     userId: number,
-    initialData: Partial<TransferWizardData>
+    initialData: Partial<TransferWizardData> & { notes?: string }
   ): Promise<InvestorTransfer> {
     // Validate commitment exists and belongs to transferor
     const commitment = await Commitment.findOne({
@@ -104,7 +140,7 @@ class InvestorTransferService {
     });
 
     if (!commitment) {
-      throw new Error('Commitment not found or does not belong to transferor');
+      throw new AppError('Commitment not found or does not belong to transferor', 404);
     }
 
     // Check if there are any pending transfers for this commitment
@@ -116,8 +152,10 @@ class InvestorTransferService {
     });
 
     if (existingTransfer) {
-      throw new Error('There is already a pending transfer for this commitment');
+      throw new AppError('There is already a pending transfer for this commitment', 409);
     }
+
+    const terms = await this.resolveTransferTerms(commitment, transferorId, initialData);
 
     // Initialize transfer steps
     const steps: TransferStep[] = [
@@ -158,13 +196,19 @@ class InvestorTransferService {
     const transfer = await InvestorTransfer.create({
       fundId: (commitment as any).fundId,
       transferorId,
+      transfereeId: terms.transfereeId,
       commitmentId,
-      transferType: initialData.transferType || 'full',
+      transferType: terms.transferType,
+      transferAmount: terms.transferAmount,
+      transferPercentage: terms.transferPercentage,
       transferDate: initialData.transferDate || new Date(),
       effectiveDate: initialData.effectiveDate || new Date(),
       status: 'draft',
       currentStep: 'initiation',
       transferReason: initialData.transferReason || '',
+      pricePerUnit: terms.pricePerUnit,
+      totalConsideration: terms.totalConsideration,
+      notes: terms.notes,
       metadata: {
         wizardData: initialData,
         steps,
@@ -174,6 +218,121 @@ class InvestorTransferService {
     });
 
     return transfer;
+  }
+
+  /**
+   * Validate the optional transferee and amount fields of a new transfer and fill in what can be
+   * derived: a full transfer moves the whole commitment, and a partial transfer given only an
+   * amount or only a percentage gets the other computed from the commitment amount.
+   */
+  private async resolveTransferTerms(
+    commitment: Commitment,
+    transferorId: number,
+    data: Partial<TransferWizardData> & { notes?: string }
+  ): Promise<{
+    transferType: 'full' | 'partial';
+    transfereeId?: number;
+    transferAmount?: string;
+    transferPercentage?: string;
+    pricePerUnit?: string;
+    totalConsideration?: string;
+    notes?: string;
+  }> {
+    const transferType = data.transferType || 'full';
+    if (transferType !== 'full' && transferType !== 'partial') {
+      throw new AppError('transferType must be full or partial', 400);
+    }
+
+    let transfereeId: number | undefined;
+    if (!isBlank(data.transfereeId)) {
+      transfereeId = Number(data.transfereeId);
+      if (!Number.isInteger(transfereeId) || transfereeId <= 0) {
+        throw new AppError('transfereeId must be a positive integer', 400);
+      }
+      if (transfereeId === transferorId) {
+        throw new AppError('Transferee must be different from the transferor', 400);
+      }
+      const transferee = await InvestorEntity.findByPk(transfereeId);
+      if (!transferee) {
+        throw new AppError(`Transferee investor ${transfereeId} not found`, 404);
+      }
+    }
+
+    const commitmentAmount = new Decimal((commitment as any).commitmentAmount || 0);
+    let amount = optionalDecimal(data.transferAmount, 'transferAmount');
+    let percentage = optionalDecimal(data.transferPercentage, 'transferPercentage');
+    if (percentage && percentage.gt(100)) {
+      throw new AppError('transferPercentage cannot exceed 100', 400);
+    }
+    if (amount && commitmentAmount.gt(0) && amount.gt(commitmentAmount)) {
+      throw new AppError('transferAmount cannot exceed the commitment amount', 400);
+    }
+
+    if (transferType === 'full') {
+      amount = amount ?? commitmentAmount;
+      percentage = percentage ?? new Decimal(100);
+    } else {
+      if (!amount && !percentage) {
+        throw new AppError('A partial transfer needs transferAmount or transferPercentage', 400);
+      }
+      if (amount && !percentage && commitmentAmount.gt(0)) {
+        percentage = amount.div(commitmentAmount).times(100).toDecimalPlaces(4);
+      }
+      if (percentage && !amount) {
+        amount = commitmentAmount.times(percentage).div(100).toDecimalPlaces(2);
+      }
+    }
+
+    const pricePerUnit = optionalDecimal(data.pricePerUnit, 'pricePerUnit');
+    const totalConsideration = optionalDecimal(data.totalConsideration, 'totalConsideration');
+
+    return {
+      transferType,
+      transfereeId,
+      transferAmount: amount?.toFixed(2),
+      transferPercentage: percentage?.toDecimalPlaces(4).toString(),
+      pricePerUnit: pricePerUnit?.toString(),
+      totalConsideration: totalConsideration?.toString(),
+      notes: typeof data.notes === 'string' && data.notes.length > 0 ? data.notes : undefined,
+    };
+  }
+
+  /**
+   * Create a transfer from one request (POST /api/investor-transfers): checks the commitment
+   * belongs to the fund and transferor, then initializes the wizard with every supplied field.
+   */
+  async createTransfer(input: CreateTransferInput, userId: number): Promise<InvestorTransfer> {
+    const fundId = Number(input.fundId);
+    const commitmentId = Number(input.commitmentId);
+    const transferorId = Number(input.transferorId);
+
+    const commitment = await Commitment.findByPk(commitmentId);
+    if (!commitment) {
+      throw new AppError(`Commitment ${commitmentId} not found`, 404);
+    }
+    if (Number((commitment as any).fundId) !== fundId) {
+      throw new AppError('Commitment does not belong to the given fund', 400);
+    }
+    if (Number((commitment as any).investorEntityId) !== transferorId) {
+      throw new AppError('Commitment does not belong to the transferor', 400);
+    }
+
+    const transferDate = new Date(input.transferDate);
+    const effectiveDate = new Date(input.effectiveDate);
+
+    return this.initializeTransfer(commitmentId, transferorId, userId, {
+      transferType: input.transferType,
+      transfereeType: isBlank(input.transfereeId) ? 'new' : 'existing',
+      transfereeId: isBlank(input.transfereeId) ? undefined : Number(input.transfereeId),
+      transferAmount: isBlank(input.transferAmount) ? undefined : String(input.transferAmount),
+      transferPercentage: isBlank(input.transferPercentage) ? undefined : String(input.transferPercentage),
+      transferDate,
+      effectiveDate,
+      transferReason: input.transferReason,
+      pricePerUnit: isBlank(input.pricePerUnit) ? undefined : String(input.pricePerUnit),
+      totalConsideration: isBlank(input.totalConsideration) ? undefined : String(input.totalConsideration),
+      notes: input.notes,
+    } as Partial<TransferWizardData> & { notes?: string });
   }
 
   /**
@@ -802,7 +961,27 @@ class InvestorTransferService {
       dateTo?: Date;
     } = {}
   ) {
-    const whereClause: any = { fundId };
+    return this.listTransfers({ ...filters, fundId });
+  }
+
+  /**
+   * List transfers across funds, optionally filtered by fund, status, type, parties and dates.
+   */
+  async listTransfers(
+    filters: {
+      fundId?: number;
+      status?: string;
+      transferType?: string;
+      transferorId?: number;
+      transfereeId?: number;
+      dateFrom?: Date;
+      dateTo?: Date;
+    } = {}
+  ) {
+    const whereClause: any = {};
+    if (filters.fundId) {
+      whereClause.fundId = filters.fundId;
+    }
 
     if (filters.status) {
       whereClause.status = filters.status;

@@ -23,8 +23,9 @@ const databaseConfig = {
     acquire: parseInt(process.env.DB_POOL_ACQUIRE_TIMEOUT || '60000'),
     idle: parseInt(process.env.DB_POOL_IDLE_TIMEOUT || '30000'),
   },
-  // SSL/TLS configuration for encrypted connections
-  ...(config.env === 'production' && {
+  // SSL/TLS for production connections. DB_SSL=false turns it off for a local or Docker Postgres
+  // without TLS; managed remote Postgres keeps TLS by default.
+  ...(config.env === 'production' && process.env.DB_SSL !== 'false' && {
     dialectOptions: databaseEncryptionConfig.dialectOptions,
   }),
   // Query timeout - removed as incompatible with Sequelize Options type
@@ -56,6 +57,18 @@ export const connectDatabase = async (): Promise<void> => {
       console.log('🔄 Syncing database schema with INTEGER models...');
       await sequelize.sync({ force: true, alter: false });
       console.log(`✅ Database synchronized: ${Object.keys(sequelize.models).length} tables created`);
+
+      // Development sign-in account. The User model's beforeCreate hook bcrypt-hashes the password.
+      await models.default.User.create({
+        email: 'verify@example.com',
+        password: 'verify-password-1',
+        firstName: 'Verify',
+        lastName: 'Admin',
+        role: 'admin',
+        isActive: true,
+        mfaEnabled: false,
+      });
+      console.log('👤 Seeded development admin user verify@example.com');
       
       // Log created tables for verification
       const tableNames = Object.keys(sequelize.models);

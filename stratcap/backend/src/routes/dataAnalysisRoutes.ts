@@ -2,6 +2,10 @@ import { Router } from 'express';
 import { DataAnalysisController } from '../controllers/dataAnalysisController';
 import { protect, authorize } from '../middleware/auth';
 
+// Roles come from User.role: admin | manager | analyst | viewer.
+const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
+const AUTHOR_ROLES = ['admin', 'manager', 'analyst'];
+
 const router = Router();
 const dataAnalysisController = new DataAnalysisController();
 
@@ -10,67 +14,67 @@ router.use(protect);
 
 // Data Sources
 router.get('/data-sources', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.getDataSources
 );
 
 router.get('/data-sources/:dataSource/schema', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.getDataSourceSchema
 );
 
 router.get('/data-sources/:dataSource/preview', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.previewData
 );
 
 // Pivot Tables
 router.post('/pivot-tables', 
-  authorize('fund_manager', 'analyst') as any, 
+  authorize(...AUTHOR_ROLES), 
   dataAnalysisController.createPivotTable
 );
 
 router.post('/pivot-tables/:configId/execute', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.executePivotTable
 );
 
 router.post('/pivot-tables/validate', 
-  authorize('fund_manager', 'analyst') as any, 
+  authorize(...AUTHOR_ROLES), 
   dataAnalysisController.validatePivotConfig
 );
 
 // Custom Reports
 router.post('/reports', 
-  authorize('fund_manager', 'analyst') as any, 
+  authorize(...AUTHOR_ROLES), 
   dataAnalysisController.createCustomReport
 );
 
 router.post('/reports/:reportId/execute', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.executeCustomReport
 );
 
 // Data Export
 router.post('/export/:dataSource', 
-  authorize('fund_manager', 'analyst', 'investor') as any, 
+  authorize(...AUTHOR_ROLES), 
   dataAnalysisController.exportData
 );
 
 // Analysis Templates
 router.get('/templates', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.getAnalysisTemplates
 );
 
 router.post('/templates/:templateId/execute', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.executeTemplate
 );
 
 // Utility Endpoints
 router.get('/aggregation-functions', 
-  authorize('fund_manager', 'analyst', 'investor', 'viewer') as any, 
+  authorize(...READ_ROLES), 
   dataAnalysisController.getAggregationFunctions
 );
 

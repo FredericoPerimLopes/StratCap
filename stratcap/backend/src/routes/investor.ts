@@ -8,7 +8,7 @@ const router = Router();
 router.post('/', validate(schemas.createInvestor), investorController.createInvestor);
 router.get('/', validateQuery(schemas.pagination), investorController.getInvestors);
 router.get('/:id', validateParams(schemas.id), investorController.getInvestorById);
-router.patch('/:id', validateParams(schemas.id), investorController.updateInvestor);
+router.patch('/:id', validateParams(schemas.id), validate(schemas.updateInvestor), investorController.updateInvestor);
 router.delete('/:id', validateParams(schemas.id), investorController.deleteInvestor);
 
 // Investor-specific operations

@@ -38,7 +38,15 @@ import {
   BusinessCenter as FundFamiliesIcon,
   AccountBalanceWallet as FundConfigIcon,
   AdminPanelSettings as SystemSettingsIcon,
-  Person as UserPreferencesIcon
+  Person as UserPreferencesIcon,
+  Handshake as CommitmentsIcon,
+  ReceiptLong as TransactionsIcon,
+  ShowChart as InvestmentsIcon,
+  ListAlt as JournalEntriesIcon,
+  Balance as TrialBalanceIcon,
+  Apartment as RealEstateIcon,
+  CandlestickChart as HedgeFundIcon,
+  AccountBox as LpPortalIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -62,16 +70,29 @@ const navigation: NavigationItem[] = [
     children: [
       { name: 'Funds', href: '/funds', icon: FundsIcon },
       { name: 'Fund Families', href: '/fund-families', icon: FundFamiliesIcon },
+      { name: 'Investments', href: '/investments', icon: InvestmentsIcon },
+      { name: 'Real Estate', href: '/real-estate', icon: RealEstateIcon },
+      { name: 'Hedge Funds', href: '/hedge-funds', icon: HedgeFundIcon },
     ]
   },
   { name: 'Investors', href: '/investors', icon: InvestorsIcon },
+  { name: 'LP Portal', href: '/lp-portal', icon: LpPortalIcon },
+  { name: 'Commitments', href: '/commitments', icon: CommitmentsIcon },
+  { name: 'Transactions', href: '/transactions', icon: TransactionsIcon },
   { name: 'Capital Activities', href: '/capital-activities', icon: CapitalActivitiesIcon },
   { name: 'Fee Management', href: '/fee-management', icon: FeeManagementIcon },
   { name: 'Waterfall', href: '/waterfall', icon: WaterfallIcon },
   { name: 'Credit Facilities', href: '/credit-facilities', icon: CreditFacilitiesIcon },
   { name: 'Global Entities', href: '/global-entities', icon: GlobalEntitiesIcon },
   { name: 'Data Analysis', href: '/data-analysis', icon: DataAnalysisIcon },
-  { name: 'General Ledger', href: '/general-ledger/journal-entries', icon: GeneralLedgerIcon },
+  {
+    name: 'General Ledger',
+    icon: GeneralLedgerIcon,
+    children: [
+      { name: 'Journal Entries', href: '/general-ledger/journal-entries', icon: JournalEntriesIcon },
+      { name: 'Trial Balance', href: '/general-ledger/trial-balance', icon: TrialBalanceIcon },
+    ]
+  },
   { name: 'Documents', href: '/documents', icon: DocumentsIcon },
   { name: 'Reports', href: '/reports', icon: ReportsIcon },
   { 

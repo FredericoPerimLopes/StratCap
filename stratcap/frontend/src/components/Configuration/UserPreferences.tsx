@@ -1,778 +1,288 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
   Box,
+  Button,
   Card,
   CardContent,
-  Typography,
-  TextField,
-  Button,
+  CircularProgress,
+  FormControl,
+  FormControlLabel,
+  FormLabel,
   Grid,
   MenuItem,
-  Switch,
-  FormControlLabel,
-  Alert,
-  Tabs,
-  Tab,
-  List,
-  ListItem,
-  ListItemText,
-  ListItemSecondaryAction,
-  IconButton,
-  Chip,
-  Slider,
-  FormControl,
-  FormLabel,
-  RadioGroup,
   Radio,
+  RadioGroup,
+  Switch,
+  Tab,
+  Tabs,
+  TextField,
+  Typography,
 } from '@mui/material';
-import {
-  Save as SaveIcon,
-  Delete as DeleteIcon,
-  Palette as PaletteIcon,
-  Notifications as NotificationsIcon,
-  TableChart as ReportsIcon,
-  Settings as SettingsIcon,
-  Security as SecurityIcon,
-} from '@mui/icons-material';
+import { Save as SaveIcon, Undo as UndoIcon } from '@mui/icons-material';
 import { useSnackbar } from 'notistack';
-import api from '../../services/api';
+import { configurationAPI } from '../../services/api';
+import { apiErrorMessage, asList, SUPPORTED_CURRENCIES } from '../../utils/apiData';
 
-interface UserPreference {
-  id: string;
-  category: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
-  preferenceKey: string;
-  preferenceValue: string;
-  dataType: 'string' | 'number' | 'boolean' | 'json' | 'array';
-  description?: string;
-  isPublic: boolean;
+type Category = 'ui' | 'notification' | 'display' | 'general';
+type DataType = 'string' | 'number' | 'boolean';
+
+interface PreferenceDef {
+  key: string;
+  category: Category;
+  dataType: DataType;
+  defaultValue: string | number | boolean;
 }
 
-interface TabPanelProps {
-  children?: React.ReactNode;
-  index: number;
-  value: number;
-}
+/** Every preference this screen edits, with the default used when nothing is stored yet. */
+export const PREFERENCE_DEFS: PreferenceDef[] = [
+  { key: 'theme', category: 'ui', dataType: 'string', defaultValue: 'light' },
+  { key: 'compactMode', category: 'ui', dataType: 'boolean', defaultValue: false },
+  { key: 'sidebarCollapsed', category: 'ui', dataType: 'boolean', defaultValue: false },
+  { key: 'defaultLandingPage', category: 'ui', dataType: 'string', defaultValue: '/' },
+  { key: 'emailNotifications', category: 'notification', dataType: 'boolean', defaultValue: true },
+  { key: 'capitalCallNotifications', category: 'notification', dataType: 'boolean', defaultValue: true },
+  { key: 'distributionNotifications', category: 'notification', dataType: 'boolean', defaultValue: true },
+  { key: 'documentApprovalNotifications', category: 'notification', dataType: 'boolean', defaultValue: true },
+  { key: 'notificationFrequency', category: 'notification', dataType: 'string', defaultValue: 'immediate' },
+  { key: 'currencyDisplay', category: 'display', dataType: 'string', defaultValue: 'USD' },
+  { key: 'dateFormat', category: 'display', dataType: 'string', defaultValue: 'MM/DD/YYYY' },
+  { key: 'numberFormat', category: 'display', dataType: 'string', defaultValue: 'en-US' },
+  { key: 'tableRowsPerPage', category: 'display', dataType: 'number', defaultValue: 25 },
+  { key: 'showCompactNumbers', category: 'display', dataType: 'boolean', defaultValue: false },
+  { key: 'language', category: 'general', dataType: 'string', defaultValue: 'en' },
+  { key: 'timezone', category: 'general', dataType: 'string', defaultValue: 'UTC' },
+];
 
-function TabPanel(props: TabPanelProps) {
-  const { children, value, index, ...other } = props;
-  return (
-    <div
-      role="tabpanel"
-      hidden={value !== index}
-      id={`preferences-tabpanel-${index}`}
-      aria-labelledby={`preferences-tab-${index}`}
-      {...other}
-    >
-      {value === index && <Box sx={{ p: 3 }}>{children}</Box>}
-    </div>
-  );
-}
+type Values = Record<string, string | number | boolean>;
+
+const DEFAULTS: Values = Object.fromEntries(PREFERENCE_DEFS.map((d) => [d.key, d.defaultValue]));
+
+const coerce = (def: PreferenceDef, raw: unknown): string | number | boolean => {
+  if (raw === null || raw === undefined) return def.defaultValue;
+  if (def.dataType === 'boolean') return raw === true || raw === 'true';
+  if (def.dataType === 'number') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : def.defaultValue;
+  }
+  return String(raw);
+};
+
+/** Read stored preferences whether the API returns rows or a `{ key: value }` map. */
+export const readPreferences = (payload: any): Values => {
+  const stored: Record<string, unknown> = {};
+  const rows = asList<any>(payload?.data?.preferences ?? payload?.preferences ?? payload);
+  if (rows.length > 0) {
+    rows.forEach((r) => {
+      if (r?.preferenceKey) stored[r.preferenceKey] = r.parsedValue ?? r.value ?? r.preferenceValue;
+    });
+  } else {
+    const map = payload?.data?.preferences ?? payload?.data ?? payload;
+    if (map && typeof map === 'object' && !Array.isArray(map)) Object.assign(stored, map);
+  }
+  const values: Values = { ...DEFAULTS };
+  PREFERENCE_DEFS.forEach((d) => {
+    if (d.key in stored) values[d.key] = coerce(d, stored[d.key]);
+  });
+  return values;
+};
+
+const TIMEZONES = ['UTC', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'Europe/London', 'Europe/Zurich', 'Asia/Singapore', 'Asia/Tokyo'];
 
 const UserPreferences: React.FC = () => {
   const { enqueueSnackbar } = useSnackbar();
-  // const dispatch = useAppDispatch();
-  // const user = useAppSelector((state) => state.auth.user);
-  
-  const [preferences, setPreferences] = useState<UserPreference[]>([]);
-  const [, setLoading] = useState(true);
-  const [selectedTab, setSelectedTab] = useState(0);
-  const [unsavedChanges, setUnsavedChanges] = useState<Record<string, any>>({});
+  const [saved, setSaved] = useState<Values>(DEFAULTS);
+  const [values, setValues] = useState<Values>(DEFAULTS);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState(0);
 
-  useEffect(() => {
-    fetchPreferences();
-  }, []);
-
-  const fetchPreferences = async () => {
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      setLoading(true);
-      const response = await api.get('/configuration/preferences');
-      setPreferences(response.data.data || []);
-    } catch (error: any) {
-      console.error('Error fetching preferences:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to load preferences',
-        { variant: 'error' }
-      );
+      const res = await configurationAPI.getPreferences();
+      const read = readPreferences(res.data);
+      setSaved(read);
+      setValues(read);
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to load your preferences'));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const savePreference = async (category: string, key: string, value: any, dataType: string = 'string') => {
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const changedKeys = useMemo(() => PREFERENCE_DEFS.filter((d) => values[d.key] !== saved[d.key]).map((d) => d.key), [values, saved]);
+
+  const set = (key: string) => (value: string | number | boolean) => setValues((prev) => ({ ...prev, [key]: value }));
+
+  const handleSave = async () => {
+    if (changedKeys.length === 0) return;
+    setSaving(true);
+    setError(null);
     try {
-      await api.put('/configuration/preferences', {
-        category,
-        preferenceKey: key,
-        preferenceValue: value,
-        dataType,
-      });
-      
-      // Update local state
-      setPreferences(prev => {
-        const existing = prev.find(p => p.preferenceKey === key);
-        if (existing) {
-          return prev.map(p => 
-            p.preferenceKey === key 
-              ? { ...p, preferenceValue: value.toString() }
-              : p
-          );
-        } else {
-          return [...prev, {
-            id: `temp-${Date.now()}`,
-            category: category as any,
-            preferenceKey: key,
-            preferenceValue: value.toString(),
-            dataType: dataType as any,
-            isPublic: false,
-          }];
-        }
-      });
-
-      // Clear unsaved changes for this key
-      setUnsavedChanges(prev => {
-        const updated = { ...prev };
-        delete updated[key];
-        return updated;
-      });
-
-      enqueueSnackbar('Preference saved successfully', { variant: 'success' });
-    } catch (error: any) {
-      console.error('Error saving preference:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to save preference',
-        { variant: 'error' }
-      );
+      const preferences = PREFERENCE_DEFS.filter((d) => changedKeys.includes(d.key)).map((d) => ({
+        preferenceKey: d.key,
+        preferenceValue: values[d.key],
+        category: d.category,
+        dataType: d.dataType,
+      }));
+      await configurationAPI.updatePreferences({ preferences });
+      // Re-read from the server so the screen shows what was actually persisted.
+      await load();
+      enqueueSnackbar(`Saved ${preferences.length} preference${preferences.length === 1 ? '' : 's'}`, { variant: 'success' });
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Failed to save your preferences'));
+    } finally {
+      setSaving(false);
     }
   };
 
-  const deletePreference = async (key: string) => {
-    try {
-      await api.delete(`/configuration/preferences/${key}`);
-      setPreferences(prev => prev.filter(p => p.preferenceKey !== key));
-      enqueueSnackbar('Preference deleted successfully', { variant: 'success' });
-    } catch (error: any) {
-      console.error('Error deleting preference:', error);
-      enqueueSnackbar(
-        error.response?.data?.message || 'Failed to delete preference',
-        { variant: 'error' }
-      );
-    }
-  };
+  const toggle = (key: string, label: string, help?: string) => (
+    <Grid size={{ xs: 12, md: 6 }} key={key}>
+      <FormControlLabel
+        control={<Switch checked={Boolean(values[key])} onChange={(e) => set(key)(e.target.checked)} />}
+        label={label}
+      />
+      {help && (
+        <Typography variant="caption" color="text.secondary" display="block" sx={{ ml: 6, mt: -0.5 }}>
+          {help}
+        </Typography>
+      )}
+    </Grid>
+  );
 
-  const getPreferenceValue = (key: string, defaultValue: any = '') => {
-    const preference = preferences.find(p => p.preferenceKey === key);
-    if (unsavedChanges[key] !== undefined) {
-      return unsavedChanges[key];
-    }
-    if (preference) {
-      switch (preference.dataType) {
-        case 'boolean':
-          return preference.preferenceValue === 'true';
-        case 'number':
-          return parseFloat(preference.preferenceValue);
-        case 'json':
-        case 'array':
-          try {
-            return JSON.parse(preference.preferenceValue);
-          } catch {
-            return defaultValue;
-          }
-        default:
-          return preference.preferenceValue;
-      }
-    }
-    return defaultValue;
-  };
-
-  const updatePreference = (key: string, value: any) => {
-    setUnsavedChanges(prev => ({ ...prev, [key]: value }));
-  };
-
-  const saveAllChanges = async () => {
-    for (const [key, value] of Object.entries(unsavedChanges)) {
-      const category = getCategoryForKey(key);
-      const dataType = getDataTypeForValue(value);
-      await savePreference(category, key, value, dataType);
-    }
-  };
-
-  const getCategoryForKey = (key: string): string => {
-    if (key.startsWith('theme_') || key.startsWith('ui_')) return 'ui';
-    if (key.startsWith('notification_')) return 'notification';
-    if (key.startsWith('report_')) return 'reporting';
-    if (key.startsWith('security_')) return 'security';
-    if (key.startsWith('display_')) return 'display';
-    return 'general';
-  };
-
-  const getDataTypeForValue = (value: any): string => {
-    if (typeof value === 'boolean') return 'boolean';
-    if (typeof value === 'number') return 'number';
-    if (typeof value === 'object') return 'json';
-    return 'string';
-  };
-
-  const hasUnsavedChanges = Object.keys(unsavedChanges).length > 0;
-
-  const tabCategories = [
-    { value: 0, label: 'UI & Display', icon: <PaletteIcon />, category: 'ui' },
-    { value: 1, label: 'Notifications', icon: <NotificationsIcon />, category: 'notification' },
-    { value: 2, label: 'Reports', icon: <ReportsIcon />, category: 'reporting' },
-    { value: 3, label: 'Security', icon: <SecurityIcon />, category: 'security' },
-    { value: 4, label: 'General', icon: <SettingsIcon />, category: 'general' },
-  ];
+  const select = (key: string, label: string, options: Array<{ value: string | number; label: string }>) => (
+    <Grid size={{ xs: 12, md: 6 }} key={key}>
+      <TextField
+        select
+        fullWidth
+        label={label}
+        value={values[key]}
+        onChange={(e) => {
+          const def = PREFERENCE_DEFS.find((d) => d.key === key)!;
+          set(key)(coerce(def, e.target.value));
+        }}
+      >
+        {options.map((o) => (
+          <MenuItem key={String(o.value)} value={o.value}>
+            {o.label}
+          </MenuItem>
+        ))}
+      </TextField>
+    </Grid>
+  );
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>
-        User Preferences
-      </Typography>
-
-      {hasUnsavedChanges && (
-        <Alert severity="warning" sx={{ mb: 3 }}>
-          You have unsaved changes. Click "Save All Changes" to persist your preferences.
-          <Button
-            variant="contained"
-            size="small"
-            startIcon={<SaveIcon />}
-            onClick={saveAllChanges}
-            sx={{ ml: 2 }}
-          >
-            Save All Changes
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2, flexWrap: 'wrap', gap: 2 }}>
+        <Box>
+          <Typography variant="h4">User Preferences</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Saved to your account, so they follow you across browsers and reloads.
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button startIcon={<UndoIcon />} onClick={() => setValues(saved)} disabled={changedKeys.length === 0 || saving}>
+            Discard
           </Button>
+          <Button variant="contained" startIcon={<SaveIcon />} onClick={handleSave} disabled={changedKeys.length === 0 || saving || loading}>
+            {saving ? 'Saving…' : changedKeys.length ? `Save ${changedKeys.length} change${changedKeys.length === 1 ? '' : 's'}` : 'Saved'}
+          </Button>
+        </Box>
+      </Box>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }}>
+          {error}
         </Alert>
       )}
 
       <Card>
-        <Tabs
-          value={selectedTab}
-          onChange={(_e, newValue) => setSelectedTab(newValue)}
-          variant="scrollable"
-          scrollButtons="auto"
-        >
-          {tabCategories.map((tab) => (
-            <Tab
-              key={tab.value}
-              label={tab.label}
-              icon={tab.icon}
-              iconPosition="start"
-            />
-          ))}
-        </Tabs>
-
-        {/* UI & Display Preferences */}
-        <TabPanel value={selectedTab} index={0}>
-          <Grid container spacing={3}>
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Theme Settings
-              </Typography>
-              
-              <FormControl component="fieldset" sx={{ mb: 3 }}>
-                <FormLabel component="legend">Color Theme</FormLabel>
-                <RadioGroup
-                  value={getPreferenceValue('theme_mode', 'light')}
-                  onChange={(e) => updatePreference('theme_mode', e.target.value)}
-                >
-                  <FormControlLabel value="light" control={<Radio />} label="Light" />
-                  <FormControlLabel value="dark" control={<Radio />} label="Dark" />
-                  <FormControlLabel value="auto" control={<Radio />} label="Auto (System)" />
-                </RadioGroup>
-              </FormControl>
-
-              <TextField
-                fullWidth
-                select
-                label="Primary Color"
-                value={getPreferenceValue('theme_primary_color', 'blue')}
-                onChange={(e) => updatePreference('theme_primary_color', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="blue">Blue</MenuItem>
-                <MenuItem value="green">Green</MenuItem>
-                <MenuItem value="purple">Purple</MenuItem>
-                <MenuItem value="orange">Orange</MenuItem>
-                <MenuItem value="red">Red</MenuItem>
-              </TextField>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('ui_compact_mode', false)}
-                    onChange={(e) => updatePreference('ui_compact_mode', e.target.checked)}
-                  />
-                }
-                label="Compact Mode"
-              />
-            </Grid>
-
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Layout Settings
-              </Typography>
-
-              <TextField
-                fullWidth
-                select
-                label="Sidebar Position"
-                value={getPreferenceValue('ui_sidebar_position', 'left')}
-                onChange={(e) => updatePreference('ui_sidebar_position', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="left">Left</MenuItem>
-                <MenuItem value="right">Right</MenuItem>
-              </TextField>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('ui_sidebar_collapsed', false)}
-                    onChange={(e) => updatePreference('ui_sidebar_collapsed', e.target.checked)}
-                  />
-                }
-                label="Collapse Sidebar by Default"
-                sx={{ mb: 2 }}
-              />
-
-              <Typography gutterBottom>Page Size</Typography>
-              <Slider
-                value={getPreferenceValue('ui_page_size', 50)}
-                onChange={(_e, value) => updatePreference('ui_page_size', value)}
-                min={10}
-                max={100}
-                step={10}
-                marks
-                valueLabelDisplay="auto"
-                sx={{ mb: 2 }}
-              />
-            </Grid>
-          </Grid>
-        </TabPanel>
-
-        {/* Notification Preferences */}
-        <TabPanel value={selectedTab} index={1}>
-          <Grid container spacing={3}>
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Email Notifications
-              </Typography>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_email_enabled', true)}
-                    onChange={(e) => updatePreference('notification_email_enabled', e.target.checked)}
-                  />
-                }
-                label="Enable Email Notifications"
-                sx={{ mb: 2 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_capital_activities', true)}
-                    onChange={(e) => updatePreference('notification_capital_activities', e.target.checked)}
-                  />
-                }
-                label="Capital Activity Notifications"
-                sx={{ mb: 2 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_fund_updates', true)}
-                    onChange={(e) => updatePreference('notification_fund_updates', e.target.checked)}
-                  />
-                }
-                label="Fund Update Notifications"
-                sx={{ mb: 2 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_reports_ready', true)}
-                    onChange={(e) => updatePreference('notification_reports_ready', e.target.checked)}
-                  />
-                }
-                label="Report Ready Notifications"
-              />
-            </Grid>
-
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                In-App Notifications
-              </Typography>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_browser_enabled', true)}
-                    onChange={(e) => updatePreference('notification_browser_enabled', e.target.checked)}
-                  />
-                }
-                label="Browser Notifications"
-                sx={{ mb: 2 }}
-              />
-
-              <TextField
-                fullWidth
-                select
-                label="Notification Frequency"
-                value={getPreferenceValue('notification_frequency', 'immediate')}
-                onChange={(e) => updatePreference('notification_frequency', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="immediate">Immediate</MenuItem>
-                <MenuItem value="hourly">Hourly Digest</MenuItem>
-                <MenuItem value="daily">Daily Digest</MenuItem>
-                <MenuItem value="weekly">Weekly Digest</MenuItem>
-              </TextField>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('notification_sound_enabled', false)}
-                    onChange={(e) => updatePreference('notification_sound_enabled', e.target.checked)}
-                  />
-                }
-                label="Sound Notifications"
-              />
-            </Grid>
-          </Grid>
-        </TabPanel>
-
-        {/* Report Preferences */}
-        <TabPanel value={selectedTab} index={2}>
-          <Grid container spacing={3}>
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Default Report Settings
-              </Typography>
-
-              <TextField
-                fullWidth
-                select
-                label="Default Export Format"
-                value={getPreferenceValue('report_default_format', 'excel')}
-                onChange={(e) => updatePreference('report_default_format', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="excel">Excel</MenuItem>
-                <MenuItem value="pdf">PDF</MenuItem>
-                <MenuItem value="csv">CSV</MenuItem>
-              </TextField>
-
-              <TextField
-                fullWidth
-                select
-                label="Date Range Default"
-                value={getPreferenceValue('report_default_date_range', 'current_quarter')}
-                onChange={(e) => updatePreference('report_default_date_range', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="current_month">Current Month</MenuItem>
-                <MenuItem value="current_quarter">Current Quarter</MenuItem>
-                <MenuItem value="current_year">Current Year</MenuItem>
-                <MenuItem value="last_month">Last Month</MenuItem>
-                <MenuItem value="last_quarter">Last Quarter</MenuItem>
-                <MenuItem value="last_year">Last Year</MenuItem>
-              </TextField>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('report_auto_refresh', false)}
-                    onChange={(e) => updatePreference('report_auto_refresh', e.target.checked)}
-                  />
-                }
-                label="Auto-refresh Reports"
-                sx={{ mb: 2 }}
-              />
-            </Grid>
-
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Dashboard Preferences
-              </Typography>
-
-              <TextField
-                fullWidth
-                select
-                label="Default Dashboard"
-                value={getPreferenceValue('report_default_dashboard', 'overview')}
-                onChange={(e) => updatePreference('report_default_dashboard', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="overview">Fund Overview</MenuItem>
-                <MenuItem value="performance">Performance Dashboard</MenuItem>
-                <MenuItem value="operations">Operations Dashboard</MenuItem>
-                <MenuItem value="analytics">Analytics Dashboard</MenuItem>
-              </TextField>
-
-              <Typography gutterBottom>Refresh Interval (minutes)</Typography>
-              <Slider
-                value={getPreferenceValue('report_refresh_interval', 5)}
-                onChange={(_e, value) => updatePreference('report_refresh_interval', value)}
-                min={1}
-                max={60}
-                step={1}
-                marks={[
-                  { value: 1, label: '1m' },
-                  { value: 15, label: '15m' },
-                  { value: 30, label: '30m' },
-                  { value: 60, label: '1h' },
-                ]}
-                valueLabelDisplay="auto"
-                sx={{ mb: 3 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('report_show_charts', true)}
-                    onChange={(e) => updatePreference('report_show_charts', e.target.checked)}
-                  />
-                }
-                label="Show Charts by Default"
-              />
-            </Grid>
-          </Grid>
-        </TabPanel>
-
-        {/* Security Preferences */}
-        <TabPanel value={selectedTab} index={3}>
-          <Grid container spacing={3}>
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Session Settings
-              </Typography>
-
-              <TextField
-                fullWidth
-                type="number"
-                label="Session Timeout (minutes)"
-                value={getPreferenceValue('security_session_timeout', 60)}
-                onChange={(e) => updatePreference('security_session_timeout', parseInt(e.target.value))}
-                sx={{ mb: 2 }}
-                inputProps={{ min: 5, max: 480 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('security_remember_me', false)}
-                    onChange={(e) => updatePreference('security_remember_me', e.target.checked)}
-                  />
-                }
-                label="Remember Me on Login"
-                sx={{ mb: 2 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('security_logout_on_close', false)}
-                    onChange={(e) => updatePreference('security_logout_on_close', e.target.checked)}
-                  />
-                }
-                label="Logout When Browser Closes"
-              />
-            </Grid>
-
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Privacy Settings
-              </Typography>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('security_activity_logging', true)}
-                    onChange={(e) => updatePreference('security_activity_logging', e.target.checked)}
-                  />
-                }
-                label="Log Activity History"
-                sx={{ mb: 2 }}
-              />
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('security_share_analytics', false)}
-                    onChange={(e) => updatePreference('security_share_analytics', e.target.checked)}
-                  />
-                }
-                label="Share Usage Analytics"
-                sx={{ mb: 2 }}
-              />
-
-              <TextField
-                fullWidth
-                select
-                label="Data Retention Period"
-                value={getPreferenceValue('security_data_retention', '2_years')}
-                onChange={(e) => updatePreference('security_data_retention', e.target.value)}
-              >
-                <MenuItem value="1_year">1 Year</MenuItem>
-                <MenuItem value="2_years">2 Years</MenuItem>
-                <MenuItem value="5_years">5 Years</MenuItem>
-                <MenuItem value="indefinite">Indefinite</MenuItem>
-              </TextField>
-            </Grid>
-          </Grid>
-        </TabPanel>
-
-        {/* General Preferences */}
-        <TabPanel value={selectedTab} index={4}>
-          <Grid container spacing={3}>
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Regional Settings
-              </Typography>
-
-              <TextField
-                fullWidth
-                select
-                label="Language"
-                value={getPreferenceValue('general_language', 'en')}
-                onChange={(e) => updatePreference('general_language', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="en">English</MenuItem>
-                <MenuItem value="es">Spanish</MenuItem>
-                <MenuItem value="fr">French</MenuItem>
-                <MenuItem value="de">German</MenuItem>
-              </TextField>
-
-              <TextField
-                fullWidth
-                select
-                label="Timezone"
-                value={getPreferenceValue('general_timezone', 'America/New_York')}
-                onChange={(e) => updatePreference('general_timezone', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="America/New_York">Eastern Time</MenuItem>
-                <MenuItem value="America/Chicago">Central Time</MenuItem>
-                <MenuItem value="America/Denver">Mountain Time</MenuItem>
-                <MenuItem value="America/Los_Angeles">Pacific Time</MenuItem>
-                <MenuItem value="UTC">UTC</MenuItem>
-              </TextField>
-
-              <TextField
-                fullWidth
-                select
-                label="Date Format"
-                value={getPreferenceValue('general_date_format', 'MM/dd/yyyy')}
-                onChange={(e) => updatePreference('general_date_format', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="MM/dd/yyyy">MM/dd/yyyy</MenuItem>
-                <MenuItem value="dd/MM/yyyy">dd/MM/yyyy</MenuItem>
-                <MenuItem value="yyyy-MM-dd">yyyy-MM-dd</MenuItem>
-              </TextField>
-            </Grid>
-
-            <Grid size={6}>
-              <Typography variant="h6" gutterBottom>
-                Other Settings
-              </Typography>
-
-              <TextField
-                fullWidth
-                select
-                label="Currency Display"
-                value={getPreferenceValue('general_currency', 'USD')}
-                onChange={(e) => updatePreference('general_currency', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="USD">USD ($)</MenuItem>
-                <MenuItem value="EUR">EUR (€)</MenuItem>
-                <MenuItem value="GBP">GBP (£)</MenuItem>
-                <MenuItem value="JPY">JPY (¥)</MenuItem>
-              </TextField>
-
-              <TextField
-                fullWidth
-                select
-                label="Number Format"
-                value={getPreferenceValue('general_number_format', 'en-US')}
-                onChange={(e) => updatePreference('general_number_format', e.target.value)}
-                sx={{ mb: 2 }}
-              >
-                <MenuItem value="en-US">1,234.56</MenuItem>
-                <MenuItem value="de-DE">1.234,56</MenuItem>
-                <MenuItem value="fr-FR">1 234,56</MenuItem>
-              </TextField>
-
-              <FormControlLabel
-                control={
-                  <Switch
-                    checked={getPreferenceValue('general_keyboard_shortcuts', true)}
-                    onChange={(e) => updatePreference('general_keyboard_shortcuts', e.target.checked)}
-                  />
-                }
-                label="Enable Keyboard Shortcuts"
-              />
-            </Grid>
-          </Grid>
-        </TabPanel>
-      </Card>
-
-      {/* Custom Preferences */}
-      <Card sx={{ mt: 3 }}>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 2 }}>
+          <Tabs value={tab} onChange={(_, v) => setTab(v)} aria-label="Preference sections">
+            <Tab label="Theme & Layout" />
+            <Tab label="Notifications" />
+            <Tab label="Display" />
+            <Tab label="Regional" />
+          </Tabs>
+        </Box>
         <CardContent>
-          <Typography variant="h6" gutterBottom>
-            Custom Preferences
-          </Typography>
-          
-          <List>
-            {preferences
-              .filter(p => !p.preferenceKey.startsWith('theme_') && 
-                          !p.preferenceKey.startsWith('ui_') && 
-                          !p.preferenceKey.startsWith('notification_') &&
-                          !p.preferenceKey.startsWith('report_') &&
-                          !p.preferenceKey.startsWith('security_') &&
-                          !p.preferenceKey.startsWith('general_'))
-              .map((preference) => (
-                <ListItem key={preference.id} divider>
-                  <ListItemText
-                    primary={preference.preferenceKey}
-                    secondary={
-                      <Box>
-                        <Typography variant="body2">
-                          Value: {preference.preferenceValue}
-                        </Typography>
-                        <Box sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                          <Chip label={preference.dataType} size="small" variant="outlined" />
-                          <Chip label={preference.category} size="small" variant="outlined" />
-                          {preference.isPublic && (
-                            <Chip label="Public" size="small" color="info" variant="outlined" />
-                          )}
-                        </Box>
-                      </Box>
-                    }
-                  />
-                  <ListItemSecondaryAction>
-                    <IconButton
-                      edge="end"
-                      onClick={() => deletePreference(preference.preferenceKey)}
-                      color="error"
-                    >
-                      <DeleteIcon />
-                    </IconButton>
-                  </ListItemSecondaryAction>
-                </ListItem>
-              ))}
-          </List>
-
-          {preferences.length === 0 && (
-            <Typography variant="body2" color="textSecondary" align="center" sx={{ py: 3 }}>
-              No custom preferences found
-            </Typography>
+          {loading ? (
+            <Box sx={{ display: 'flex', justifyContent: 'center', py: 6 }}>
+              <CircularProgress />
+            </Box>
+          ) : (
+            <Grid container spacing={3}>
+              {tab === 0 && (
+                <>
+                  <Grid size={12}>
+                    <FormControl>
+                      <FormLabel id="pref-theme">Theme</FormLabel>
+                      <RadioGroup row aria-labelledby="pref-theme" value={values.theme} onChange={(e) => set('theme')(e.target.value)}>
+                        <FormControlLabel value="light" control={<Radio />} label="Light" />
+                        <FormControlLabel value="dark" control={<Radio />} label="Dark" />
+                        <FormControlLabel value="auto" control={<Radio />} label="Match system" />
+                      </RadioGroup>
+                    </FormControl>
+                  </Grid>
+                  {toggle('compactMode', 'Compact mode', 'Tighter spacing in tables and forms.')}
+                  {toggle('sidebarCollapsed', 'Collapse sidebar by default')}
+                  {select('defaultLandingPage', 'Landing page after sign-in', [
+                    { value: '/', label: 'Dashboard' },
+                    { value: '/funds', label: 'Funds' },
+                    { value: '/investments', label: 'Investments' },
+                    { value: '/capital-activities', label: 'Capital Activities' },
+                    { value: '/reports', label: 'Reports' },
+                  ])}
+                </>
+              )}
+              {tab === 1 && (
+                <>
+                  {toggle('emailNotifications', 'Email notifications', 'Master switch for all email alerts.')}
+                  {toggle('capitalCallNotifications', 'Capital call notices')}
+                  {toggle('distributionNotifications', 'Distribution notices')}
+                  {toggle('documentApprovalNotifications', 'Documents awaiting my approval')}
+                  {select('notificationFrequency', 'Delivery', [
+                    { value: 'immediate', label: 'Immediately' },
+                    { value: 'daily', label: 'Daily digest' },
+                    { value: 'weekly', label: 'Weekly digest' },
+                  ])}
+                </>
+              )}
+              {tab === 2 && (
+                <>
+                  {select('currencyDisplay', 'Default display currency', SUPPORTED_CURRENCIES.map((c) => ({ value: c, label: c })))}
+                  {select('dateFormat', 'Date format', [
+                    { value: 'MM/DD/YYYY', label: 'MM/DD/YYYY' },
+                    { value: 'DD/MM/YYYY', label: 'DD/MM/YYYY' },
+                    { value: 'YYYY-MM-DD', label: 'YYYY-MM-DD (ISO)' },
+                  ])}
+                  {select('numberFormat', 'Number format', [
+                    { value: 'en-US', label: '1,234,567.89' },
+                    { value: 'de-DE', label: '1.234.567,89' },
+                    { value: 'fr-CH', label: "1'234'567.89" },
+                  ])}
+                  {select('tableRowsPerPage', 'Rows per table page', [10, 25, 50, 100].map((n) => ({ value: n, label: String(n) })))}
+                  {toggle('showCompactNumbers', 'Abbreviate large amounts', 'Show $12.5M instead of $12,500,000.00 on dashboards.')}
+                </>
+              )}
+              {tab === 3 && (
+                <>
+                  {select('language', 'Language', [
+                    { value: 'en', label: 'English' },
+                    { value: 'fr', label: 'Français' },
+                    { value: 'de', label: 'Deutsch' },
+                  ])}
+                  {select('timezone', 'Time zone', TIMEZONES.map((t) => ({ value: t, label: t })))}
+                </>
+              )}
+            </Grid>
           )}
         </CardContent>
       </Card>

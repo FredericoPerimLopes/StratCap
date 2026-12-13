@@ -21,7 +21,7 @@ export interface ConfigurationRequest {
 }
 
 export interface UserPreferenceRequest {
-  userId: string;
+  userId: number;
   category: 'ui' | 'notification' | 'reporting' | 'workflow' | 'security' | 'display' | 'general';
   preferenceKey: string;
   preferenceValue: any;
@@ -40,7 +40,7 @@ export interface WorkflowConfigurationRequest {
   actions: WorkflowAction[];
   isActive?: boolean;
   priority?: number;
-  fundId?: string;
+  fundId?: number;
   metadata?: Record<string, any>;
 }
 
@@ -53,6 +53,71 @@ export interface ConfigurationSearchOptions {
   search?: string;
   limit?: number;
   offset?: number;
+}
+
+export interface SystemSettingInput {
+  configKey: string;
+  configValue: any;
+  category?: string;
+  dataType?: 'string' | 'number' | 'boolean' | 'json' | 'array';
+  description?: string;
+  isPublic?: boolean;
+}
+
+export interface UserPreferenceInput {
+  preferenceKey: string;
+  preferenceValue: any;
+  category?: string;
+  dataType?: 'string' | 'number' | 'boolean' | 'json' | 'array';
+  description?: string;
+}
+
+const SYSTEM_CATEGORIES: ReadonlyArray<SystemConfiguration['category']> = [
+  'general', 'security', 'notification', 'integration', 'reporting', 'compliance', 'performance',
+];
+const PREFERENCE_CATEGORIES: ReadonlyArray<UserPreferenceRequest['category']> = [
+  'ui', 'notification', 'reporting', 'workflow', 'security', 'display', 'general',
+];
+
+/** Settings seeded into an empty SystemConfigurations table (mirrors SystemConfiguration.initializeDefaults). */
+const DEFAULT_SYSTEM_SETTINGS: Array<{
+  category: SystemConfiguration['category'];
+  key: string;
+  value: string | number | boolean;
+  dataType: SystemConfiguration['dataType'];
+  description: string;
+  isPublic: boolean;
+  validationRules?: SystemConfiguration['validationRules'];
+}> = [
+  { category: 'general', key: 'app.name', value: 'StratCap', dataType: 'string', description: 'Application name', isPublic: true },
+  { category: 'general', key: 'app.timezone', value: 'UTC', dataType: 'string', description: 'Default application timezone', isPublic: true },
+  { category: 'general', key: 'app.baseCurrency', value: 'USD', dataType: 'string', description: 'Default reporting currency', isPublic: true },
+  { category: 'security', key: 'jwt.expiration', value: '24h', dataType: 'string', description: 'JWT token expiration time', isPublic: false },
+  { category: 'security', key: 'password.minLength', value: 8, dataType: 'number', description: 'Minimum password length', isPublic: true, validationRules: { min: 6, max: 128 } },
+  { category: 'security', key: 'session.timeout', value: 1800, dataType: 'number', description: 'Session timeout in seconds', isPublic: false, validationRules: { min: 300, max: 86400 } },
+  { category: 'notification', key: 'email.enabled', value: true, dataType: 'boolean', description: 'Enable email notifications', isPublic: false },
+  { category: 'notification', key: 'notification.batchSize', value: 100, dataType: 'number', description: 'Notification processing batch size', isPublic: false, validationRules: { min: 10, max: 1000 } },
+  { category: 'performance', key: 'cache.ttl', value: 3600, dataType: 'number', description: 'Default cache TTL in seconds', isPublic: false, validationRules: { min: 60, max: 86400 } },
+  { category: 'performance', key: 'pagination.defaultLimit', value: 25, dataType: 'number', description: 'Default pagination limit', isPublic: true, validationRules: { min: 10, max: 1000 } },
+  { category: 'compliance', key: 'audit.retentionDays', value: 2555, dataType: 'number', description: 'Audit log retention in days (7 years)', isPublic: false, validationRules: { min: 365, max: 3650 } },
+];
+
+/** Map a requested category onto the SystemConfiguration enum ('system' is an alias of 'general'). */
+function normalizeSystemCategory(category?: string): SystemConfiguration['category'] | undefined {
+  if (!category) return undefined;
+  if (category === 'system') return 'general';
+  if ((SYSTEM_CATEGORIES as readonly string[]).includes(category)) {
+    return category as SystemConfiguration['category'];
+  }
+  throw new Error(`Unknown system setting category: ${category}`);
+}
+
+function normalizePreferenceCategory(category?: string): UserPreferenceRequest['category'] {
+  if (!category) return 'general';
+  if ((PREFERENCE_CATEGORIES as readonly string[]).includes(category)) {
+    return category as UserPreferenceRequest['category'];
+  }
+  throw new Error(`Unknown preference category: ${category}`);
 }
 
 export class ConfigurationService {
@@ -77,7 +142,7 @@ export class ConfigurationService {
    */
   async setSystemConfiguration(
     request: ConfigurationRequest,
-    lastModifiedBy: string,
+    lastModifiedBy: number,
     transaction?: Transaction
   ): Promise<SystemConfiguration> {
     const t = transaction || await sequelize.transaction();
@@ -107,7 +172,7 @@ export class ConfigurationService {
           validationRules: request.validationRules || existingConfig.validationRules,
           defaultValue: request.defaultValue || existingConfig.defaultValue,
           environment: (request as any).environment || existingConfig.environment,
-          lastModifiedBy: parseInt(lastModifiedBy),
+          lastModifiedBy,
         } as any, { transaction: t });
         const updatedConfig = existingConfig;
 
@@ -135,7 +200,7 @@ export class ConfigurationService {
           validationRules: request.validationRules,
           defaultValue: request.defaultValue,
           environment: (request as any).environment || 'all',
-          lastModifiedBy: parseInt(lastModifiedBy),
+          lastModifiedBy,
           version: 1,
         }, { transaction: t });
 
@@ -294,7 +359,7 @@ export class ConfigurationService {
   /**
    * Get user preference
    */
-  async getUserPreference(userId: string, preferenceKey: string): Promise<any> {
+  async getUserPreference(userId: number, preferenceKey: string): Promise<any> {
     const preference = await UserPreference.findOne({
       where: { userId, preferenceKey },
     });
@@ -309,7 +374,7 @@ export class ConfigurationService {
   /**
    * Get all user preferences
    */
-  async getUserPreferences(userId: string, category?: string): Promise<Record<string, any>> {
+  async getUserPreferences(userId: number, category?: string): Promise<Record<string, any>> {
     const whereClause: any = { userId };
     if (category) {
       whereClause.category = category;
@@ -332,7 +397,7 @@ export class ConfigurationService {
    * Delete user preference
    */
   async deleteUserPreference(
-    userId: string,
+    userId: number,
     preferenceKey: string,
     transaction?: Transaction
   ): Promise<boolean> {
@@ -362,7 +427,7 @@ export class ConfigurationService {
    */
   async createWorkflowConfiguration(
     request: WorkflowConfigurationRequest,
-    createdBy: string,
+    createdBy: number,
     transaction?: Transaction
   ): Promise<WorkflowConfiguration> {
     const t = transaction || await sequelize.transaction();
@@ -418,7 +483,7 @@ export class ConfigurationService {
   async updateWorkflowConfiguration(
     workflowId: string,
     updates: Partial<WorkflowConfigurationRequest>,
-    lastModifiedBy: string,
+    lastModifiedBy: number,
     transaction?: Transaction
   ): Promise<WorkflowConfiguration> {
     const t = transaction || await sequelize.transaction();
@@ -460,7 +525,7 @@ export class ConfigurationService {
   async getWorkflowsForEvent(
     module: string,
     triggerEvent: string,
-    fundId?: string
+    fundId?: number
   ): Promise<WorkflowConfiguration[]> {
     const whereClause: any = {
       module,
@@ -537,7 +602,7 @@ export class ConfigurationService {
   async cloneWorkflowConfiguration(
     workflowId: string,
     newName: string,
-    createdBy: string,
+    createdBy: number,
     transaction?: Transaction
   ): Promise<WorkflowConfiguration> {
     const t = transaction || await sequelize.transaction();
@@ -563,6 +628,156 @@ export class ConfigurationService {
       }
       throw error;
     }
+  }
+
+  /**
+   * REST API helpers
+   */
+
+  /** List persisted system settings, seeding the defaults first when the table is empty. */
+  async listSystemSettings(seededBy: number, category?: string): Promise<SystemConfiguration[]> {
+    await this.seedDefaultSystemSettings(seededBy);
+    return SystemConfiguration.findAll({
+      where: category ? { category: category as SystemConfiguration['category'] } : {},
+      order: [['category', 'ASC'], ['key', 'ASC']],
+    });
+  }
+
+  /**
+   * Insert the default system settings when no settings exist yet, attributed to `seededBy`
+   * (SystemConfiguration.initializeDefaults hard-codes user 1, which may not exist).
+   * Returns how many rows were seeded.
+   */
+  async seedDefaultSystemSettings(seededBy: number): Promise<number> {
+    const existing = await SystemConfiguration.count();
+    if (existing > 0) {
+      return 0;
+    }
+    const rows = DEFAULT_SYSTEM_SETTINGS.map((setting) => ({
+      ...setting,
+      environment: 'all' as const,
+      isRequired: true,
+      lastModifiedBy: seededBy,
+      version: 1,
+    }));
+    await SystemConfiguration.bulkCreate(rows, { ignoreDuplicates: true });
+    return rows.length;
+  }
+
+  /**
+   * Create or update one system setting by key. The value is checked against the setting's
+   * data type and validation rules; updates bump the version.
+   */
+  async upsertSystemSetting(
+    input: SystemSettingInput,
+    modifiedBy: number,
+    transaction?: Transaction
+  ): Promise<SystemConfiguration> {
+    const key = typeof input.configKey === 'string' ? input.configKey.trim() : '';
+    if (!key) {
+      throw new Error('configKey is required');
+    }
+    if (input.configValue === undefined) {
+      throw new Error(`configValue is required for ${key}`);
+    }
+
+    const category = normalizeSystemCategory(input.category);
+    const existing = await SystemConfiguration.findOne({ where: { key }, transaction });
+
+    if (existing) {
+      if (input.dataType) {
+        existing.dataType = input.dataType;
+      }
+      const validation = existing.validateValue(input.configValue);
+      if (!validation.valid) {
+        throw new Error(`Invalid value for ${key}: ${validation.error}`);
+      }
+      existing.value = input.configValue;
+      if (category) existing.category = category;
+      if (input.description !== undefined) existing.description = input.description;
+      if (input.isPublic !== undefined) existing.isPublic = input.isPublic;
+      existing.lastModifiedBy = modifiedBy;
+      existing.version = (existing.version || 1) + 1;
+      await existing.save({ transaction });
+      return existing;
+    }
+
+    const created = SystemConfiguration.build({
+      key,
+      value: input.configValue,
+      dataType: input.dataType || this.inferDataType(input.configValue),
+      category: category || 'general',
+      description: input.description,
+      isPublic: input.isPublic ?? false,
+      isRequired: false,
+      environment: 'all',
+      lastModifiedBy: modifiedBy,
+      version: 1,
+    });
+    const validation = created.validateValue(input.configValue);
+    if (!validation.valid) {
+      throw new Error(`Invalid value for ${key}: ${validation.error}`);
+    }
+    await created.save({ transaction });
+    return created;
+  }
+
+  /** Upsert several system settings atomically. */
+  async upsertSystemSettings(inputs: SystemSettingInput[], modifiedBy: number): Promise<SystemConfiguration[]> {
+    return sequelize.transaction(async (transaction) => {
+      const saved: SystemConfiguration[] = [];
+      for (const input of inputs) {
+        saved.push(await this.upsertSystemSetting(input, modifiedBy, transaction));
+      }
+      return saved;
+    });
+  }
+
+  /** List a user's stored preference rows. */
+  async listUserPreferences(userId: number): Promise<UserPreference[]> {
+    return UserPreference.findAll({
+      where: { userId },
+      order: [['category', 'ASC'], ['preferenceKey', 'ASC']],
+    });
+  }
+
+  /** Upsert several preferences for one user atomically. */
+  async upsertUserPreferences(userId: number, inputs: UserPreferenceInput[]): Promise<UserPreference[]> {
+    return sequelize.transaction(async (transaction) => {
+      const saved: UserPreference[] = [];
+      for (const input of inputs) {
+        const preferenceKey = typeof input.preferenceKey === 'string' ? input.preferenceKey.trim() : '';
+        if (!preferenceKey) {
+          throw new Error('preferenceKey is required');
+        }
+        if (input.preferenceValue === undefined) {
+          throw new Error(`preferenceValue is required for ${preferenceKey}`);
+        }
+        saved.push(
+          await this.setUserPreference(
+            {
+              userId,
+              preferenceKey,
+              preferenceValue: input.preferenceValue,
+              category: normalizePreferenceCategory(input.category),
+              dataType: input.dataType,
+              description: input.description,
+            },
+            transaction
+          )
+        );
+      }
+      return saved;
+    });
+  }
+
+  /** List workflow configurations, optionally filtered by module, fund or active flag. */
+  async listWorkflowConfigurations(filters: { module?: string; fundId?: number; isActive?: boolean } = {}): Promise<WorkflowConfiguration[]> {
+    const where: Record<string, unknown> = {};
+    if (filters.module) where.module = filters.module;
+    if (filters.fundId !== undefined) where.fundId = filters.fundId;
+    if (filters.isActive !== undefined) where.isActive = filters.isActive;
+    return WorkflowConfiguration.findAll({ where, order: [['priority', 'ASC'], ['workflowName', 'ASC']] });
   }
 
   /**
@@ -668,3 +883,6 @@ export class ConfigurationService {
     return { transformed: true, data: transformedData };
   }
 }
+
+export const configurationService = new ConfigurationService();
+export default ConfigurationService;

@@ -1,5 +1,6 @@
 import { createSlice, createAsyncThunk, PayloadAction } from '@reduxjs/toolkit';
 import { authAPI } from '../../services/api';
+import { apiErrorMessage } from '../../utils/apiData';
 
 export interface User {
   id: number;
@@ -30,16 +31,30 @@ const initialState: AuthState = {
   error: null,
 };
 
+// "401 Invalid email or password": status plus the server's own message.
+const loginErrorMessage = (err: any): string => {
+  const message = apiErrorMessage(err, 'Login failed');
+  const status = err?.response?.status;
+  return status ? `${status} ${message}` : message;
+};
+
 // Async thunks
-export const login = createAsyncThunk(
-  'auth/login',
-  async (credentials: { email: string; password: string; mfaToken?: string; rememberMe?: boolean }) => {
-    const response = await authAPI.login(credentials);
-    localStorage.setItem('token', response.data.data.token);
-    localStorage.setItem('refreshToken', response.data.data.refreshToken);
-    return response.data.data;
+export const login = createAsyncThunk<
+  { user: User; token: string; refreshToken: string },
+  { email: string; password: string; mfaToken?: string; rememberMe?: boolean },
+  { rejectValue: string }
+>('auth/login', async (credentials, { rejectWithValue }) => {
+  try {
+    const { email, password, mfaToken } = credentials;
+    const response = await authAPI.login({ email, password, ...(mfaToken ? { mfaToken } : {}) });
+    const { user, token, refreshToken } = response.data.data;
+    localStorage.setItem('token', token);
+    localStorage.setItem('refreshToken', refreshToken);
+    return { user, token, refreshToken };
+  } catch (err) {
+    return rejectWithValue(loginErrorMessage(err));
   }
-);
+});
 
 export const register = createAsyncThunk(
   'auth/register',
@@ -141,7 +156,7 @@ const authSlice = createSlice({
       })
       .addCase(login.rejected, (state, action) => {
         state.isLoading = false;
-        state.error = action.error.message || 'Login failed';
+        state.error = action.payload || action.error.message || 'Login failed';
         state.isAuthenticated = false;
       })
       

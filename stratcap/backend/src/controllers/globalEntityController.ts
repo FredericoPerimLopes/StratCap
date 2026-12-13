@@ -1,8 +1,237 @@
 import { Request, Response } from 'express';
+import { Op } from 'sequelize';
 import GlobalEntity from '../models/GlobalEntity';
-import { Fund } from '../models';
+import { Fund, FundFamily, InvestorEntity, Commitment } from '../models';
+
+/**
+ * Parse a list of integer ids from a query value: "1,2,3", ["1","2"], or a single number.
+ * Never stringifies objects (which would produce "[object Object]").
+ */
+const parseIdList = (raw: unknown): number[] => {
+  const parts: string[] = [];
+  const collect = (value: unknown) => {
+    if (Array.isArray(value)) {
+      value.forEach(collect);
+    } else if (typeof value === 'string') {
+      parts.push(...value.split(','));
+    } else if (typeof value === 'number') {
+      parts.push(String(value));
+    }
+  };
+  collect(raw);
+  return Array.from(new Set(
+    parts
+      .map(p => p.trim())
+      .filter(p => /^\d+$/.test(p))
+      .map(p => Number(p))
+      .filter(n => Number.isSafeInteger(n) && n > 0)
+  ));
+};
+
+type DirectoryEntityType = 'person' | 'corporation' | 'partnership' | 'trust' | 'foundation' | 'government' | 'other';
+
+const INVESTOR_TYPE_MAP: Record<string, DirectoryEntityType> = {
+  individual: 'person',
+  institution: 'corporation',
+  fund: 'partnership',
+  trust: 'trust',
+  other: 'other',
+};
+
+interface DirectoryEntry {
+  id: string;
+  sourceType: 'fund_family' | 'fund' | 'investor' | 'global_entity';
+  sourceId: number;
+  name: string;
+  entityType: DirectoryEntityType;
+  primaryContact?: { email: string; phone: string };
+  address?: { street: string; city: string; state: string; postalCode: string; country: string };
+  relationshipSummary: {
+    totalCommitments: string;
+    totalContributions: string;
+    totalDistributions: string;
+    activeFunds: number;
+    lastActivity: string | null;
+  };
+  tags: string[];
+  isActive: boolean;
+}
 
 export class GlobalEntityController {
+  /**
+   * Entity directory (GET /api/global-entities/directory).
+   * Synthesizes entries from fund families, funds and investors, plus any standalone GlobalEntity records.
+   */
+  getEntityDirectory = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
+      const typeFilter = typeof req.query.entityType === 'string' ? req.query.entityType : undefined;
+      const sourceFilter = typeof req.query.sourceType === 'string' ? req.query.sourceType : undefined;
+
+      const [fundFamilies, funds, investors, commitments, globalEntities] = await Promise.all([
+        FundFamily.findAll({ order: [['name', 'ASC']] }),
+        Fund.findAll({ order: [['name', 'ASC']] }),
+        InvestorEntity.findAll({ order: [['name', 'ASC']] }),
+        Commitment.findAll({
+          attributes: ['id', 'fundId', 'investorEntityId', 'commitmentAmount', 'capitalCalled', 'capitalReturned', 'status', 'updatedAt'],
+        }),
+        GlobalEntity.findAll({ where: { isActive: true } }),
+      ]);
+
+      type Summary = { commitments: number; contributions: number; distributions: number; funds: Set<number>; lastActivity: Date | null };
+      const emptySummary = (): Summary => ({ commitments: 0, contributions: 0, distributions: 0, funds: new Set(), lastActivity: null });
+      const byFund = new Map<number, Summary>();
+      const byInvestor = new Map<number, Summary>();
+      const fundToFamily = new Map<number, number>();
+      funds.forEach(f => fundToFamily.set(f.id, f.fundFamilyId));
+      const byFamily = new Map<number, Summary>();
+
+      const add = (map: Map<number, Summary>, key: number | undefined, c: any) => {
+        if (key === undefined || key === null) return;
+        const summary = map.get(key) || emptySummary();
+        summary.commitments += parseFloat(c.commitmentAmount) || 0;
+        summary.contributions += parseFloat(c.capitalCalled) || 0;
+        summary.distributions += parseFloat(c.capitalReturned) || 0;
+        if (c.status === 'active') summary.funds.add(c.fundId);
+        const updated = c.updatedAt ? new Date(c.updatedAt) : null;
+        if (updated && (!summary.lastActivity || updated > summary.lastActivity)) summary.lastActivity = updated;
+        map.set(key, summary);
+      };
+
+      commitments.forEach(c => {
+        add(byFund, c.fundId, c);
+        add(byInvestor, c.investorEntityId, c);
+        add(byFamily, fundToFamily.get(c.fundId), c);
+      });
+
+      const toRelationshipSummary = (summary: Summary | undefined, fallbackActiveFunds = 0, fallbackDate?: Date) => ({
+        totalCommitments: (summary?.commitments || 0).toFixed(2),
+        totalContributions: (summary?.contributions || 0).toFixed(2),
+        totalDistributions: (summary?.distributions || 0).toFixed(2),
+        activeFunds: summary ? summary.funds.size : fallbackActiveFunds,
+        lastActivity: (summary?.lastActivity || fallbackDate || null)?.toISOString?.() ?? null,
+      });
+
+      // Tags from GlobalEntity records that reference a core record
+      const globalTags = new Map<string, string[]>();
+      const referenced = new Set<string>();
+      const sourceKeyFor: Record<string, string> = { fund: 'fund', investor: 'investor', fund_family: 'fund_family' };
+      globalEntities.forEach(g => {
+        const source = sourceKeyFor[g.entityType];
+        if (source) {
+          const key = `${source}-${g.entityId}`;
+          referenced.add(key);
+          globalTags.set(key, [...(globalTags.get(key) || []), ...((g.tags as string[]) || [])]);
+        }
+      });
+
+      const fundCountByFamily = new Map<number, number>();
+      funds.forEach(f => fundCountByFamily.set(f.fundFamilyId, (fundCountByFamily.get(f.fundFamilyId) || 0) + 1));
+
+      const entries: DirectoryEntry[] = [];
+
+      fundFamilies.forEach(ff => {
+        const key = `fund_family-${ff.id}`;
+        entries.push({
+          id: key,
+          sourceType: 'fund_family',
+          sourceId: ff.id,
+          name: ff.name,
+          entityType: 'corporation',
+          relationshipSummary: toRelationshipSummary(byFamily.get(ff.id), fundCountByFamily.get(ff.id) || 0, ff.updatedAt),
+          tags: Array.from(new Set(['fund family', ff.code, ...(globalTags.get(key) || [])].filter(Boolean) as string[])),
+          isActive: ff.status === 'active',
+        });
+      });
+
+      funds.forEach(f => {
+        const key = `fund-${f.id}`;
+        const summary = byFund.get(f.id);
+        entries.push({
+          id: key,
+          sourceType: 'fund',
+          sourceId: f.id,
+          name: f.name,
+          entityType: 'partnership',
+          relationshipSummary: { ...toRelationshipSummary(summary, 1, f.updatedAt), activeFunds: 1 },
+          tags: Array.from(new Set(['fund', f.type, f.code, f.vintage ? String(f.vintage) : '', ...(globalTags.get(key) || [])].filter(Boolean) as string[])),
+          isActive: f.status !== 'closed',
+        });
+      });
+
+      investors.forEach(inv => {
+        const key = `investor-${inv.id}`;
+        entries.push({
+          id: key,
+          sourceType: 'investor',
+          sourceId: inv.id,
+          name: inv.name,
+          entityType: INVESTOR_TYPE_MAP[inv.type] || 'other',
+          primaryContact: inv.primaryEmail || inv.primaryPhone
+            ? { email: inv.primaryEmail || '', phone: inv.primaryPhone || '' }
+            : undefined,
+          address: inv.address || inv.city || inv.country
+            ? {
+                street: inv.address || '',
+                city: inv.city || '',
+                state: inv.state || '',
+                postalCode: inv.postalCode || '',
+                country: inv.country || inv.domicile || '',
+              }
+            : undefined,
+          relationshipSummary: toRelationshipSummary(byInvestor.get(inv.id), 0, inv.updatedAt),
+          tags: Array.from(new Set(['investor', inv.entityType || '', inv.domicile || '', ...(globalTags.get(key) || [])].filter(Boolean) as string[])),
+          isActive: inv.kycStatus !== 'rejected',
+        });
+      });
+
+      // Standalone GlobalEntity records that don't map to a fund family, fund or investor
+      globalEntities.forEach(g => {
+        const source = sourceKeyFor[g.entityType];
+        if (source && referenced.has(`${source}-${g.entityId}`) &&
+            entries.some(e => e.id === `${source}-${g.entityId}`)) {
+          return;
+        }
+        entries.push({
+          id: `global_entity-${g.id}`,
+          sourceType: 'global_entity',
+          sourceId: g.id,
+          name: g.name,
+          entityType: 'other',
+          relationshipSummary: {
+            totalCommitments: '0.00',
+            totalContributions: '0.00',
+            totalDistributions: '0.00',
+            activeFunds: 0,
+            lastActivity: g.lastSyncAt ? new Date(g.lastSyncAt).toISOString() : null,
+          },
+          tags: Array.from(new Set([g.entityType, ...((g.tags as string[]) || [])].filter(Boolean))),
+          isActive: g.isActive,
+        });
+      });
+
+      const filtered = entries.filter(e =>
+        (!search || e.name.toLowerCase().includes(search) ||
+          e.primaryContact?.email?.toLowerCase().includes(search) ||
+          e.tags.some(t => t.toLowerCase().includes(search))) &&
+        (!typeFilter || typeFilter === 'all' || e.entityType === typeFilter) &&
+        (!sourceFilter || e.sourceType === sourceFilter)
+      );
+
+      res.json({
+        success: true,
+        data: filtered,
+        total: filtered.length,
+      });
+    } catch (error) {
+      console.error('Error getting entity directory:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get entity directory'
+      });
+    }
+  };
+
   /**
    * Get global metrics across all entities
    */
@@ -34,13 +263,13 @@ export class GlobalEntityController {
       const whereClause: any = {
         isActive: true,
         lastSyncAt: {
-          $gte: startDate
+          [Op.gte]: startDate
         }
       };
 
       if (entityTypes && typeof entityTypes === 'string') {
         const types = entityTypes.split(',');
-        whereClause.entityType = { $in: types };
+        whereClause.entityType = { [Op.in]: types.map(t => t.trim()).filter(Boolean) };
       }
 
       // Get all entities with metrics
@@ -179,14 +408,18 @@ export class GlobalEntityController {
       const { metric = 'performance', period = '1y', fundIds } = req.query;
 
       // Get fund entities
-      let fundFilter: any = {
+      const fundFilter: any = {
         entityType: 'fund',
         isActive: true
       };
 
-      if (fundIds && typeof fundIds === 'string') {
-        const ids = fundIds.split(',').map(id => parseInt(id));
-        fundFilter.entityId = { $in: ids };
+      if (fundIds !== undefined) {
+        const ids = parseIdList(fundIds);
+        if (ids.length === 0) {
+          res.status(400).json({ success: false, error: 'fundIds must be a comma-separated list of integer IDs' });
+          return;
+        }
+        fundFilter.entityId = { [Op.in]: ids };
       }
 
       const fundEntities = await GlobalEntity.findAll({
@@ -195,10 +428,23 @@ export class GlobalEntityController {
           {
             model: Fund,
             as: 'fund',
-            attributes: ['id', 'name', 'fundType', 'vintage', 'totalCommitments']
+            attributes: ['id', 'name', 'type', 'vintage', 'targetSize']
           }
         ]
       });
+
+      // Total commitments per fund (Fund has no totalCommitments column)
+      const fundIdList = fundEntities.map(e => e.entityId);
+      const commitmentTotals = new Map<number, number>();
+      if (fundIdList.length > 0) {
+        const commitments = await Commitment.findAll({
+          where: { fundId: { [Op.in]: fundIdList } },
+          attributes: ['fundId', 'commitmentAmount'],
+        });
+        commitments.forEach(c => {
+          commitmentTotals.set(c.fundId, (commitmentTotals.get(c.fundId) || 0) + (parseFloat(c.commitmentAmount) || 0));
+        });
+      }
 
       const analytics = {
         funds: [] as any[],
@@ -224,13 +470,14 @@ export class GlobalEntityController {
           id: entity.id,
           entityId: entity.entityId,
           name: entity.name,
-          fundType: (entity as any).fund?.fundType,
+          fundType: (entity as any).fund?.type,
           vintage: (entity as any).fund?.vintage,
-          totalCommitments: (entity as any).fund?.totalCommitments,
-          metrics: entity.metrics,
+          targetSize: (entity as any).fund?.targetSize,
+          totalCommitments: commitmentTotals.get(entity.entityId) || 0,
+          metrics: { ...(entity.metrics || {}) },
           performanceData: entity.performanceData,
           riskProfile: entity.riskProfile,
-          relationships: entity.relationships.length
+          relationships: (entity.relationships || []).length
         };
 
         // Calculate primary metric value
@@ -429,11 +676,18 @@ export class GlobalEntityController {
         return;
       }
 
-      const ids = (entityIds as string).split(',').map(id => parseInt(id));
+      const ids = parseIdList(entityIds);
+      if (ids.length === 0) {
+        res.status(400).json({
+          success: false,
+          error: 'entityIds must be a comma-separated list of integer IDs'
+        });
+        return;
+      }
       
       const entities = await GlobalEntity.findAll({
         where: {
-          id: { $in: ids },
+          id: { [Op.in]: ids },
           isActive: true
         }
       });
@@ -455,14 +709,14 @@ export class GlobalEntityController {
       entities.forEach(entity => {
         // Get the specific metric value
         let metricValue = 0;
-        const latestPerformance = entity.performanceData
+        const latestPerformance = (entity.performanceData || [])
           .filter(p => p.metric === metric)
           .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())[0];
 
         if (latestPerformance) {
           metricValue = latestPerformance.value;
         } else {
-          metricValue = entity.metrics[metric as string] || 0;
+          metricValue = (entity.metrics || {})[metric as string] || 0;
         }
 
         const entityData = {

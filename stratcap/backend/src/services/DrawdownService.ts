@@ -7,6 +7,7 @@ import { Decimal } from 'decimal.js';
 import { CreditFacilityService } from './CreditFacilityService';
 import NotificationService from './NotificationService';
 import ApprovalWorkflowService from './ApprovalWorkflowService';
+import { GeneralLedgerService } from './GeneralLedgerService';
 
 export interface DrawdownRequest {
   facilityId: string;
@@ -59,6 +60,8 @@ export class DrawdownService {
   private creditFacilityService: CreditFacilityService;
   private notificationService: NotificationService;
   private approvalWorkflowService: ApprovalWorkflowService;
+
+  private generalLedgerService = new GeneralLedgerService();
 
   constructor() {
     this.creditFacilityService = new CreditFacilityService();
@@ -298,8 +301,30 @@ export class DrawdownService {
       interestStartDate: fundingDate,
     }, { transaction });
 
-    // Send notifications
     const facility = await this.creditFacilityService.getFacilityById(drawdown.facilityId);
+
+    // Post the borrowing to the GL: Dr Cash / Cr Credit Facility Payable. Runs in a savepoint of
+    // the caller's transaction and never fails the funding.
+    const fundId = Number(facility.fundId);
+    if (Number.isInteger(fundId) && fundId > 0 && new Decimal(fundedAmount).gt(0)) {
+      const entry = await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'credit_drawdown',
+        fundId,
+        amount: fundedAmount,
+        entryDate: fundingDate,
+        reference: funding.fundingReference || `DD-${drawdown.id}`,
+        description: `Credit facility drawdown funded (${facility.facilityName})`,
+        userId: Number(funding.fundedBy) || undefined,
+        sourceId: drawdown.id,
+      }, transaction);
+      if (entry) {
+        await drawdown.update({
+          metadata: { ...(drawdown.metadata || {}), journalEntryId: entry.id },
+        }, { transaction });
+      }
+    }
+
+    // Send notifications
     await this.notificationService.sendNotification({
       type: 'drawdown_funded',
       title: 'Drawdown Funded',

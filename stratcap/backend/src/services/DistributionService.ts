@@ -6,6 +6,11 @@ import Fund from '../models/Fund';
 import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
+import { toDecimalRate } from './PreferredReturnService';
+import { GeneralLedgerService } from './GeneralLedgerService';
+import { safeRecordCashTransaction } from './CashTransactionRecorder';
+import { AppError } from '../middleware/errorHandler';
+import logger from '../utils/logger';
 
 export interface DistributionRequest {
   fundId: number;
@@ -25,6 +30,10 @@ export interface DistributionRequest {
   includeClasses?: number[];
   excludeInvestors?: number[];
   createdBy: number;
+  /** Recallable distributions restore LP unfunded commitment when paid. */
+  isRecallable?: boolean;
+  /** Recallable portion; defaults to the return-of-capital amount when isRecallable is set. */
+  recallableAmount?: string;
 }
 
 export interface WaterfallCalculation {
@@ -33,8 +42,11 @@ export interface WaterfallCalculation {
   tier: number;
   returnOfCapital: string;
   preferredReturn: string;
+  capitalGains: string;
   catchUp: string;
+  /** LP allocations never carry GP carried interest; always '0' for LPs */
   carriedInterest: string;
+  /** returnOfCapital + preferredReturn + capitalGains */
   totalDistribution: string;
   calculation: Record<string, any>;
 }
@@ -52,9 +64,34 @@ export interface DistributionResult {
 
 class DistributionService {
   private notificationService: NotificationService;
+  private generalLedgerService: GeneralLedgerService;
 
   constructor() {
     this.notificationService = new NotificationService();
+    this.generalLedgerService = new GeneralLedgerService();
+  }
+
+  /**
+   * Resolve the recallable amount for a distribution request (Decimal, >= 0, capped at the total).
+   */
+  private resolveRecallableAmount(request: DistributionRequest): Decimal {
+    if (!request.isRecallable) return new Decimal(0);
+    let recallable: Decimal;
+    try {
+      recallable = request.recallableAmount !== undefined && request.recallableAmount !== null && request.recallableAmount !== ''
+        ? new Decimal(request.recallableAmount)
+        : new Decimal(request.distributionBreakdown.returnOfCapital || 0);
+    } catch {
+      throw new AppError('recallableAmount must be a number', 400);
+    }
+    if (!recallable.isFinite() || recallable.lt(0)) {
+      throw new AppError('recallableAmount must be zero or positive', 400);
+    }
+    const total = new Decimal(request.totalDistributionAmount || 0);
+    if (recallable.gt(total)) {
+      throw new AppError('recallableAmount cannot exceed the total distribution amount', 400);
+    }
+    return recallable;
   }
 
   /**
@@ -64,8 +101,31 @@ class DistributionService {
     // Validate fund exists and is active
     const fund = await Fund.findByPk(request.fundId);
     if (!fund) {
-      throw new Error('Fund not found');
+      throw new AppError('Fund not found', 404);
     }
+
+    // Get eligible commitments
+    const commitments = await this.getEligibleCommitments(
+      request.fundId,
+      request.includeClasses,
+      request.excludeInvestors
+    );
+
+    if (commitments.length === 0) {
+      throw new AppError('No eligible commitments found for this distribution', 400);
+    }
+
+    // Return of capital is split pro rata on called capital; any excess would have no LP to land on.
+    const returnOfCapital = new Decimal(request.distributionBreakdown.returnOfCapital || 0);
+    const totalCalledCapital = commitments.reduce(
+      (sum, commitment) => sum.add(new Decimal(commitment.capitalCalled || 0)),
+      new Decimal(0)
+    );
+    if (returnOfCapital.gt(totalCalledCapital)) {
+      throw new AppError('Return of capital exceeds total called capital for this fund', 400);
+    }
+
+    const recallableAmount = this.resolveRecallableAmount(request);
 
     // Create the capital activity
     const capitalActivity = await CapitalActivity.create({
@@ -83,32 +143,37 @@ class DistributionService {
       },
       metadata: {
         createdBy: request.createdBy,
+        isRecallable: Boolean(request.isRecallable) && recallableAmount.gt(0),
+        recallableAmount: recallableAmount.toString(),
       },
     });
-
-    // Get eligible commitments
-    const commitments = await this.getEligibleCommitments(
-      request.fundId,
-      request.includeClasses,
-      request.excludeInvestors
-    );
-
-    if (commitments.length === 0) {
-      throw new Error('No eligible commitments found for this distribution');
-    }
 
     // Calculate waterfall distributions
     const waterfallResult = await this.calculateWaterfallDistributions(
       commitments,
       request.distributionBreakdown,
-      fund
+      fund,
+      new Date(request.eventDate)
     );
+
+    // GP carried interest is recorded on the activity, not paid out pro-rata to LPs
+    const gpCarriedInterest = new Decimal(request.distributionBreakdown.carriedInterest || 0);
+    await capitalActivity.update({
+      calculations: {
+        ...(capitalActivity.calculations || {}),
+        gpCarriedInterest: gpCarriedInterest.toString(),
+        lpTotalDistribution: waterfallResult
+          .reduce((sum, c) => sum.add(new Decimal(c.totalDistribution)), new Decimal(0))
+          .toString(),
+      },
+    });
 
     // Create distribution allocations
     const allocations = await this.createDistributionAllocations(
       capitalActivity,
       waterfallResult,
-      request.distributionBreakdown
+      request.distributionBreakdown,
+      recallableAmount
     );
 
     const totalDistributed = allocations.reduce(
@@ -169,30 +234,34 @@ class DistributionService {
   private async calculateWaterfallDistributions(
     commitments: Commitment[],
     distributionBreakdown: DistributionRequest['distributionBreakdown'],
-    fund: Fund
+    fund: Fund,
+    asOfDate: Date = new Date()
   ): Promise<WaterfallCalculation[]> {
     const calculations: WaterfallCalculation[] = [];
     
-    // Total amounts to distribute
-    const totalReturnOfCapital = new Decimal(distributionBreakdown.returnOfCapital);
-    const totalGain = new Decimal(distributionBreakdown.gain);
-    const totalCarriedInterest = new Decimal(distributionBreakdown.carriedInterest);
+    // Total LP amounts to distribute (GP carried interest is NOT part of the LP pool)
+    const totalReturnOfCapital = new Decimal(distributionBreakdown.returnOfCapital || 0);
+    const totalGain = new Decimal(distributionBreakdown.gain || 0);
 
     // Calculate total capital called and commitment amounts
     const totalCapitalCalled = commitments.reduce(
-      (sum, commitment) => sum.add(new Decimal(commitment.capitalCalled)),
+      (sum, commitment) => sum.add(new Decimal(commitment.capitalCalled || 0)),
       new Decimal(0)
     );
 
     const totalCommitments = commitments.reduce(
-      (sum, commitment) => sum.add(new Decimal(commitment.commitmentAmount)),
+      (sum, commitment) => sum.add(new Decimal(commitment.commitmentAmount || 0)),
       new Decimal(0)
     );
 
+    const preferredReturnRate = toDecimalRate(fund.preferredReturnRate);
+    const carriedInterestRate = toDecimalRate(fund.carriedInterestRate || 0);
+    const asOf = isNaN(asOfDate.getTime()) ? new Date() : asOfDate;
+
     // Calculate distributions for each commitment
     for (const commitment of commitments) {
-      const capitalCalled = new Decimal(commitment.capitalCalled);
-      const commitmentAmount = new Decimal(commitment.commitmentAmount);
+      const capitalCalled = new Decimal(commitment.capitalCalled || 0);
+      const commitmentAmount = new Decimal(commitment.commitmentAmount || 0);
       
       // Pro-rata share based on capital called
       const capitalCalledShare = totalCapitalCalled.isZero() 
@@ -207,34 +276,22 @@ class DistributionService {
       // Calculate return of capital (based on capital called)
       const returnOfCapital = totalReturnOfCapital.mul(capitalCalledShare);
 
-      // Calculate preferred return (simplified - using preferred return rate)
-      const preferredReturnRate = new Decimal(fund.preferredReturnRate);
-      const preferredReturn = capitalCalled.mul(preferredReturnRate);
+      // LP share of the gain pool
+      const gainShare = totalGain.greaterThan(0) ? totalGain.mul(commitmentShare) : new Decimal(0);
 
-      // Calculate gain distribution (after preferred return)
-      let gainDistribution = new Decimal(0);
+      // Accrued preferred return (simple interest since commitment date), paid first out of the gain share
+      const commitmentDate = commitment.commitmentDate ? new Date(commitment.commitmentDate as any) : null;
+      const days = commitmentDate && !isNaN(commitmentDate.getTime())
+        ? Math.max(0, Math.floor((asOf.getTime() - commitmentDate.getTime()) / (1000 * 60 * 60 * 24)))
+        : 0;
+      const accruedPreferred = capitalCalled.mul(preferredReturnRate).mul(days).div(365);
+      const preferredReturn = Decimal.min(gainShare, accruedPreferred);
+      const capitalGains = gainShare.sub(preferredReturn);
+
       const catchUp = new Decimal(0);
-      const carriedInterestRate = new Decimal(fund.carriedInterestRate || 0);
 
-      if (totalGain.greaterThan(0)) {
-        // First, satisfy remaining preferred return (calculated but not used in this simplified version)
-        // const _remainingPreferredReturn = Decimal.max(
-        //   preferredReturn.sub(returnOfCapital),
-        //   new Decimal(0)
-        // );
-
-        // Then distribute catch-up to GP (if applicable)
-        
-        // Distribute remaining gain pro-rata
-        gainDistribution = totalGain.mul(commitmentShare);
-      }
-
-      // Calculate carried interest allocation
-      const carriedInterestAllocation = totalCarriedInterest.mul(commitmentShare);
-
-      const totalDistribution = returnOfCapital
-        .add(gainDistribution)
-        .add(carriedInterestAllocation);
+      // LP total = return of capital + preferred return + capital gains (no GP carry)
+      const totalDistribution = returnOfCapital.add(preferredReturn).add(capitalGains);
 
       calculations.push({
         investorId: commitment.investorEntityId,
@@ -242,13 +299,16 @@ class DistributionService {
         tier: 1, // Simplified - single tier
         returnOfCapital: returnOfCapital.toString(),
         preferredReturn: preferredReturn.toString(),
+        capitalGains: capitalGains.toString(),
         catchUp: catchUp.toString(),
-        carriedInterest: carriedInterestAllocation.toString(),
+        carriedInterest: '0',
         totalDistribution: totalDistribution.toString(),
         calculation: {
           capitalCalled: capitalCalled.toString(),
           capitalCalledShare: capitalCalledShare.toString(),
           commitmentShare: commitmentShare.toString(),
+          daysSinceCommitment: days,
+          accruedPreferredReturn: accruedPreferred.toString(),
           preferredReturnRate: preferredReturnRate.toString(),
           carriedInterestRate: carriedInterestRate.toString(),
         },
@@ -264,9 +324,19 @@ class DistributionService {
   private async createDistributionAllocations(
     capitalActivity: CapitalActivity,
     waterfallCalculations: WaterfallCalculation[],
-    distributionBreakdown: DistributionRequest['distributionBreakdown']
+    distributionBreakdown: DistributionRequest['distributionBreakdown'],
+    recallableAmount: Decimal = new Decimal(0)
   ): Promise<DistributionAllocation[]> {
     const allocations: DistributionAllocation[] = [];
+
+    // Recallable capital is spread by each LP's share of return of capital
+    // (or of the total LP distribution when there is no return of capital).
+    const totalLpReturnOfCapital = waterfallCalculations.reduce(
+      (sum, c) => sum.add(new Decimal(c.returnOfCapital)), new Decimal(0)
+    );
+    const totalLpDistribution = waterfallCalculations.reduce(
+      (sum, c) => sum.add(new Decimal(c.totalDistribution)), new Decimal(0)
+    );
 
     const totalDistributionAmount = new Decimal(capitalActivity.totalAmount);
     const totalFees = new Decimal(distributionBreakdown.managementFees)
@@ -279,8 +349,10 @@ class DistributionService {
 
       const totalDistribution = new Decimal(calculation.totalDistribution);
       const returnOfCapital = new Decimal(calculation.returnOfCapital);
+      // gain = preferred return + capital gains
       const gain = totalDistribution.sub(returnOfCapital);
-      const carriedInterest = new Decimal(calculation.carriedInterest);
+      // LPs never receive GP carried interest
+      const carriedInterest = new Decimal(0);
 
       // Pro-rata allocation of fees and expenses
       const distributionShare = totalDistributionAmount.isZero() 
@@ -290,6 +362,16 @@ class DistributionService {
       const managementFees = totalFees.mul(distributionShare);
       const expenses = totalExpenses.mul(distributionShare);
       const netDistribution = totalDistribution.sub(managementFees).sub(expenses);
+
+      let recallableShare = new Decimal(0);
+      if (recallableAmount.gt(0)) {
+        recallableShare = totalLpReturnOfCapital.gt(0)
+          ? recallableAmount.mul(returnOfCapital).div(totalLpReturnOfCapital)
+          : totalLpDistribution.gt(0)
+            ? recallableAmount.mul(totalDistribution).div(totalLpDistribution)
+            : new Decimal(0);
+        recallableShare = Decimal.min(recallableShare, totalDistribution).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      }
 
       const allocation = await DistributionAllocation.create({
         capitalActivityId: capitalActivity.id,
@@ -309,7 +391,12 @@ class DistributionService {
         distributionDate: capitalActivity.eventDate,
         status: 'pending',
         waterfallTier: calculation.tier,
-        waterfallCalculations: calculation.calculation,
+        waterfallCalculations: {
+          ...calculation.calculation,
+          preferredReturn: calculation.preferredReturn,
+          capitalGains: calculation.capitalGains,
+          recallableAmount: recallableShare.toString(),
+        },
       });
 
       allocations.push(allocation);
@@ -324,11 +411,11 @@ class DistributionService {
   async approveDistribution(capitalActivityId: number, approvedBy: number): Promise<void> {
     const capitalActivity = await CapitalActivity.findByPk(capitalActivityId);
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     if (capitalActivity.status !== 'draft') {
-      throw new Error('Distribution must be in draft status to approve');
+      throw new AppError('Distribution must be in draft status to approve', 400);
     }
 
     // Update capital activity status
@@ -349,14 +436,21 @@ class DistributionService {
       ],
     });
 
+    // Approval stands on its own: a missing template or a failed send is logged, not fatal.
+    const canNotify = await this.notificationService.hasActiveTemplate('distribution');
+    if (!canNotify) {
+      logger.warn(`No active distribution notification template; approving distribution ${capitalActivityId} without sending notifications`);
+    }
+
     for (const allocation of allocations) {
       await allocation.update({ status: 'approved' });
-      
-      // Send notification
-      await this.notificationService.sendDistributionNotification(
-        allocation,
-        capitalActivity
-      );
+
+      if (!canNotify) continue;
+      try {
+        await this.notificationService.sendDistributionNotification(allocation, capitalActivity);
+      } catch (error) {
+        logger.warn(`Distribution ${capitalActivityId}: notification for allocation ${allocation.id} failed: ${error instanceof Error ? error.message : error}`);
+      }
     }
   }
 
@@ -367,6 +461,11 @@ class DistributionService {
     capitalActivityId: number,
     paymentDate: Date
   ): Promise<void> {
+    const capitalActivity = await CapitalActivity.findByPk(capitalActivityId);
+    if (!capitalActivity) {
+      throw new AppError('Capital activity not found', 404);
+    }
+
     const allocations = await DistributionAllocation.findAll({
       where: { 
         capitalActivityId,
@@ -374,23 +473,91 @@ class DistributionService {
       },
     });
 
+    const isRecallable = Boolean(capitalActivity.metadata?.isRecallable);
+    let totalPaid = new Decimal(0);
+    let totalRecalled = new Decimal(0);
+
     for (const allocation of allocations) {
       await allocation.update({
         status: 'paid',
         paymentDate,
       });
+      totalPaid = totalPaid.add(new Decimal(allocation.totalDistribution || 0));
+
+      // Investor ledger row for the distribution paid on this allocation.
+      await safeRecordCashTransaction({
+        fundId: capitalActivity.fundId,
+        commitmentId: allocation.commitmentId,
+        capitalActivityId: capitalActivity.id,
+        transactionType: 'distribution',
+        amount: allocation.totalDistribution || 0,
+        transactionDate: paymentDate,
+        effectiveDate: paymentDate,
+        description: `Distribution ${capitalActivity.eventNumber} paid`,
+        transactionCode: `DIST-${capitalActivity.id}-A${allocation.id}`,
+        batchId: capitalActivity.eventNumber,
+        referenceNumber: capitalActivity.eventNumber,
+        metadata: {
+          allocationId: allocation.id,
+          investorEntityId: allocation.investorEntityId,
+          returnOfCapital: allocation.returnOfCapital,
+          gain: allocation.gain,
+          netDistribution: allocation.netDistribution,
+        },
+      });
 
       // Update commitment balances
       const commitment = await Commitment.findByPk(allocation.commitmentId);
       if (commitment) {
-        const currentCapitalReturned = new Decimal(commitment.capitalReturned);
-        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital));
-        
-        await commitment.update({
+        const currentCapitalReturned = new Decimal(commitment.capitalReturned || 0);
+        const newCapitalReturned = currentCapitalReturned.add(new Decimal(allocation.returnOfCapital || 0));
+        const updates: Record<string, any> = {
           capitalReturned: newCapitalReturned.toString(),
           lastUpdated: new Date(),
-        });
+        };
+
+        // Recallable distributions restore unfunded commitment, never above the commitment amount.
+        const recallableShare = new Decimal(allocation.waterfallCalculations?.recallableAmount || 0);
+        if (isRecallable && recallableShare.gt(0)) {
+          const commitmentAmount = new Decimal(commitment.commitmentAmount || 0);
+          const currentUnfunded = new Decimal(commitment.unfundedCommitment || 0);
+          const restoredUnfunded = Decimal.min(commitmentAmount, currentUnfunded.add(recallableShare));
+          const restored = Decimal.max(restoredUnfunded.sub(currentUnfunded), 0);
+          updates.unfundedCommitment = restoredUnfunded.toString();
+          updates.metadata = {
+            ...(commitment.metadata || {}),
+            recallableCapitalRestored: new Decimal(commitment.metadata?.recallableCapitalRestored || 0)
+              .add(restored).toString(),
+          };
+          totalRecalled = totalRecalled.add(restored);
+        }
+
+        await commitment.update(updates);
       }
+    }
+
+    if (isRecallable) {
+      await capitalActivity.update({
+        metadata: {
+          ...(capitalActivity.metadata || {}),
+          recallableCapitalRestored: totalRecalled.toString(),
+        },
+      });
+    }
+
+    // Post the cash distribution: Dr Partners Capital - Distributions / Cr Cash. Best effort.
+    if (totalPaid.gt(0)) {
+      await this.generalLedgerService.safePostOperationalEvent({
+        eventType: 'distribution',
+        fundId: capitalActivity.fundId,
+        amount: totalPaid.toString(),
+        entryDate: paymentDate,
+        reference: capitalActivity.eventNumber,
+        description: `Distribution ${capitalActivity.eventNumber} paid`,
+        userId: capitalActivity.approvedBy,
+        sourceId: capitalActivity.id,
+        breakdown: { recallableCapitalRestored: totalRecalled.toString() },
+      });
     }
 
     // Update capital activity status
@@ -417,7 +584,7 @@ class DistributionService {
     });
 
     if (!capitalActivity) {
-      throw new Error('Capital activity not found');
+      throw new AppError('Capital activity not found', 404);
     }
 
     const allocations = await DistributionAllocation.findAll({

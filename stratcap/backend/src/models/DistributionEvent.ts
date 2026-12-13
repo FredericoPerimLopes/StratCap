@@ -158,7 +158,7 @@ DistributionEvent.init(
       },
     },
     percentageOfTotal: {
-      type: DataTypes.DECIMAL(8, 6),
+      type: DataTypes.DECIMAL(10, 6),
       allowNull: false,
       get() {
         const value = this.getDataValue('percentageOfTotal');
@@ -178,7 +178,7 @@ DistributionEvent.init(
       allowNull: false,
     },
     allocationPercentage: {
-      type: DataTypes.DECIMAL(8, 6),
+      type: DataTypes.DECIMAL(10, 6),
       allowNull: false,
       get() {
         const value = this.getDataValue('allocationPercentage');

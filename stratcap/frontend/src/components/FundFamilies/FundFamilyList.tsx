@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -6,7 +6,6 @@ import {
   IconButton,
   Chip,
   Typography,
-  Card,
   Button,
   Stack
 } from '@mui/material';
@@ -14,17 +13,15 @@ import {
   Edit as EditIcon,
   Visibility as ViewIcon,
   Delete as DeleteIcon,
-  Add as AddIcon,
-  TrendingUp as TrendingUpIcon,
-  Business as BusinessIcon,
-  People as PeopleIcon,
-  AccountBalance as AccountBalanceIcon
+  Add as AddIcon
 } from '@mui/icons-material';
 
 import { AppDispatch, RootState } from '../../store';
 import { fetchFundFamilies, deleteFundFamily, FundFamily } from '../../store/slices/fundFamilySlice';
 import { ListTemplate, TableColumn, ActionButton } from '../common/PageTemplate/ListTemplate';
-import { DashboardTemplate } from '../common/PageTemplate/DashboardTemplate';
+import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
+import { commitmentAPI, fundAPI } from '../../services/api';
+import { asList, toNumber } from '../../utils/apiData';
 
 
 const FundFamilyList: React.FC = () => {
@@ -36,38 +33,87 @@ const FundFamilyList: React.FC = () => {
     dispatch(fetchFundFamilies());
   }, [dispatch]);
 
-  // Calculate metrics
-  const metrics = [
+  // Live funds and commitments drive the per-family and portfolio metrics.
+  const [funds, setFunds] = useState<any[]>([]);
+  const [commitments, setCommitments] = useState<any[]>([]);
+  const [metricsLoading, setMetricsLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      fundAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
+      commitmentAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
+    ]).then(([f, c]) => {
+      if (cancelled) return;
+      setFunds(f);
+      setCommitments(c);
+      setMetricsLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const rows: FundFamily[] = useMemo(() => {
+    return fundFamilies.map((family) => {
+      const familyFunds = funds.length
+        ? funds.filter((f) => Number(f.fundFamilyId) === Number(family.id))
+        : family.funds || [];
+      const fundIds = new Set(familyFunds.map((f: any) => Number(f.id)));
+      const familyCommitments = commitments.filter(
+        (c) => fundIds.has(Number(c.fundId)) && c.status !== 'terminated'
+      );
+      return {
+        ...family,
+        fundCount: familyFunds.length,
+        totalAUM: familyFunds.reduce((sum: number, f: any) => sum + toNumber(f.targetSize), 0),
+        investorCount: new Set(familyCommitments.map((c) => c.investorEntityId)).size,
+      };
+    });
+  }, [fundFamilies, funds, commitments]);
+
+  const totalTarget = rows.reduce((sum, r) => sum + (r.totalAUM || 0), 0);
+  const totalFunds = rows.reduce((sum, r) => sum + (r.fundCount || 0), 0);
+  const totalInvestors = new Set(commitments.filter((c) => c.status !== 'terminated').map((c) => c.investorEntityId)).size;
+  const totalCommitted = commitments
+    .filter((c) => c.status !== 'terminated')
+    .reduce((sum, c) => sum + toNumber(c.commitmentAmount), 0);
+
+  const metrics: MetricCard[] = [
     {
-      title: 'Total AUM',
-      value: '$1.25B',
-      trend: { direction: 'up', percentage: 12.5 },
-      icon: <AccountBalanceIcon />,
-      color: 'primary'
+      title: 'Total Target Size',
+      value: formatCompactCurrency(totalTarget),
+      subtitle: 'Sum of fund target sizes',
+      loading: metricsLoading,
     },
     {
       title: 'Total Funds',
-      value: '28',
-      subtitle: 'Across all families',
-      icon: <BusinessIcon />,
-      color: 'secondary'
+      value: totalFunds.toLocaleString(),
+      subtitle: `Across ${rows.length} famil${rows.length === 1 ? 'y' : 'ies'}`,
+      loading: metricsLoading,
     },
     {
-      title: 'Active Investors',
-      value: '1,247',
-      subtitle: 'LP relationships',
-      icon: <PeopleIcon />,
-      color: 'info'
+      title: 'Investors',
+      value: totalInvestors.toLocaleString(),
+      subtitle: 'With a live commitment',
+      loading: metricsLoading,
     },
     {
-      title: 'Avg Performance',
-      value: '14.2%',
-      subtitle: 'Weighted IRR',
-      trend: { direction: 'up', percentage: 2.3 },
-      icon: <TrendingUpIcon />,
-      color: 'success'
-    }
+      title: 'Total Commitments',
+      value: formatCompactCurrency(totalCommitted),
+      subtitle: 'Committed capital',
+      loading: metricsLoading,
+    },
   ];
+
+  function formatCompactCurrency(amount: number) {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      notation: 'compact',
+      maximumFractionDigits: 1,
+    }).format(amount);
+  }
 
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('en-US', {
@@ -91,8 +137,8 @@ const FundFamilyList: React.FC = () => {
   const handleDelete = async (id: number) => {
     try {
       await dispatch(deleteFundFamily(id)).unwrap();
-    } catch (error) {
-      console.error('Failed to delete fund family:', error);
+    } catch (error: any) {
+      window.alert(error?.message || 'Failed to delete fund family');
     }
   };
 
@@ -134,7 +180,7 @@ const FundFamilyList: React.FC = () => {
     },
     {
       id: 'totalAUM',
-      label: 'Total AUM',
+      label: 'Target Size',
       align: 'right',
       sortable: true,
       format: (value) => (
@@ -165,21 +211,6 @@ const FundFamilyList: React.FC = () => {
       format: (value) => (
         <Typography variant="body2" color="text.primary">
           {value?.toLocaleString() || 0}
-        </Typography>
-      )
-    },
-    {
-      id: 'averageIRR',
-      label: 'Avg IRR',
-      align: 'right',
-      sortable: true,
-      format: (value) => (
-        <Typography 
-          variant="body2" 
-          fontWeight={600}
-          color={value && value > 0 ? 'success.main' : 'text.primary'}
-        >
-          {value ? `${value.toFixed(1)}%` : '-'}
         </Typography>
       )
     },
@@ -263,27 +294,12 @@ const FundFamilyList: React.FC = () => {
       }
     >
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-        {/* Performance Charts */}
-        <Card sx={{ p: 3 }}>
-          <Typography variant="h6" gutterBottom>
-            Portfolio Performance Overview
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Fund family distribution and performance trends will be displayed here.
-          </Typography>
-          <Box sx={{ height: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', bgcolor: 'grey.50', borderRadius: 1, mt: 2 }}>
-            <Typography variant="body2" color="text.secondary">
-              Charts Component Placeholder
-            </Typography>
-          </Box>
-        </Card>
-
         {/* Fund Families Table */}
         <Box>
           <ListTemplate
             title="Fund Families"
-            subtitle={`${fundFamilies.length} fund families in your portfolio`}
-            data={fundFamilies}
+            subtitle={`${rows.length} fund ${rows.length === 1 ? 'family' : 'families'} in your portfolio`}
+            data={rows}
             columns={columns}
             actions={actions}
             loading={isLoading}

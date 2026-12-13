@@ -1,7 +1,31 @@
 import { Request, Response, NextFunction } from 'express';
-import authService from '../services/authService';
+import authService, { toPublicUser } from '../services/authService';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+
+const ACCESS_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days
+const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+/**
+ * Options shared by the HttpOnly `jwt` and `refreshToken` cookies. Production uses
+ * SameSite=strict over HTTPS; elsewhere SameSite=lax so a frontend served from another
+ * localhost port still sends the cookie. Bearer-header auth (middleware/auth.ts) is unaffected.
+ */
+const authCookieBase = () => {
+  const production = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: true,
+    secure: production,
+    sameSite: (production ? 'strict' : 'lax') as 'strict' | 'lax',
+    path: '/',
+  };
+};
+
+const setAuthCookies = (res: Response, token: string, refreshToken: string): void => {
+  const base = authCookieBase();
+  res.cookie('jwt', token, { ...base, maxAge: ACCESS_COOKIE_MAX_AGE });
+  res.cookie('refreshToken', refreshToken, { ...base, maxAge: REFRESH_COOKIE_MAX_AGE });
+};
 
 export class AuthController {
   async register(req: Request, res: Response, next: NextFunction): Promise<void> {
@@ -21,66 +45,14 @@ export class AuthController {
     try {
       const { email, password, mfaToken } = req.body;
       
-      // TESTING BYPASS: Allow any credentials during testing
-      if (process.env.NODE_ENV !== 'production' || process.env.TESTING_MODE === 'true') {
-        // Create mock response for testing
-        const mockResult = {
-          user: {
-            id: 1,
-            email: email,
-            firstName: 'Test',
-            lastName: 'User',
-            role: 'admin',
-            isActive: true,
-            mfaEnabled: false,
-            lastLogin: new Date().toISOString(),
-          },
-          token: 'mock-jwt-token-for-testing',
-          refreshToken: 'mock-refresh-token-for-testing'
-        };
-
-        // Set cookies
-        const cookieOptions = {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'strict' as const,
-          maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-        };
-
-        res.cookie('jwt', mockResult.token, cookieOptions);
-        res.cookie('refreshToken', mockResult.refreshToken, {
-          ...cookieOptions,
-          maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-        });
-
-        res.status(200).json({
-          success: true,
-          data: mockResult,
-        });
-        return;
-      }
-
-      // Normal authentication flow for production
       const result = await authService.login(email, password, mfaToken);
 
-      // Set cookies
-      const cookieOptions = {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict' as const,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      };
-
-      res.cookie('jwt', result.token, cookieOptions);
-      res.cookie('refreshToken', result.refreshToken, {
-        ...cookieOptions,
-        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-      });
+      setAuthCookies(res, result.token, result.refreshToken);
 
       res.status(200).json({
         success: true,
         data: {
-          user: result.user,
+          user: toPublicUser(result.user),
           token: result.token,
           refreshToken: result.refreshToken,
         },
@@ -92,8 +64,9 @@ export class AuthController {
 
   async logout(_req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      res.clearCookie('jwt');
-      res.clearCookie('refreshToken');
+      // Clearing must use the same attributes the cookies were set with.
+      res.clearCookie('jwt', authCookieBase());
+      res.clearCookie('refreshToken', authCookieBase());
 
       res.status(200).json({
         success: true,
@@ -106,32 +79,21 @@ export class AuthController {
 
   async refreshToken(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
-      const { refreshToken } = req.body;
-      
+      // The refresh token comes from the body, or from the HttpOnly cookie for browser clients.
+      const refreshToken = req.body?.refreshToken || req.cookies?.refreshToken;
+
       if (!refreshToken) {
         throw new AppError('Refresh token required', 400);
       }
 
       const result = await authService.refreshToken(refreshToken);
 
-      // Set new cookies
-      const cookieOptions = {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict' as const,
-        maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-      };
-
-      res.cookie('jwt', result.token, cookieOptions);
-      res.cookie('refreshToken', result.refreshToken, {
-        ...cookieOptions,
-        maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
-      });
+      setAuthCookies(res, result.token, result.refreshToken);
 
       res.status(200).json({
         success: true,
         data: {
-          user: result.user,
+          user: toPublicUser(result.user),
           token: result.token,
           refreshToken: result.refreshToken,
         },
@@ -149,7 +111,7 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        data: req.user,
+        data: toPublicUser(req.user),
       });
     } catch (error) {
       next(error);
@@ -171,7 +133,7 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        data: req.user,
+        data: toPublicUser(req.user),
       });
     } catch (error) {
       next(error);
@@ -241,7 +203,8 @@ export class AuthController {
         throw new AppError('User not authenticated', 401);
       }
 
-      await authService.disableMFA(parseInt(req.userId!));
+      const { token, password } = req.body ?? {};
+      await authService.disableMFA(parseInt(req.userId!), { token, password });
 
       res.status(200).json({
         success: true,

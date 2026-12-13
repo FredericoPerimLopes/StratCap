@@ -1,7 +1,7 @@
 import express from 'express';
 import DocumentController from '../controllers/DocumentController';
 import { auth } from '../middleware/auth';
-import { validate } from '../middleware/validation';
+import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
 const router = express.Router();
@@ -73,6 +73,20 @@ const bulkApprovalValidation = [
 ];
 
 // Routes
+// Static paths come before '/:documentId' so they are not captured as an ID.
+
+/**
+ * @route   GET /api/documents
+ * @desc    List documents (same filters as /search)
+ * @access  Private
+ */
+router.get(
+  '/',
+  auth,
+  searchValidation,
+  handleExpressValidator,
+  documentController.searchDocuments
+);
 
 /**
  * @route   POST /api/documents/upload
@@ -84,64 +98,8 @@ router.post(
   auth,
   documentController.getUploadMiddleware(),
   uploadDocumentValidation,
-  validate,
+  handleExpressValidator,
   documentController.uploadDocument
-);
-
-/**
- * @route   GET /api/documents/:documentId
- * @desc    Get document by ID
- * @access  Private
- */
-router.get(
-  '/:documentId',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.getDocument
-);
-
-/**
- * @route   GET /api/documents/:documentId/download
- * @desc    Download document content
- * @access  Private
- */
-router.get(
-  '/:documentId/download',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.downloadDocument
-);
-
-/**
- * @route   PUT /api/documents/:documentId/version
- * @desc    Update document version
- * @access  Private
- */
-router.put(
-  '/:documentId/version',
-  auth,
-  documentController.getUploadMiddleware(),
-  [
-    param('documentId').isUUID(),
-    body('changes').isLength({ min: 1, max: 500 }).withMessage('Changes description is required'),
-  ],
-  validate,
-  documentController.updateDocumentVersion
-);
-
-/**
- * @route   POST /api/documents/:documentId/approve
- * @desc    Approve or reject document
- * @access  Private
- */
-router.post(
-  '/:documentId/approve',
-  auth,
-  approveDocumentValidation,
-  validate,
-  documentController.approveDocument
 );
 
 /**
@@ -153,84 +111,8 @@ router.get(
   '/search',
   auth,
   searchValidation,
-  validate,
+  handleExpressValidator,
   documentController.searchDocuments
-);
-
-/**
- * @route   DELETE /api/documents/:documentId
- * @desc    Delete document
- * @access  Private
- */
-router.delete(
-  '/:documentId',
-  auth,
-  [
-    param('documentId').isUUID(),
-    body('reason').optional().isLength({ max: 500 }),
-  ],
-  validate,
-  documentController.deleteDocument
-);
-
-/**
- * @route   GET /api/documents/:documentId/versions
- * @desc    Get document versions
- * @access  Private
- */
-router.get(
-  '/:documentId/versions',
-  auth,
-  [param('documentId').isUUID()],
-  validate,
-  documentController.getDocumentVersions
-);
-
-/**
- * @route   GET /api/documents/entity/:entityType/:entityId
- * @desc    Get documents by entity
- * @access  Private
- */
-router.get(
-  '/entity/:entityType/:entityId',
-  auth,
-  [
-    param('entityType').isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-    param('entityId').isInt({ min: 1 }),
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('status').optional().isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
-  ],
-  validate,
-  documentController.getDocumentsByEntity
-);
-
-/**
- * @route   GET /api/documents/approvals/pending
- * @desc    Get pending approvals
- * @access  Private
- */
-router.get(
-  '/approvals/pending',
-  auth,
-  [
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-  ],
-  validate,
-  documentController.getPendingApprovals
-);
-
-/**
- * @route   POST /api/documents/approvals/bulk
- * @desc    Bulk approve documents
- * @access  Private
- */
-router.post(
-  '/approvals/bulk',
-  auth,
-  bulkApprovalValidation,
-  validate,
-  documentController.bulkApproveDocuments
 );
 
 /**
@@ -247,8 +129,140 @@ router.get(
     query('dateFrom').optional().isISO8601(),
     query('dateTo').optional().isISO8601(),
   ],
-  validate,
+  handleExpressValidator,
   documentController.getDocumentStatistics
+);
+
+/**
+ * @route   GET /api/documents/approvals/pending
+ * @desc    Get pending approvals
+ * @access  Private
+ */
+router.get(
+  '/approvals/pending',
+  auth,
+  [
+    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
+    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
+  ],
+  handleExpressValidator,
+  documentController.getPendingApprovals
+);
+
+/**
+ * @route   POST /api/documents/approvals/bulk
+ * @desc    Bulk approve documents
+ * @access  Private
+ */
+router.post(
+  '/approvals/bulk',
+  auth,
+  bulkApprovalValidation,
+  handleExpressValidator,
+  documentController.bulkApproveDocuments
+);
+
+/**
+ * @route   GET /api/documents/entity/:entityType/:entityId
+ * @desc    Get documents by entity
+ * @access  Private
+ */
+router.get(
+  '/entity/:entityType/:entityId',
+  auth,
+  [
+    param('entityType').isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
+    param('entityId').isInt({ min: 1 }),
+    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
+    query('status').optional().isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
+  ],
+  handleExpressValidator,
+  documentController.getDocumentsByEntity
+);
+
+/**
+ * @route   GET /api/documents/:documentId
+ * @desc    Get document by ID
+ * @access  Private
+ */
+router.get(
+  '/:documentId',
+  auth,
+  [param('documentId').isUUID()],
+  handleExpressValidator,
+  documentController.getDocument
+);
+
+/**
+ * @route   GET /api/documents/:documentId/download
+ * @desc    Download document content
+ * @access  Private
+ */
+router.get(
+  '/:documentId/download',
+  auth,
+  [param('documentId').isUUID()],
+  handleExpressValidator,
+  documentController.downloadDocument
+);
+
+/**
+ * @route   PUT /api/documents/:documentId/version
+ * @desc    Update document version
+ * @access  Private
+ */
+router.put(
+  '/:documentId/version',
+  auth,
+  documentController.getUploadMiddleware(),
+  [
+    param('documentId').isUUID(),
+    body('changes').isLength({ min: 1, max: 500 }).withMessage('Changes description is required'),
+  ],
+  handleExpressValidator,
+  documentController.updateDocumentVersion
+);
+
+/**
+ * @route   POST /api/documents/:documentId/approve
+ * @desc    Approve or reject document
+ * @access  Private
+ */
+router.post(
+  '/:documentId/approve',
+  auth,
+  approveDocumentValidation,
+  handleExpressValidator,
+  documentController.approveDocument
+);
+
+/**
+ * @route   DELETE /api/documents/:documentId
+ * @desc    Delete document
+ * @access  Private
+ */
+router.delete(
+  '/:documentId',
+  auth,
+  [
+    param('documentId').isUUID(),
+    body('reason').optional().isLength({ max: 500 }),
+  ],
+  handleExpressValidator,
+  documentController.deleteDocument
+);
+
+/**
+ * @route   GET /api/documents/:documentId/versions
+ * @desc    Get document versions
+ * @access  Private
+ */
+router.get(
+  '/:documentId/versions',
+  auth,
+  [param('documentId').isUUID()],
+  handleExpressValidator,
+  documentController.getDocumentVersions
 );
 
 export default router;

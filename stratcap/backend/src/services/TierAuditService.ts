@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { Transaction } from 'sequelize';
 import TierAudit from '../models/TierAudit';
 import WaterfallCalculation from '../models/WaterfallCalculation';
 import WaterfallTier from '../models/WaterfallTier';
@@ -24,12 +25,13 @@ class TierAuditService {
    */
   async generateAuditTrail(
     calculation: WaterfallCalculation,
-    tiers: WaterfallTier[]
+    tiers: WaterfallTier[],
+    transaction?: Transaction
   ): Promise<TierAudit[]> {
     const auditRecords: TierAudit[] = [];
 
     for (const tier of tiers) {
-      const tierAudits = await this.generateTierAuditSteps(calculation, tier);
+      const tierAudits = await this.generateTierAuditSteps(calculation, tier, transaction);
       auditRecords.push(...tierAudits);
     }
 
@@ -41,7 +43,8 @@ class TierAuditService {
    */
   private async generateTierAuditSteps(
     calculation: WaterfallCalculation,
-    tier: WaterfallTier
+    tier: WaterfallTier,
+    transaction?: Transaction
   ): Promise<TierAudit[]> {
     const auditSteps: AuditStep[] = [];
 
@@ -79,7 +82,7 @@ class TierAuditService {
         validationResults: step.validationResults,
         isValidationPassed: this.validateStep(step),
         notes: step.notes,
-      });
+      }, { transaction });
 
       auditRecords.push(auditRecord);
     }

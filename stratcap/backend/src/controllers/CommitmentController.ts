@@ -10,7 +10,16 @@ export class CommitmentController {
 
   constructor() {
     this.commitmentWorkflowService = new CommitmentWorkflowService();
+
+    // Routes pass these methods as bare handlers, so bind `this` once here.
+    const proto = CommitmentController.prototype as any;
+    for (const name of Object.getOwnPropertyNames(proto)) {
+      if (name !== 'constructor' && typeof proto[name] === 'function') {
+        (this as any)[name] = proto[name].bind(this);
+      }
+    }
   }
+
   async createCommitment(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const {

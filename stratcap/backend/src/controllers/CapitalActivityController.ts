@@ -11,6 +11,40 @@ import CapitalCallService from '../services/CapitalCallService';
 import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
+import { AppError } from '../middleware/errorHandler';
+
+/**
+ * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
+ */
+const sendActivityError = (res: Response, error: unknown, fallbackMessage: string) => {
+  if (error instanceof AppError) {
+    return res.status(error.statusCode).json({ success: false, error: error.message });
+  }
+  if ((error as any)?.name === 'SequelizeUniqueConstraintError') {
+    return res.status(409).json({
+      success: false,
+      error: 'A capital activity with this event number already exists for this fund',
+    });
+  }
+  const message = error instanceof Error ? error.message : fallbackMessage;
+  const status = /not found/i.test(message) ? 404 : 500;
+  return res.status(status).json({ success: false, error: message || fallbackMessage });
+};
+
+/** Parse a positive integer route id, or null if it isn't one */
+const parseId = (raw: unknown): number | null => {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
+};
+
+const COMMITMENT_INCLUDE = {
+  model: Commitment,
+  as: 'commitments',
+  include: [
+    { model: InvestorEntity, as: 'investorEntity' },
+    { model: InvestorClass, as: 'investorClass' },
+  ],
+};
 
 class CapitalActivityController {
   private capitalCallService: CapitalCallService;
@@ -94,7 +128,7 @@ class CapitalActivityController {
     try {
       const { id } = req.params;
 
-      const activity = await CapitalActivity.findByPk(parseInt(id), {
+      const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!, {
         include: [
           {
             model: Fund,
@@ -182,9 +216,7 @@ class CapitalActivityController {
       return res.status(201).json(result);
     } catch (error) {
       console.error('Error creating capital call:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to create capital call' 
-      });
+      return sendActivityError(res, error, 'Failed to create capital call');
     }
   }
 
@@ -213,9 +245,7 @@ class CapitalActivityController {
       return res.status(201).json(result);
     } catch (error) {
       console.error('Error creating distribution:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to create distribution' 
-      });
+      return sendActivityError(res, error, 'Failed to create distribution');
     }
   }
 
@@ -231,7 +261,7 @@ class CapitalActivityController {
         return res.status(401).json({ error: 'User not authenticated' });
       }
 
-      const activity = await CapitalActivity.findByPk(parseInt(id));
+      const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
@@ -247,9 +277,7 @@ class CapitalActivityController {
       return res.json({ message: 'Capital activity approved successfully' });
     } catch (error) {
       console.error('Error approving capital activity:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to approve capital activity' 
-      });
+      return sendActivityError(res, error, 'Failed to approve capital activity');
     }
   }
 
@@ -258,22 +286,25 @@ class CapitalActivityController {
    */
   async updateCapitalAllocationPayment(req: Request, res: Response) {
     try {
-      const { allocationId } = req.params;
+      const allocationId = parseId(req.params.allocationId);
       const { paidAmount, paidDate, notes } = req.body;
 
-      await this.allocationService.updateCapitalAllocationPayment(
-        parseInt(allocationId),
+      if (allocationId === null || !(await CapitalAllocation.findByPk(allocationId))) {
+        return res.status(404).json({ success: false, error: 'Capital allocation not found' });
+      }
+
+      await this.capitalCallService.recordCapitalCallPayment(
+        allocationId,
         paidAmount,
         new Date(paidDate),
-        notes
+        notes,
+        (req as any).user?.id
       );
 
       return res.json({ message: 'Capital allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating capital allocation payment:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to update payment' 
-      });
+      return sendActivityError(res, error, 'Failed to update payment');
     }
   }
 
@@ -282,11 +313,15 @@ class CapitalActivityController {
    */
   async updateDistributionAllocationPayment(req: Request, res: Response) {
     try {
-      const { allocationId } = req.params;
+      const allocationId = parseId(req.params.allocationId);
       const { paymentDate, notes } = req.body;
 
+      if (allocationId === null || !(await DistributionAllocation.findByPk(allocationId))) {
+        return res.status(404).json({ success: false, error: 'Distribution allocation not found' });
+      }
+
       await this.allocationService.updateDistributionAllocationPayment(
-        parseInt(allocationId),
+        allocationId,
         new Date(paymentDate),
         notes
       );
@@ -294,9 +329,7 @@ class CapitalActivityController {
       return res.json({ message: 'Distribution allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating distribution allocation payment:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to update payment' 
-      });
+      return sendActivityError(res, error, 'Failed to update payment');
     }
   }
 
@@ -305,14 +338,15 @@ class CapitalActivityController {
    */
   async getCapitalCallSummary(req: Request, res: Response) {
     try {
-      const { id } = req.params;
-      const summary = await this.capitalCallService.getCapitalCallSummary(parseInt(id));
+      const id = parseId(req.params.id);
+      if (id === null || !(await CapitalActivity.findByPk(id))) {
+        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+      }
+      const summary = await this.capitalCallService.getCapitalCallSummary(id);
       return res.json(summary);
     } catch (error) {
       console.error('Error fetching capital call summary:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to fetch summary' 
-      });
+      return sendActivityError(res, error, 'Failed to fetch summary');
     }
   }
 
@@ -321,14 +355,15 @@ class CapitalActivityController {
    */
   async getDistributionSummary(req: Request, res: Response) {
     try {
-      const { id } = req.params;
-      const summary = await this.distributionService.getDistributionSummary(parseInt(id));
+      const id = parseId(req.params.id);
+      if (id === null || !(await CapitalActivity.findByPk(id))) {
+        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+      }
+      const summary = await this.distributionService.getDistributionSummary(id);
       return res.json(summary);
     } catch (error) {
       console.error('Error fetching distribution summary:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to fetch summary' 
-      });
+      return sendActivityError(res, error, 'Failed to fetch summary');
     }
   }
 
@@ -348,9 +383,7 @@ class CapitalActivityController {
       return res.json(history);
     } catch (error) {
       console.error('Error fetching investor allocation history:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to fetch allocation history' 
-      });
+      return sendActivityError(res, error, 'Failed to fetch allocation history');
     }
   }
 
@@ -364,9 +397,7 @@ class CapitalActivityController {
       return res.json(metrics);
     } catch (error) {
       console.error('Error fetching fund allocation metrics:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to fetch metrics' 
-      });
+      return sendActivityError(res, error, 'Failed to fetch metrics');
     }
   }
 
@@ -375,16 +406,17 @@ class CapitalActivityController {
    */
   async sendCapitalCallReminder(req: Request, res: Response) {
     try {
-      const { allocationId } = req.params;
-      
-      await this.notificationService.sendCapitalCallReminder(parseInt(allocationId));
+      const allocationId = parseId(req.params.allocationId);
+      if (allocationId === null || !(await CapitalAllocation.findByPk(allocationId))) {
+        return res.status(404).json({ success: false, error: 'Capital allocation not found' });
+      }
+
+      await this.notificationService.sendCapitalCallReminder(allocationId);
       
       return res.json({ message: 'Reminder sent successfully' });
     } catch (error) {
       console.error('Error sending reminder:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to send reminder' 
-      });
+      return sendActivityError(res, error, 'Failed to send reminder');
     }
   }
 
@@ -393,19 +425,22 @@ class CapitalActivityController {
    */
   async getNotificationHistory(req: Request, res: Response) {
     try {
-      const { allocationId, type } = req.params;
-      
+      const { type } = req.params;
+      const allocationId = parseId(req.params.allocationId);
+      const allocationModel: any = type === 'distribution' ? DistributionAllocation : CapitalAllocation;
+      if (allocationId === null || !(await allocationModel.findByPk(allocationId))) {
+        return res.status(404).json({ success: false, error: 'Allocation not found' });
+      }
+
       const history = await this.notificationService.getNotificationHistory(
-        parseInt(allocationId),
+        allocationId,
         type as 'capital' | 'distribution'
       );
       
       return res.json(history);
     } catch (error) {
       console.error('Error fetching notification history:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to fetch notification history' 
-      });
+      return sendActivityError(res, error, 'Failed to fetch notification history');
     }
   }
 
@@ -421,9 +456,7 @@ class CapitalActivityController {
       return res.json(validationResults);
     } catch (error) {
       console.error('Error validating allocations:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to validate allocations' 
-      });
+      return sendActivityError(res, error, 'Failed to validate allocations');
     }
   }
 
@@ -432,20 +465,22 @@ class CapitalActivityController {
    */
   async processDistributionPayments(req: Request, res: Response) {
     try {
-      const { id } = req.params;
+      const id = parseId(req.params.id);
       const { paymentDate } = req.body;
 
+      if (id === null) {
+        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+      }
+
       await this.distributionService.processDistributionPayments(
-        parseInt(id),
-        new Date(paymentDate)
+        id,
+        paymentDate ? new Date(paymentDate) : new Date()
       );
 
       return res.json({ message: 'Distribution payments processed successfully' });
     } catch (error) {
       console.error('Error processing distribution payments:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to process payments' 
-      });
+      return sendActivityError(res, error, 'Failed to process payments');
     }
   }
 
@@ -457,7 +492,7 @@ class CapitalActivityController {
       const { id } = req.params;
       const { reason } = req.body;
 
-      const activity = await CapitalActivity.findByPk(parseInt(id));
+      const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
@@ -487,9 +522,7 @@ class CapitalActivityController {
       return res.json({ message: 'Capital activity cancelled successfully' });
     } catch (error) {
       console.error('Error cancelling capital activity:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to cancel activity' 
-      });
+      return sendActivityError(res, error, 'Failed to cancel activity');
     }
   }
 
@@ -501,7 +534,7 @@ class CapitalActivityController {
       const { id } = req.params;
       const updates = req.body;
 
-      const activity = await CapitalActivity.findByPk(parseInt(id));
+      const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
@@ -515,9 +548,7 @@ class CapitalActivityController {
       return res.json(activity);
     } catch (error) {
       console.error('Error updating capital activity:', error);
-      return res.status(500).json({ 
-        error: error instanceof Error ? error.message : 'Failed to update activity' 
-      });
+      return sendActivityError(res, error, 'Failed to update activity');
     }
   }
 
@@ -528,16 +559,9 @@ class CapitalActivityController {
     try {
       const { fundId } = req.params;
       
-      const fund = await Fund.findByPk(fundId, {
-        include: [
-          {
-            model: Commitment,
-            include: [
-              { model: InvestorEntity },
-              { model: InvestorClass }
-            ]
-          }
-        ]
+      const parsedFundId = parseId(fundId);
+      const fund = parsedFundId === null ? null : await Fund.findByPk(parsedFundId, {
+        include: [COMMITMENT_INCLUDE],
       });
 
       if (!fund) {
@@ -554,16 +578,17 @@ class CapitalActivityController {
         fundType: fund.type,
         baseCurrency: fund.currency,
         defaultAllocationMethod: 'pro_rata',
-        commitments: fund.commitments?.map((commitment: any) => ({
+        commitments: ((fund as any).commitments || []).map((commitment: any) => ({
           id: commitment.id,
-          investorId: commitment.investorId,
-          investorName: commitment.investor?.name || 'Unknown',
+          investorId: commitment.investorEntityId,
+          investorName: commitment.investorEntity?.name || 'Unknown',
           investorClass: commitment.investorClass?.name || 'General',
           commitmentAmount: commitment.commitmentAmount,
-          calledAmount: commitment.calledAmount,
-          uncalledAmount: commitment.commitmentAmount - commitment.calledAmount,
-          allocationPercentage: commitment.allocationPercentage,
-        })) || [],
+          calledAmount: commitment.capitalCalled,
+          uncalledAmount: commitment.unfundedCommitment ??
+            String(Number(commitment.commitmentAmount || 0) - Number(commitment.capitalCalled || 0)),
+          status: commitment.status,
+        })),
         suggestedEventNumber: `CC-${new Date().getFullYear()}-${String(Date.now()).slice(-3)}`,
         defaultPurpose: 'Investment activities and fund expenses',
         reminderSettings: {
@@ -593,16 +618,9 @@ class CapitalActivityController {
     try {
       const { fundId } = req.params;
       
-      const fund = await Fund.findByPk(fundId, {
-        include: [
-          {
-            model: Commitment,
-            include: [
-              { model: InvestorEntity },
-              { model: InvestorClass }
-            ]
-          }
-        ]
+      const parsedFundId = parseId(fundId);
+      const fund = parsedFundId === null ? null : await Fund.findByPk(parsedFundId, {
+        include: [COMMITMENT_INCLUDE],
       });
 
       if (!fund) {
@@ -619,16 +637,16 @@ class CapitalActivityController {
         fundType: fund.type,
         baseCurrency: fund.currency,
         waterfallStructure: fund.type || 'standard',
-        commitments: fund.commitments?.map((commitment: any) => ({
+        commitments: ((fund as any).commitments || []).map((commitment: any) => ({
           id: commitment.id,
-          investorId: commitment.investorId,
-          investorName: commitment.investor?.name || 'Unknown',
+          investorId: commitment.investorEntityId,
+          investorName: commitment.investorEntity?.name || 'Unknown',
           investorClass: commitment.investorClass?.name || 'General',
           commitmentAmount: commitment.commitmentAmount,
-          contributedAmount: commitment.calledAmount,
-          currentNAV: commitment.currentNAV || 0,
-          distributionsToDate: commitment.distributionsToDate || 0,
-        })) || [],
+          contributedAmount: commitment.capitalCalled,
+          capitalReturned: commitment.capitalReturned || '0',
+          status: commitment.status,
+        })),
         distributionBreakdown: {
           returnOfCapital: 0,
           gain: 0,
@@ -649,18 +667,18 @@ class CapitalActivityController {
             tier: 2,
             description: 'Preferred Return',
             percentage: 100,
-            threshold: fund.preferredReturnRate || 8,
+            threshold: fund.preferredReturnRate ?? 0.08,
           },
           {
             tier: 3,
             description: 'Catch-up',
-            percentage: fund.carriedInterestRate || 20,
+            percentage: 100,
             threshold: 0,
           },
           {
             tier: 4,
             description: 'Carried Interest Split',
-            percentage: fund.carriedInterestRate || 20,
+            percentage: fund.carriedInterestRate ?? 0.2,
             threshold: 0,
           },
         ],
@@ -685,27 +703,31 @@ class CapitalActivityController {
    */
   async sendNotifications(req: Request, res: Response) {
     try {
-      const { id } = req.params;
-      const { recipients, template, customMessage } = req.body;
+      const id = parseId(req.params.id);
+      const { recipients = [], template, customMessage } = req.body || {};
 
-      const activity = await CapitalActivity.findByPk(id, {
+      const activity = id === null ? null : await CapitalActivity.findByPk(id, {
         include: [
-          { model: Fund },
+          { model: Fund, as: 'fund' },
           {
             model: CapitalAllocation,
+            as: 'capitalAllocations',
             include: [
               {
                 model: Commitment,
-                include: [{ model: InvestorEntity }]
+                as: 'commitment',
+                include: [{ model: InvestorEntity, as: 'investorEntity' }]
               }
             ]
           },
           {
             model: DistributionAllocation,
+            as: 'distributionAllocations',
             include: [
               {
                 model: Commitment,
-                include: [{ model: InvestorEntity }]
+                as: 'commitment',
+                include: [{ model: InvestorEntity, as: 'investorEntity' }]
               }
             ]
           }
@@ -724,7 +746,7 @@ class CapitalActivityController {
       console.log('Notification request:', { recipients, template, customMessage });
       const result = {
         id: 'mock-notification-id',
-        sentCount: recipients.length,
+        sentCount: Array.isArray(recipients) ? recipients.length : 0,
         status: 'sent'
       };
 
