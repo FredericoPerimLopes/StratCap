@@ -136,7 +136,7 @@ jobs:
         env:
           POSTGRES_DB: stratcap_test
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_PASSWORD: ci-postgres-password-16
         options: >-
           --health-cmd pg_isready
           --health-interval 10s
@@ -168,6 +168,8 @@ jobs:
 
     - name: Build project (tsc + vite build)
       working-directory: stratcap
+      env:
+        VITE_API_URL: /api
       run: npm run build
 
     - name: Migrate and seed database
@@ -177,7 +179,7 @@ jobs:
         DB_HOST: localhost
         DB_PORT: 5432
         DB_USER: postgres
-        DB_PASSWORD: postgres
+        DB_PASSWORD: ci-postgres-password-16
         DB_NAME: stratcap_test
         DB_SSL: 'false'
         JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
@@ -203,7 +205,7 @@ jobs:
         DB_HOST: localhost
         DB_PORT: 5432
         DB_USER: postgres
-        DB_PASSWORD: postgres
+        DB_PASSWORD: ci-postgres-password-16
         DB_NAME: stratcap_test
         DB_SSL: 'false'
         CORS_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
@@ -218,14 +220,33 @@ jobs:
       run: |
         npm run start -w backend > /tmp/ci-api.log 2>&1 &
         API_PID=$!
-        npx --prefix frontend vite preview --port 3000 --host 127.0.0.1 > /tmp/ci-ui.log 2>&1 &
+        npm run preview -w frontend -- --port 3000 --host 127.0.0.1 > /tmp/ci-ui.log 2>&1 &
         UI_PID=$!
         trap 'kill $API_PID $UI_PID 2>/dev/null || true' EXIT
+        READY=0
         for i in $(seq 1 30); do
-          curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:3000 >/dev/null && break
+          if curl -sf http://127.0.0.1:8000/health >/dev/null && curl -sf http://127.0.0.1:3000 >/dev/null; then
+            READY=1
+            break
+          fi
           sleep 1
         done
-        npm run test:e2e:pw -w frontend
+        if [ "$READY" -ne 1 ]; then
+          echo "E2E server readiness check failed within 30s"
+          echo "=== /tmp/ci-api.log ==="
+          cat /tmp/ci-api.log || true
+          echo "=== /tmp/ci-ui.log ==="
+          cat /tmp/ci-ui.log || true
+          exit 1
+        fi
+        if ! npm run test:e2e:pw -w frontend; then
+          echo "Playwright E2E tests failed"
+          echo "=== /tmp/ci-api.log ==="
+          cat /tmp/ci-api.log || true
+          echo "=== /tmp/ci-ui.log ==="
+          cat /tmp/ci-ui.log || true
+          exit 1
+        fi
 
   security-scan:
     name: Security Scan
