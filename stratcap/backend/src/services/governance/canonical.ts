@@ -44,6 +44,8 @@ const SENSITIVE_EXACT = new Set([
   'taxid', 'tin', 'ein', 'ssn', 'nationalid', 'passportnumber', 'taxidentificationnumber',
   'iban', 'bic', 'swift', 'swiftcode', 'routingnumber', 'abanumber', 'aba', 'sortcode',
   'accountnumber', 'bankaccount', 'bankaccountnumber', 'bankdetails', 'wireinstructions', 'cardnumber',
+  'swiftbic', 'intermediarybic', 'debtorbic', 'companyidentification', 'immediateorigin',
+  'dateofbirth',
 ]);
 const SENSITIVE_SUFFIXES = ['password', 'token', 'secret', 'apikey', 'privatekey', 'accountnumber', 'routingnumber', 'iban', 'taxid', 'ssn'];
 

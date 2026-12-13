@@ -37,7 +37,8 @@ export async function safeRecordCashTransaction(
     if (!Number.isInteger(input.fundId) || !Number.isInteger(input.commitmentId)) return null;
 
     const existing = await Transaction.findOne({
-      where: { transactionCode: input.transactionCode, fundId: input.fundId },
+      // A reversed row does not count: the same payment may be recorded again after a reversal.
+      where: { transactionCode: input.transactionCode, fundId: input.fundId, isReversed: false },
       transaction,
     });
     if (existing) return existing;

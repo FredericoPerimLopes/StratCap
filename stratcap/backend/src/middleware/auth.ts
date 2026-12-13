@@ -4,6 +4,7 @@ import { config } from '../config/config';
 import { User } from '../models';
 import { v4 as uuidv4 } from 'uuid';
 import { AppError } from './errorHandler';
+import { assertWithinAccessBoundary } from './accessBoundary';
 import { assertTokenUsable, RevocableClaims } from '../services/TokenRevocationService';
 
 export interface AuthRequest extends Request {
@@ -82,6 +83,7 @@ export const protect = async (
     }
 
     await assertTokenUsable(decoded, user);
+    assertWithinAccessBoundary(user, req);
 
     // Grant access to protected route
     req.user = user;

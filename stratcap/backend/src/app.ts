@@ -40,6 +40,8 @@ import configurationRoutes from './routes/configuration';
 import realEstateRoutes from './routes/realEstate';
 import hedgeFundRoutes from './routes/hedgeFund';
 import lpPortalRoutes from './routes/lpPortal';
+import lpNoticePreferenceRoutes from './routes/lpNoticePreferences';
+import subscriptionRoutes from './routes/subscriptions';
 import fxRoutes from './routes/fx';
 import privateCreditRoutes from './routes/privateCredit';
 import infrastructureRoutes from './routes/infrastructure';
@@ -47,6 +49,9 @@ import governanceRoutes from './routes/governance';
 import auditRoutes from './routes/audit';
 import storageRoutes from './routes/storage';
 import notificationRoutes from './routes/notifications';
+import bankingRoutes from './routes/banking';
+import reconciliationRoutes from './routes/reconciliation';
+import accountingExportRoutes from './routes/accountingExport';
 
 const app: Application = express();
 
@@ -136,7 +141,9 @@ app.use('/api/investments', protect, investmentRoutes);
 app.use('/api/configuration', configurationRoutes);
 app.use('/api/real-estate', protect, realEstateRoutes);
 app.use('/api/hedge-funds', protect, hedgeFundRoutes);
+app.use('/api/lp-portal/notice-preferences', protect, lpNoticePreferenceRoutes);
 app.use('/api/lp-portal', protect, lpPortalRoutes);
+app.use('/api/subscriptions', subscriptionRoutes); // invitation endpoints are public; the router protects the rest
 app.use('/api/fx', protect, fxRoutes);
 app.use('/api/private-credit', protect, privateCreditRoutes);
 app.use('/api/infrastructure', protect, infrastructureRoutes);
@@ -144,6 +151,9 @@ app.use('/api/governance', protect, governanceRoutes);
 app.use('/api/audit', protect, auditRoutes);
 app.use('/api/storage', storageRoutes); // signed-token downloads; no session by design
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/banking', protect, bankingRoutes);
+app.use('/api/reconciliation', protect, reconciliationRoutes);
+app.use('/api/accounting-export', protect, accountingExportRoutes);
 
 // Error handling
 app.use(notFound);

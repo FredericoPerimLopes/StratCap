@@ -11,6 +11,8 @@ export interface User {
   isActive: boolean;
   mfaEnabled: boolean;
   lastLogin?: string;
+  /** Set on investor (LP) logins: the one investor entity the account may see. */
+  investorEntityId?: number | null;
 }
 
 interface AuthState {
@@ -121,6 +123,10 @@ export const changePassword = createAsyncThunk(
     return { token: tokens.token ?? null, refreshToken: tokens.refreshToken ?? null };
   }
 );
+
+/** Investor (LP) login: read-only role tied to one investor entity. */
+export const isInvestorUser = (user: User | null | undefined): boolean =>
+  !!user && user.role === 'viewer' && user.investorEntityId !== null && user.investorEntityId !== undefined;
 
 const authSlice = createSlice({
   name: 'auth',

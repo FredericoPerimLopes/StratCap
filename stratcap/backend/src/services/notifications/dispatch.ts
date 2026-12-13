@@ -12,11 +12,18 @@ import { generateAttachmentKey, getStorage, getStorageFor } from '../storage';
 import { renderCapitalCallNoticePdf } from './noticePdf';
 import { renderActivityNoticeEmail, renderK1DeliveryEmail } from './templates';
 import { deliveryState, enqueueEmail, findLiveByDedupeKey, serializeQueueItem } from './outbox';
+// Importing the model also registers InvestorEntity.noticeContacts for the includes below.
+import InvestorNoticeContact from '../../models/InvestorNoticeContact';
+import { NoticeCategory, NoticeRecipient, resolveRecipients } from '../noticePreferences';
 
 /**
  * Bulk LP mailings. The HTTP request only renders each PDF, stores it in object storage and writes
  * one outbox row per recipient; the notification worker sends them. Counts keep their P5 names:
  * `dispatched` now means "accepted for delivery" (queued) and equals `queued`.
+ *
+ * Recipients come from the investor's notice preferences (every contact opted in to the notice
+ * category); an investor without contacts falls back to its primary email. The duplicate-send
+ * guard is per recipient: the dedupe key ends with the recipient's email.
  */
 
 export interface DispatchOptions {
@@ -55,6 +62,7 @@ interface RecipientJob {
   entityType: string;
   entityId: number;
   investor: InvestorEntity;
+  recipient: NoticeRecipient;
   createdBy: number;
   filename: string;
   metadata: Record<string, any>;
@@ -62,9 +70,33 @@ interface RecipientJob {
   renderEmail: () => { subject: string; text: string; html: string };
 }
 
+// A fresh object per use: Sequelize annotates include objects with their parent while building a query.
+const noticeContactsInclude = () => ({ model: InvestorNoticeContact, as: 'noticeContacts', required: false });
+
+/** One render per notice, shared by all of its recipients. */
+const once = <T>(fn: () => Promise<T>): (() => Promise<T>) => {
+  let p: Promise<T> | null = null;
+  return () => {
+    if (!p) p = fn();
+    return p;
+  };
+};
+
+const skipReason = (investor: any, category: NoticeCategory): string =>
+  Array.isArray(investor?.noticeContacts) && investor.noticeContacts.length
+    ? `No notice contact selected for ${category}`
+    : 'Missing investor primaryEmail';
+
 /** Render → store → enqueue for one recipient. Never throws; the outcome is a record. */
 async function queueRecipient(job: RecipientJob): Promise<{ status: RecordStatus; record: Record<string, any> }> {
-  const base = { investorId: job.investor.id, investorName: job.investor.name, email: job.investor.primaryEmail };
+  const base = {
+    investorId: job.investor.id,
+    investorName: job.investor.name,
+    email: job.recipient.email,
+    recipientName: job.recipient.name,
+    contactId: job.recipient.contactId,
+    recipientSource: job.recipient.source,
+  };
   if (!job.force) {
     const existing = await findLiveByDedupeKey(job.dedupeKey);
     if (existing) {
@@ -87,7 +119,7 @@ async function queueRecipient(job: RecipientJob): Promise<{ status: RecordStatus
     const { created, row } = await enqueueEmail({
       recipientId: job.investor.id,
       recipientType: 'investor',
-      toEmail: job.investor.primaryEmail!,
+      toEmail: job.recipient.email,
       subject: email.subject,
       text: email.text,
       html: email.html,
@@ -95,7 +127,7 @@ async function queueRecipient(job: RecipientJob): Promise<{ status: RecordStatus
       createdBy: job.createdBy,
       entityType: job.entityType,
       entityId: job.entityId,
-      metadata: job.metadata,
+      metadata: { ...job.metadata, recipientEmail: job.recipient.email, contactId: job.recipient.contactId, recipientSource: job.recipient.source },
       dedupeKey: job.dedupeKey,
       force: job.force,
     });
@@ -110,7 +142,7 @@ async function queueRecipient(job: RecipientJob): Promise<{ status: RecordStatus
     };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
-    logger.error(`Dispatch for investor ${job.investor.id} (${job.dedupeKey}) failed before enqueue: ${reason}`);
+    logger.error(`Dispatch for investor ${job.investor.id} to ${job.recipient.email} (${job.dedupeKey}) failed before enqueue: ${reason}`);
     if (stored) await getStorageFor(stored.storageDriver).delete(stored.storageKey).catch(() => undefined);
     return { status: 'failed', record: { ...base, status: 'failed', error: reason } };
   }
@@ -132,12 +164,12 @@ export async function dispatchCapitalActivityNotices(activityId: number, created
       {
         model: CapitalAllocation,
         as: 'capitalAllocations',
-        include: [{ model: InvestorEntity, as: 'investorEntity' }, { model: Commitment, as: 'commitment' }],
+        include: [{ model: InvestorEntity, as: 'investorEntity', include: [noticeContactsInclude()] }, { model: Commitment, as: 'commitment' }],
       },
       {
         model: DistributionAllocation,
         as: 'distributionAllocations',
-        include: [{ model: InvestorEntity, as: 'investorEntity' }, { model: Commitment, as: 'commitment' }],
+        include: [{ model: InvestorEntity, as: 'investorEntity', include: [noticeContactsInclude()] }, { model: Commitment, as: 'commitment' }],
       },
     ],
   });
@@ -155,71 +187,81 @@ export async function dispatchCapitalActivityNotices(activityId: number, created
   const eventDate = dateOnly(activity.eventDate)!;
   const dueDate = dateOnly(activity.dueDate);
 
+  const category: NoticeCategory = isDistribution ? 'distribution' : activity.eventType === 'capital_call' ? 'capital_call' : 'general';
+
   for (const allocation of allocations) {
     const investor: InvestorEntity | undefined = allocation.investorEntity;
     const commitment: Commitment | undefined = allocation.commitment;
-    if (!investor || !investor.primaryEmail) {
+    const recipients = investor ? resolveRecipients(investor as any, category) : [];
+    if (!investor || recipients.length === 0) {
       tallyOutcome(tally, 'skipped', {
         allocationId: allocation.id,
         investorId: allocation.investorEntityId,
         investorName: investor?.name || 'Unknown Investor',
         status: 'skipped',
-        reason: 'Missing investor primaryEmail',
+        reason: skipReason(investor, category),
       });
       continue;
     }
 
     const amount = String(isDistribution ? allocation.netDistribution || allocation.totalDistribution : allocation.allocationAmount);
     const filename = `${(fund?.code || 'fund').toLowerCase()}-${activity.eventNumber}-inv-${investor.id}.pdf`;
-    const { status, record } = await queueRecipient({
-      dedupeKey: `capital_activity:${activity.id}:${activity.eventType}:${allocation.id}:${investor.primaryEmail.toLowerCase()}`,
-      force: options.force,
-      entityType: 'capital_activity',
-      entityId: activity.id,
-      investor,
-      createdBy,
-      filename,
-      metadata: { activityId: activity.id, allocationId: allocation.id, eventNumber: activity.eventNumber, eventType: activity.eventType },
-      renderPdf: () => renderCapitalCallNoticePdf({
-        fundName: fund?.name || `Fund #${activity.fundId}`,
-        fundCode: fund?.code || String(activity.fundId),
-        currency,
-        eventType: activity.eventType,
-        eventNumber: activity.eventNumber,
-        eventDate,
-        dueDate,
-        description: activity.description,
-        totalAmount: String(activity.totalAmount),
-        investorName: investor.legalName || investor.name,
-        allocationAmount: amount,
-        unfundedCommitment: commitment ? String(commitment.unfundedCommitment) : undefined,
-      }),
-      renderEmail: () => renderActivityNoticeEmail({
-        eventType: activity.eventType,
-        fundName: fund?.name || 'the fund',
-        fundCode: fund?.code || 'Fund',
-        currency,
-        eventNumber: activity.eventNumber,
-        eventDate,
-        dueDate,
-        investorName: investor.name,
-        amount,
-        description: activity.description,
-      }),
-    });
+    const renderPdf = once(() => renderCapitalCallNoticePdf({
+      fundName: fund?.name || `Fund #${activity.fundId}`,
+      fundCode: fund?.code || String(activity.fundId),
+      currency,
+      eventType: activity.eventType,
+      eventNumber: activity.eventNumber,
+      eventDate,
+      dueDate,
+      description: activity.description,
+      totalAmount: String(activity.totalAmount),
+      investorName: investor.legalName || investor.name,
+      allocationAmount: amount,
+      unfundedCommitment: commitment ? String(commitment.unfundedCommitment) : undefined,
+    }));
+    const log = { ...(allocation.notificationsSent || {}) };
+    let logged = false;
 
-    if (status === 'queued') {
-      const log = { ...(allocation.notificationsSent || {}) };
-      log[`dispatch_${Date.now()}`] = {
-        queuedAt: new Date().toISOString(),
-        recipient: investor.primaryEmail,
-        queueId: record.queueId,
-        status: 'queued',
+    for (const recipient of recipients) {
+      const { status, record } = await queueRecipient({
+        dedupeKey: `capital_activity:${activity.id}:${activity.eventType}:${allocation.id}:${recipient.email.toLowerCase()}`,
+        force: options.force,
+        entityType: 'capital_activity',
+        entityId: activity.id,
+        investor,
+        recipient,
+        createdBy,
         filename,
-      };
-      await allocation.update({ notificationsSent: log });
+        metadata: { activityId: activity.id, allocationId: allocation.id, eventNumber: activity.eventNumber, eventType: activity.eventType, category },
+        renderPdf,
+        renderEmail: () => renderActivityNoticeEmail({
+          eventType: activity.eventType,
+          fundName: fund?.name || 'the fund',
+          fundCode: fund?.code || 'Fund',
+          currency,
+          eventNumber: activity.eventNumber,
+          eventDate,
+          dueDate,
+          investorName: investor.name,
+          amount,
+          description: activity.description,
+        }),
+      });
+
+      if (status === 'queued') {
+        log[`dispatch_${Date.now()}_${record.queueId}`] = {
+          queuedAt: new Date().toISOString(),
+          recipient: recipient.email,
+          queueId: record.queueId,
+          status: 'queued',
+          filename,
+        };
+        logged = true;
+      }
+      tallyOutcome(tally, status, { allocationId: allocation.id, ...record });
     }
-    tallyOutcome(tally, status, { allocationId: allocation.id, ...record });
+    if (logged) await allocation.update({ notificationsSent: log });
   }
 
   return { activityId: activity.id, ...summary(tally) };
@@ -233,7 +275,7 @@ export async function dispatchFundK1Packages(fundId: number, taxYear: number, cr
   }
   const commitments = await Commitment.findAll({
     where: { fundId, status: ['active', 'pending'] },
-    include: [{ model: InvestorEntity, as: 'investorEntity' }],
+    include: [{ model: InvestorEntity, as: 'investorEntity', include: [noticeContactsInclude()] }],
   });
 
   const seenInvestors = new Set<number>();
@@ -243,32 +285,37 @@ export async function dispatchFundK1Packages(fundId: number, taxYear: number, cr
     if (!investor || seenInvestors.has(investor.id)) continue;
     seenInvestors.add(investor.id);
 
-    if (!investor.primaryEmail) {
+    const recipients = resolveRecipients(investor as any, 'tax_k1');
+    if (recipients.length === 0) {
       tallyOutcome(tally, 'skipped', {
         investorId: investor.id,
         investorName: investor.name,
         status: 'skipped',
-        reason: 'Missing investor primaryEmail',
+        reason: skipReason(investor, 'tax_k1'),
       });
       continue;
     }
 
-    const { status, record } = await queueRecipient({
-      dedupeKey: `schedule_k1:${fund.id}:${taxYear}:${investor.id}:${investor.primaryEmail.toLowerCase()}`,
-      force: options.force,
-      entityType: 'schedule_k1',
-      entityId: fund.id,
-      investor,
-      createdBy,
-      filename: `k1-${fund.code.toLowerCase()}-${taxYear}-inv-${investor.id}.pdf`,
-      metadata: { fundId: fund.id, fundCode: fund.code, investorId: investor.id, taxYear },
-      renderPdf: async () => {
-        const k1 = await investorStatementService.generateScheduleK1Package(investor.id, fundId, taxYear);
-        return investorStatementService.renderScheduleK1Pdf(k1);
-      },
-      renderEmail: () => renderK1DeliveryEmail({ fundName: fund.name, fundCode: fund.code, taxYear, investorName: investor.name }),
+    const renderPdf = once(async () => {
+      const k1 = await investorStatementService.generateScheduleK1Package(investor.id, fundId, taxYear);
+      return investorStatementService.renderScheduleK1Pdf(k1);
     });
-    tallyOutcome(tally, status, record);
+    for (const recipient of recipients) {
+      const { status, record } = await queueRecipient({
+        dedupeKey: `schedule_k1:${fund.id}:${taxYear}:${investor.id}:${recipient.email.toLowerCase()}`,
+        force: options.force,
+        entityType: 'schedule_k1',
+        entityId: fund.id,
+        investor,
+        recipient,
+        createdBy,
+        filename: `k1-${fund.code.toLowerCase()}-${taxYear}-inv-${investor.id}.pdf`,
+        metadata: { fundId: fund.id, fundCode: fund.code, investorId: investor.id, taxYear, category: 'tax_k1' },
+        renderPdf,
+        renderEmail: () => renderK1DeliveryEmail({ fundName: fund.name, fundCode: fund.code, taxYear, investorName: investor.name }),
+      });
+      tallyOutcome(tally, status, record);
+    }
   }
 
   return { fundId: fund.id, fundCode: fund.code, taxYear, ...summary(tally) };

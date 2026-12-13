@@ -73,6 +73,30 @@ services:
       S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-stratcap-minio}
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-stratcap-minio-secret-change-me}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      # Outbound email for the notification outbox (logged to a JSON transport when SMTP_HOST is empty)
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      NOTIFICATION_WORKER_ENABLED: ${NOTIFICATION_WORKER_ENABLED:-true}
+      # FX rate feed (ECB needs no key; Open Exchange Rates needs OPENEXCHANGERATES_APP_ID)
+      FX_FEED_ENABLED: ${FX_FEED_ENABLED:-false}
+      FX_FEED_PROVIDER: ${FX_FEED_PROVIDER:-ecb}
+      FX_FEED_INTERVAL_MINUTES: ${FX_FEED_INTERVAL_MINUTES:-240}
+      OPENEXCHANGERATES_APP_ID: ${OPENEXCHANGERATES_APP_ID:-}
+      # Banking controls
+      WIRE_CHANGE_COOLING_OFF_HOURS: ${WIRE_CHANGE_COOLING_OFF_HOURS:-48}
+      # Single sign-on (both off unless enabled and fully configured)
+      OIDC_ENABLED: ${OIDC_ENABLED:-false}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_REDIRECT_URI: ${OIDC_REDIRECT_URI:-}
+      SAML_ENABLED: ${SAML_ENABLED:-false}
+      SAML_ENTRY_POINT: ${SAML_ENTRY_POINT:-}
+      SAML_ISSUER: ${SAML_ISSUER:-}
+      SAML_IDP_CERT: ${SAML_IDP_CERT:-}
+      SAML_CALLBACK_URL: ${SAML_CALLBACK_URL:-}
     # Longer than SHUTDOWN_TIMEOUT_MS so in-flight requests can drain before SIGKILL.
     stop_grace_period: 20s
     depends_on:

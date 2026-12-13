@@ -12,7 +12,7 @@ const WRITERS = ['admin', 'manager'];
 router.get('/rates', FXController.listRates);
 router.post('/rates', authorize(...WRITERS), FXController.upsertRate);
 router.post('/convert', FXController.convertAmount);
-router.get('/funds/:fundId/trial-balance', FXController.getTranslatedTrialBalance);
+router.get('/funds/:fundId/trial-balance', authorize(...STAFF), FXController.getTranslatedTrialBalance);
 
 router.get('/feeds/status', authorize(...STAFF), FXController.getFeedStatus);
 router.get('/feeds/runs', authorize(...STAFF), FXController.listFeedRuns);
