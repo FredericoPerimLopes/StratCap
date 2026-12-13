@@ -1,69 +1,93 @@
-version: '3.8'
-
 services:
-  # PostgreSQL Database
   postgres:
     image: postgres:15-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: stratcap
-      POSTGRES_USER: stratcap
-      POSTGRES_PASSWORD: stratcap123
+      POSTGRES_DB: ${POSTGRES_DB:-stratcap}
+      POSTGRES_USER: ${POSTGRES_USER:-stratcap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stratcap_prod_db_pass_2026}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./stratcap/database/init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./stratcap/database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-stratcap} -d ${POSTGRES_DB:-stratcap}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
       - stratcap-network
 
-  # Redis Cache
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
       - stratcap-network
 
-  # Backend API Server (Monolithic)
   backend:
     build:
-      context: ./stratcap/backend
-      dockerfile: Dockerfile
+      context: ./stratcap
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://stratcap:stratcap123@postgres:5432/stratcap
+      NODE_ENV: production
+      PORT: "8000"
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${POSTGRES_DB:-stratcap}
+      DB_USER: ${POSTGRES_USER:-stratcap}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-stratcap_prod_db_pass_2026}
+      DB_SSL: ${DB_SSL:-false}
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: your-secret-key-here
-      ENVIRONMENT: development
-      NODE_ENV: development
+      JWT_SECRET: ${JWT_SECRET:-stratcap-local-prod-jwt-secret-change-me-32chars}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-stratcap-local-prod-refresh-secret-change-me-32chars}
+      SESSION_SECRET: ${SESSION_SECRET:-stratcap-local-prod-session-secret-change-me-32chars}
+      MASTER_ENCRYPTION_KEY: ${MASTER_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      RATE_LIMIT_MAX_REQUESTS: ${RATE_LIMIT_MAX_REQUESTS:-5000}
+      LOG_DIR: /tmp/logs
+      UPLOAD_DIR: /tmp/uploads
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      RUN_DEMO_SEED: ${RUN_DEMO_SEED:-false}
     depends_on:
-      - postgres
-      - redis
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     networks:
       - stratcap-network
-    volumes:
-      - ./stratcap/backend:/app
-      - /app/node_modules
 
-  # Frontend Development Server
   frontend:
     build:
-      context: ./stratcap/frontend
-      dockerfile: Dockerfile.dev
+      context: ./stratcap
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+    restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "3000:80"
     environment:
-      REACT_APP_API_URL: http://localhost:8000
-    volumes:
-      - ./stratcap/frontend:/app
-      - /app/node_modules
+      API_UPSTREAM: backend:8000
+    depends_on:
+      backend:
+        condition: service_healthy
     networks:
       - stratcap-network
 
-  # pgAdmin for database management
   pgadmin:
     image: dpage/pgadmin4:latest
+    profiles: ["tools"]
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@stratcap.com
       PGADMIN_DEFAULT_PASSWORD: admin123
@@ -74,9 +98,9 @@ services:
     networks:
       - stratcap-network
 
-  # Redis Commander for Redis management
   redis-commander:
     image: rediscommander/redis-commander:latest
+    profiles: ["tools"]
     environment:
       REDIS_HOSTS: local:redis:6379
     ports:

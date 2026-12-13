@@ -38,6 +38,9 @@ import lpPortalRoutes from './routes/lpPortal';
 
 const app: Application = express();
 
+// Behind nginx / reverse proxy; allows express-rate-limit to read X-Forwarded-For accurately.
+app.set('trust proxy', process.env.TRUST_PROXY === 'false' ? false : 1);
+
 // Security middleware
 app.use(helmet());
 app.use(cors(config.cors));
