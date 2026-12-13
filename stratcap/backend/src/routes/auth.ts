@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import authController from '../controllers/authController';
-import { protect } from '../middleware/auth';
+import { protect, authorize } from '../middleware/auth';
 import { validate, schemas } from '../middleware/validation';
 
 const router = Router();
@@ -19,6 +19,10 @@ router.use(protect); // All routes below require authentication
 router.get('/profile', authController.getProfile);
 router.patch('/profile', authController.updateProfile);
 router.post('/password/change', validate(schemas.changePassword), authController.changePassword);
+
+// Session revocation
+router.post('/logout-all', authController.logoutAll);
+router.post('/users/:id/revoke-sessions', authorize('admin'), authController.revokeUserSessions);
 
 // MFA routes
 router.post('/mfa/setup', authController.setupMFA);

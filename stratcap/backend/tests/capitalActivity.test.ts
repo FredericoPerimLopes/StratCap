@@ -27,6 +27,8 @@ jest.mock('../src/services/CapitalCallService');
 jest.mock('../src/services/DistributionService');
 jest.mock('../src/services/AllocationService');
 jest.mock('../src/services/NotificationService');
+// Maker-checker gate (policy off by default) has its own suite in tests/p6Governance.test.ts.
+jest.mock('../src/services/governance/gate', () => ({ holdForApproval: jest.fn(async () => false) }));
 
 type MockedModel = Record<string, jest.Mock>;
 const MockedCapitalActivity = CapitalActivity as unknown as MockedModel;

@@ -19,11 +19,17 @@ interface UserAttributes {
   passwordChangedAt?: Date;
   /** LP portal link: the investor entity this login belongs to (null for internal staff). */
   investorEntityId?: number | null;
+  /** Every token issued before this instant is rejected (logout-all, password change, deactivation). */
+  tokensInvalidBefore?: Date | null;
+  /** SSO identity: stable IdP key + subject; returning SSO users are matched on these, never on email. */
+  ssoProvider?: string | null;
+  ssoSubject?: string | null;
+  ssoLinkedAt?: Date | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
 
-interface UserCreationAttributes extends Optional<UserAttributes, 'id' | 'isActive' | 'mfaEnabled' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordChangedAt' | 'investorEntityId' | 'createdAt' | 'updatedAt'> {}
+interface UserCreationAttributes extends Optional<UserAttributes, 'id' | 'isActive' | 'mfaEnabled' | 'mfaSecret' | 'mfaBackupCodes' | 'passwordChangedAt' | 'investorEntityId' | 'tokensInvalidBefore' | 'ssoProvider' | 'ssoSubject' | 'ssoLinkedAt' | 'createdAt' | 'updatedAt'> {}
 
 /** Credential fields never included when a user is serialized. */
 const SECRET_FIELDS = ['password', 'mfaSecret', 'mfaBackupCodes', 'passwordResetToken', 'passwordResetExpires'] as const;
@@ -44,6 +50,10 @@ class User extends Model<UserAttributes, UserCreationAttributes> implements User
   public passwordResetExpires?: Date;
   public passwordChangedAt?: Date;
   public investorEntityId?: number | null;
+  public tokensInvalidBefore?: Date | null;
+  public ssoProvider?: string | null;
+  public ssoSubject?: string | null;
+  public ssoLinkedAt?: Date | null;
   public readonly createdAt!: Date;
   public readonly updatedAt!: Date;
 
@@ -145,6 +155,24 @@ User.init(
       references: { model: 'InvestorEntities', key: 'id' },
       onUpdate: 'CASCADE',
       onDelete: 'SET NULL',
+    },
+    tokensInvalidBefore: {
+      type: DataTypes.DATE,
+      allowNull: true,
+    },
+    ssoProvider: {
+      type: DataTypes.STRING(512),
+      allowNull: true,
+      unique: 'users_sso_provider_subject_uidx',
+    },
+    ssoSubject: {
+      type: DataTypes.STRING(255),
+      allowNull: true,
+      unique: 'users_sso_provider_subject_uidx',
+    },
+    ssoLinkedAt: {
+      type: DataTypes.DATE,
+      allowNull: true,
     },
   },
   {

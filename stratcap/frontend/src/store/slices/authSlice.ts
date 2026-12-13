@@ -113,8 +113,12 @@ export const updateProfile = createAsyncThunk(
 export const changePassword = createAsyncThunk(
   'auth/changePassword',
   async (passwordData: { currentPassword: string; newPassword: string }) => {
-    await authAPI.changePassword(passwordData);
-    return passwordData;
+    // A password change revokes every earlier token; the API answers with a fresh pair.
+    const response = await authAPI.changePassword(passwordData);
+    const tokens = (response.data?.data ?? {}) as { token?: string; refreshToken?: string };
+    if (tokens.token) localStorage.setItem('token', tokens.token);
+    if (tokens.refreshToken) localStorage.setItem('refreshToken', tokens.refreshToken);
+    return { token: tokens.token ?? null, refreshToken: tokens.refreshToken ?? null };
   }
 );
 
@@ -226,8 +230,10 @@ const authSlice = createSlice({
       })
       
       // Change Password
-      .addCase(changePassword.fulfilled, (state) => {
+      .addCase(changePassword.fulfilled, (state, action) => {
         state.error = null;
+        if (action.payload.token) state.token = action.payload.token;
+        if (action.payload.refreshToken) state.refreshToken = action.payload.refreshToken;
       })
       .addCase(changePassword.rejected, (state, action) => {
         state.error = action.error.message || 'Password change failed';

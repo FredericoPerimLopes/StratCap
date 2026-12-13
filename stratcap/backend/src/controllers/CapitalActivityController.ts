@@ -12,6 +12,8 @@ import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { capitalActivityActionType, capitalActivityApprovalInput } from '../services/governance/builtInActions';
 
 /**
  * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
@@ -265,6 +267,9 @@ class CapitalActivityController {
       if (!activity) {
         return res.status(404).json({ error: 'Capital activity not found' });
       }
+
+      // Maker-checker: with the policy on, park the approval for a second user (202) instead.
+      if (await holdForApproval(req as any, res, capitalActivityActionType(activity), () => capitalActivityApprovalInput(activity))) return res;
 
       if (activity.eventType === 'capital_call') {
         await this.capitalCallService.approveCapitalCall(activity.id, userId);
@@ -769,7 +774,8 @@ class CapitalActivityController {
   }
 
   /**
-   * Dispatch official PDF Capital Call / Distribution Notices to investors with queue logging
+   * Queue official PDF Capital Call / Distribution Notices for every investor (sent asynchronously
+   * by the notification worker). Recipients already queued for this notice are skipped unless force.
    */
   async dispatchNotices(req: Request, res: Response) {
     try {
@@ -782,8 +788,14 @@ class CapitalActivityController {
         return res.status(401).json({ success: false, error: 'Authentication required' });
       }
 
-      const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId);
-      return res.status(200).json({ success: true, data: result });
+      const force = req.body?.force;
+      if (force !== undefined && typeof force !== 'boolean') {
+        return res.status(400).json({ success: false, error: 'force must be a boolean' });
+      }
+
+      // Renders and stores the PDFs, then queues one email per investor; the worker sends them.
+      const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId, { force: force === true });
+      return res.status(202).json({ success: true, data: result });
     } catch (error) {
       return sendActivityError(res, error, 'Failed to dispatch capital activity notices');
     }

@@ -1,67 +1,27 @@
-import nodemailer from 'nodemailer';
-import PDFDocument from 'pdfkit';
 import CapitalActivity from '../models/CapitalActivity';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import NotificationTemplate from '../models/NotificationTemplate';
-import NotificationQueue from '../models/NotificationQueue';
 import InvestorEntity from '../models/InvestorEntity';
 import Fund from '../models/Fund';
 import Commitment from '../models/Commitment';
-import investorStatementService from './InvestorStatementService';
-import { AppError } from '../middleware/errorHandler';
+import { createMailTransporter } from './notifications/mailer';
+import { DirectEmailParams, sendEmailNowWithLog } from './notifications/directSend';
+import { NoticePdfData, renderCapitalCallNoticePdf } from './notifications/noticePdf';
+import {
+  DispatchOptions,
+  dispatchCapitalActivityNotices,
+  dispatchFundK1Packages,
+  getDispatchHistory,
+} from './notifications/dispatch';
+import {
+  generateNotificationContent,
+  NotificationData,
+  NotificationRecipient,
+  prepareTemplateVariables,
+} from './notifications/templateEngine';
 
-export interface NotificationRecipient {
-  email: string;
-  name: string;
-  type: 'primary' | 'secondary' | 'cc' | 'bcc';
-}
-
-export interface NotificationData {
-  subject: string;
-  body: string;
-  recipients: NotificationRecipient[];
-  attachments?: Array<{
-    filename: string;
-    content: Buffer;
-    contentType: string;
-  }>;
-  metadata: Record<string, any>;
-}
-
-export interface TemplateVariables {
-  fund: {
-    name: string;
-    code: string;
-    currency: string;
-  };
-  investor: {
-    name: string;
-    legalName: string;
-    primaryContact?: string;
-    primaryEmail?: string;
-  };
-  capitalActivity: {
-    eventType: string;
-    eventNumber: string;
-    eventDate: string;
-    dueDate?: string;
-    description: string;
-    totalAmount: string;
-  };
-  allocation: {
-    amount: string;
-    percentageOfCommitment: string;
-    percentageOfTotal: string;
-    dueDate?: string;
-  };
-  commitment: {
-    commitmentAmount: string;
-    capitalCalled: string;
-    capitalReturned: string;
-    unfundedCommitment: string;
-  };
-}
+export type { NotificationData, NotificationRecipient, TemplateVariables } from './notifications/templateEngine';
 
 class NotificationService {
   /**
@@ -104,7 +64,7 @@ class NotificationService {
     }
 
     // Prepare template variables
-    const variables = this.prepareTemplateVariables(
+    const variables = prepareTemplateVariables(
       fund,
       investorEntity,
       capitalActivity,
@@ -118,7 +78,7 @@ class NotificationService {
     );
 
     // Generate notification content
-    const notificationData = await this.generateNotificationContent(
+    const notificationData = await generateNotificationContent(
       template,
       variables,
       investorEntity
@@ -177,7 +137,7 @@ class NotificationService {
     }
 
     // Prepare template variables with distribution-specific data
-    const variables = this.prepareTemplateVariables(
+    const variables = prepareTemplateVariables(
       fund,
       investorEntity,
       capitalActivity,
@@ -195,7 +155,7 @@ class NotificationService {
     );
 
     // Generate notification content
-    const notificationData = await this.generateNotificationContent(
+    const notificationData = await generateNotificationContent(
       template,
       variables,
       investorEntity
@@ -261,133 +221,6 @@ class NotificationService {
     // Generate and send reminder notification
     // Implementation similar to capital call notification
     // but with reminder-specific template and urgency
-  }
-
-  /**
-   * Prepare template variables from models
-   */
-  private prepareTemplateVariables(
-    fund: Fund,
-    investorEntity: InvestorEntity,
-    capitalActivity: CapitalActivity,
-    commitment: any,
-    allocationData: Record<string, any>
-  ): TemplateVariables {
-    return {
-      fund: {
-        name: fund.name,
-        code: fund.code,
-        currency: fund.currency,
-      },
-      investor: {
-        name: investorEntity.name,
-        legalName: investorEntity.legalName,
-        primaryContact: investorEntity.primaryContact,
-        primaryEmail: investorEntity.primaryEmail,
-      },
-      capitalActivity: {
-        eventType: capitalActivity.eventType,
-        eventNumber: capitalActivity.eventNumber,
-        eventDate: capitalActivity.eventDate.toISOString().split('T')[0],
-        dueDate: capitalActivity.dueDate?.toISOString().split('T')[0],
-        description: capitalActivity.description,
-        totalAmount: capitalActivity.totalAmount,
-      },
-      allocation: {
-        amount: allocationData.amount?.toString() || '0',
-        percentageOfCommitment: allocationData.percentageOfCommitment?.toString() || '0',
-        percentageOfTotal: allocationData.percentageOfTotal?.toString() || '0',
-        dueDate: allocationData.dueDate,
-      },
-      commitment: {
-        commitmentAmount: commitment.commitmentAmount,
-        capitalCalled: commitment.capitalCalled,
-        capitalReturned: commitment.capitalReturned,
-        unfundedCommitment: commitment.unfundedCommitment,
-      },
-    };
-  }
-
-  /**
-   * Generate notification content from template
-   */
-  private async generateNotificationContent(
-    template: NotificationTemplate,
-    variables: TemplateVariables,
-    investorEntity: InvestorEntity
-  ): Promise<NotificationData> {
-    // Simple template variable replacement (can be enhanced with proper templating engine)
-    let subject = template.subject;
-    let body = template.bodyTemplate;
-
-    // Replace variables in subject and body
-    const flatVariables = this.flattenVariables(variables);
-    
-    for (const [key, value] of Object.entries(flatVariables)) {
-      const placeholder = `{{${key}}}`;
-      subject = subject.replace(new RegExp(placeholder, 'g'), String(value || ''));
-      body = body.replace(new RegExp(placeholder, 'g'), String(value || ''));
-    }
-
-    // Determine recipients
-    const recipients: NotificationRecipient[] = [];
-    
-    if (investorEntity.primaryEmail) {
-      recipients.push({
-        email: investorEntity.primaryEmail,
-        name: investorEntity.primaryContact || investorEntity.name,
-        type: 'primary',
-      });
-    }
-
-    // Add default recipients from template
-    if (template.defaultRecipients) {
-      const defaultRecipients = template.defaultRecipients as any;
-      if (defaultRecipients.cc) {
-        defaultRecipients.cc.forEach((email: string) => {
-          recipients.push({ email, name: email, type: 'cc' });
-        });
-      }
-      if (defaultRecipients.bcc) {
-        defaultRecipients.bcc.forEach((email: string) => {
-          recipients.push({ email, name: email, type: 'bcc' });
-        });
-      }
-    }
-
-    return {
-      subject,
-      body,
-      recipients,
-      metadata: {
-        templateId: template.id,
-        templateVersion: template.version,
-        investorEntityId: investorEntity.id,
-        generatedAt: new Date().toISOString(),
-      },
-    };
-  }
-
-  /**
-   * Flatten nested variables for template replacement
-   */
-  private flattenVariables(
-    variables: TemplateVariables,
-    prefix = ''
-  ): Record<string, string> {
-    const flattened: Record<string, string> = {};
-
-    for (const [key, value] of Object.entries(variables)) {
-      const fullKey = prefix ? `${prefix}.${key}` : key;
-
-      if (typeof value === 'object' && value !== null) {
-        Object.assign(flattened, this.flattenVariables(value, fullKey));
-      } else {
-        flattened[fullKey] = String(value || '');
-      }
-    }
-
-    return flattened;
   }
 
   /**
@@ -467,364 +300,38 @@ class NotificationService {
   }
 
   private createMailTransporter() {
-    if (process.env.SMTP_HOST && process.env.SMTP_HOST.trim() && process.env.NODE_ENV !== 'test') {
-      return {
-        transportMode: 'smtp' as const,
-        transporter: nodemailer.createTransport({
-          host: process.env.SMTP_HOST.trim(),
-          port: Number(process.env.SMTP_PORT || 587),
-          secure: process.env.SMTP_SECURE === 'true',
-          ...(process.env.SMTP_USER
-            ? {
-                auth: {
-                  user: process.env.SMTP_USER,
-                  pass: process.env.SMTP_PASS || '',
-                },
-              }
-            : {}),
-        }),
-      };
-    }
-
-    return {
-      transportMode: 'json' as const,
-      transporter: nodemailer.createTransport({ jsonTransport: true }),
-    };
+    return createMailTransporter();
   }
 
   /** Render an official Capital Call / Distribution Notice PDF buffer via pdfkit. */
-  async renderCapitalCallNoticePdf(data: {
-    fundName: string;
-    fundCode: string;
-    currency: string;
-    eventType: string;
-    eventNumber: string;
-    eventDate: string;
-    dueDate?: string;
-    description: string;
-    totalAmount: string;
-    investorName: string;
-    allocationAmount: string;
-    unfundedCommitment?: string;
-  }): Promise<Buffer> {
-    return new Promise<Buffer>((resolve, reject) => {
-      const title =
-        data.eventType === 'distribution' ? 'Distribution Notice' : 'Capital Call Notice';
-      const doc = new PDFDocument({
-        size: 'LETTER',
-        margin: 50,
-        info: {
-          Title: `${title} ${data.eventNumber} - ${data.investorName}`,
-          Author: 'StratCap',
-        },
-      });
-      const chunks: Buffer[] = [];
-      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
-
-      doc.font('Helvetica-Bold').fontSize(18).text(data.fundName, { align: 'left' });
-      doc.font('Helvetica').fontSize(12).text(`${title} #${data.eventNumber} (${data.fundCode})`);
-      doc.moveDown(0.5);
-      doc.moveTo(50, doc.y).lineTo(560, doc.y).stroke();
-      doc.moveDown(0.8);
-
-      const line = (label: string, value: string) => {
-        doc.font('Helvetica-Bold').fontSize(10).text(`${label}: `, { continued: true });
-        doc.font('Helvetica').text(value);
-      };
-
-      line('Investor', data.investorName);
-      line('Event Date', data.eventDate);
-      if (data.dueDate) line('Due Date', data.dueDate);
-      line('Currency', data.currency);
-      line('Total Event Amount', `${data.currency} ${data.totalAmount}`);
-      line('Investor Allocation', `${data.currency} ${data.allocationAmount}`);
-      if (data.unfundedCommitment !== undefined) {
-        line('Remaining Unfunded Commitment', `${data.currency} ${data.unfundedCommitment}`);
-      }
-      doc.moveDown(0.8);
-      doc.font('Helvetica-Bold').text('Purpose / Description');
-      doc.font('Helvetica').text(data.description || title);
-      doc.moveDown(1.5);
-      doc.fontSize(9).text('Issued via StratCap Institutional Platform.', { align: 'left' });
-
-      doc.end();
-    });
+  async renderCapitalCallNoticePdf(data: NoticePdfData): Promise<Buffer> {
+    return renderCapitalCallNoticePdf(data);
   }
 
-  /** Persist a NotificationQueue entry and dispatch email (with optional PDF attachments). */
-  async dispatchEmailWithQueue(params: {
-    recipientId: number;
-    recipientType?: 'user' | 'investor' | 'group';
-    toEmail: string;
-    subject: string;
-    textBody: string;
-    attachments?: Array<{ filename: string; content: Buffer; contentType: string }>;
-    createdBy: number;
-    entityType?: string;
-    entityId?: number;
-    metadata?: Record<string, any>;
-  }) {
-    const queueItem = await NotificationQueue.createEmailNotification(
-      params.recipientId,
-      params.recipientType || 'investor',
-      params.toEmail,
-      params.subject,
-      params.textBody,
-      params.createdBy,
-      {
-        priority: 'high',
-        entityType: params.entityType,
-        entityId: params.entityId,
-        metadata: params.metadata,
-      }
-    );
-
-    const { transporter, transportMode } = this.createMailTransporter();
-    try {
-      const info: any = await transporter.sendMail({
-        from: process.env.SMTP_FROM || 'notices@stratcap.local',
-        to: params.toEmail,
-        subject: params.subject,
-        text: params.textBody,
-        attachments: params.attachments?.map((a) => ({
-          filename: a.filename,
-          content: a.content,
-          contentType: a.contentType,
-        })),
-      });
-
-      await queueItem.update({
-        status: 'sent',
-        sentAt: new Date(),
-        metadata: {
-          ...(queueItem.metadata || {}),
-          transportMode,
-          messageId: info?.messageId || null,
-          attachmentFilenames: params.attachments?.map((a) => a.filename) || [],
-        },
-      });
-
-      return {
-        queueId: queueItem.id,
-        status: 'sent' as const,
-        transportMode,
-        messageId: info?.messageId || null,
-      };
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      await queueItem.markAsFailed(reason);
-      return {
-        queueId: queueItem.id,
-        status: 'failed' as const,
-        transportMode,
-        error: reason,
-      };
-    }
+  /**
+   * Send one email now (not through the outbox worker) and log it in NotificationQueue. Bulk LP
+   * mailings use the queued dispatch methods below instead.
+   */
+  async dispatchEmailWithQueue(params: DirectEmailParams) {
+    return sendEmailNowWithLog(params);
   }
 
-  /** Generate PDF notices for every investor allocation on a capital activity and email them. */
-  async dispatchCapitalActivityNotices(activityId: number, createdBy: number) {
-    const activity = await CapitalActivity.findByPk(activityId, {
-      include: [
-        { model: Fund, as: 'fund' },
-        {
-          model: CapitalAllocation,
-          as: 'capitalAllocations',
-          include: [
-            { model: InvestorEntity, as: 'investorEntity' },
-            { model: Commitment, as: 'commitment' },
-          ],
-        },
-        {
-          model: DistributionAllocation,
-          as: 'distributionAllocations',
-          include: [
-            { model: InvestorEntity, as: 'investorEntity' },
-            { model: Commitment, as: 'commitment' },
-          ],
-        },
-      ],
-    });
-
-    if (!activity) {
-      throw new AppError('Capital activity not found', 404);
-    }
-
-    const fund = (activity as any).fund as Fund | undefined;
-    const isDistribution = activity.eventType === 'distribution';
-    const allocations: any[] = isDistribution
-      ? (activity as any).distributionAllocations || []
-      : (activity as any).capitalAllocations || [];
-
-    let dispatched = 0;
-    let skipped = 0;
-    let failed = 0;
-    const records: any[] = [];
-
-    for (const allocation of allocations) {
-      const investor: InvestorEntity | undefined = allocation.investorEntity;
-      const commitment: Commitment | undefined = allocation.commitment;
-      if (!investor || !investor.primaryEmail) {
-        skipped += 1;
-        records.push({
-          allocationId: allocation.id,
-          investorId: allocation.investorEntityId,
-          investorName: investor?.name || 'Unknown Investor',
-          status: 'skipped',
-          reason: 'Missing investor primaryEmail',
-        });
-        continue;
-      }
-
-      const amount = String(
-        isDistribution ? allocation.netDistribution || allocation.totalDistribution : allocation.allocationAmount
-      );
-      const eventDate = new Date(activity.eventDate).toISOString().split('T')[0];
-      const dueDate = activity.dueDate ? new Date(activity.dueDate).toISOString().split('T')[0] : undefined;
-      const currency = fund?.currency || activity.currency || 'USD';
-
-      const pdf = await this.renderCapitalCallNoticePdf({
-        fundName: fund?.name || `Fund #${activity.fundId}`,
-        fundCode: fund?.code || String(activity.fundId),
-        currency,
-        eventType: activity.eventType,
-        eventNumber: activity.eventNumber,
-        eventDate,
-        dueDate,
-        description: activity.description,
-        totalAmount: String(activity.totalAmount),
-        investorName: investor.legalName || investor.name,
-        allocationAmount: amount,
-        unfundedCommitment: commitment ? String(commitment.unfundedCommitment) : undefined,
-      });
-
-      const noticeTitle = isDistribution ? 'Distribution Notice' : 'Capital Call Notice';
-      const subject = `${fund?.code || 'Fund'} - ${noticeTitle} ${activity.eventNumber}`;
-      const filename = `${(fund?.code || 'fund').toLowerCase()}-${activity.eventNumber}-inv-${investor.id}.pdf`;
-
-      const dispatchRes = await this.dispatchEmailWithQueue({
-        recipientId: investor.id,
-        recipientType: 'investor',
-        toEmail: investor.primaryEmail,
-        subject,
-        textBody: `Dear ${investor.name},\n\nAttached please find your ${noticeTitle} (${activity.eventNumber}) for ${fund?.name || 'the fund'} in the amount of ${currency} ${amount}.\n\nStratCap Operations`,
-        attachments: [{ filename, content: pdf, contentType: 'application/pdf' }],
-        createdBy,
-        entityType: 'capital_activity',
-        entityId: activity.id,
-        metadata: {
-          activityId: activity.id,
-          allocationId: allocation.id,
-          eventNumber: activity.eventNumber,
-          eventType: activity.eventType,
-        },
-      });
-
-      if (dispatchRes.status === 'sent') {
-        dispatched += 1;
-        const sentLog = { ...(allocation.notificationsSent || {}) };
-        sentLog[`dispatch_${Date.now()}`] = {
-          sentAt: new Date().toISOString(),
-          recipient: investor.primaryEmail,
-          queueId: dispatchRes.queueId,
-          transportMode: dispatchRes.transportMode,
-          filename,
-        };
-        await allocation.update({ notificationsSent: sentLog });
-      } else {
-        failed += 1;
-      }
-
-      records.push({
-        allocationId: allocation.id,
-        investorId: investor.id,
-        investorName: investor.name,
-        email: investor.primaryEmail,
-        ...dispatchRes,
-      });
-    }
-
-    return { activityId: activity.id, dispatched, skipped, failed, records };
+  /**
+   * Queue PDF notices for every investor allocation on a capital activity. Delivery happens in the
+   * notification worker (src/services/notifications/worker.ts), not in this call.
+   */
+  async dispatchCapitalActivityNotices(activityId: number, createdBy: number, options: DispatchOptions = {}) {
+    return dispatchCapitalActivityNotices(activityId, createdBy, options);
   }
 
-  /** Render Schedule K-1 PDFs for active investors in a fund and email them. */
-  async dispatchFundK1Packages(fundId: number, taxYear: number, createdBy: number) {
-    const fund = await Fund.findByPk(fundId);
-    if (!fund) {
-      throw new AppError('Fund not found', 404);
-    }
-
-    const commitments = await Commitment.findAll({
-      where: { fundId, status: ['active', 'pending'] },
-      include: [{ model: InvestorEntity, as: 'investorEntity' }],
-    });
-
-    const seenInvestors = new Set<number>();
-    let dispatched = 0;
-    let skipped = 0;
-    let failed = 0;
-    const records: any[] = [];
-
-    for (const c of commitments) {
-      const investor = (c as any).investorEntity as InvestorEntity | undefined;
-      if (!investor || seenInvestors.has(investor.id)) continue;
-      seenInvestors.add(investor.id);
-
-      if (!investor.primaryEmail) {
-        skipped += 1;
-        records.push({
-          investorId: investor.id,
-          investorName: investor.name,
-          status: 'skipped',
-          reason: 'Missing investor primaryEmail',
-        });
-        continue;
-      }
-
-      const k1 = await investorStatementService.generateScheduleK1Package(investor.id, fundId, taxYear);
-      const pdf = await investorStatementService.renderScheduleK1Pdf(k1);
-      const filename = `k1-${fund.code.toLowerCase()}-${taxYear}-inv-${investor.id}.pdf`;
-      const subject = `${fund.code} - Schedule K-1 Package (Tax Year ${taxYear})`;
-
-      const dispatchRes = await this.dispatchEmailWithQueue({
-        recipientId: investor.id,
-        recipientType: 'investor',
-        toEmail: investor.primaryEmail,
-        subject,
-        textBody: `Dear ${investor.name},\n\nAttached is your Tax Year ${taxYear} Schedule K-1 (Form 1065) tax package for ${fund.name}.\n\nStratCap Tax & Reporting`,
-        attachments: [{ filename, content: pdf, contentType: 'application/pdf' }],
-        createdBy,
-        entityType: 'schedule_k1',
-        entityId: fund.id,
-        metadata: { fundId: fund.id, fundCode: fund.code, investorId: investor.id, taxYear },
-      });
-
-      if (dispatchRes.status === 'sent') dispatched += 1;
-      else failed += 1;
-
-      records.push({
-        investorId: investor.id,
-        investorName: investor.name,
-        email: investor.primaryEmail,
-        ...dispatchRes,
-      });
-    }
-
-    return { fundId: fund.id, fundCode: fund.code, taxYear, dispatched, skipped, failed, records };
+  /** Queue Schedule K-1 PDFs for the active investors in a fund (sent by the notification worker). */
+  async dispatchFundK1Packages(fundId: number, taxYear: number, createdBy: number, options: DispatchOptions = {}) {
+    return dispatchFundK1Packages(fundId, taxYear, createdBy, options);
   }
 
   /** Fetch audit history of dispatched notices and K-1 emails. */
   async getDispatchHistory(filters?: { entityType?: string; entityId?: number; limit?: number }) {
-    const where: Record<string, any> = { type: 'email' };
-    if (filters?.entityType) where.entityType = filters.entityType;
-    if (filters?.entityId) where.entityId = filters.entityId;
-    return NotificationQueue.findAll({
-      where,
-      order: [['createdAt', 'DESC'], ['id', 'DESC']],
-      limit: Math.min(200, Math.max(1, Number(filters?.limit || 50))),
-    });
+    return getDispatchHistory(filters);
   }
 
   /**

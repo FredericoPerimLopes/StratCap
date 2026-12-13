@@ -21,6 +21,7 @@ import Fund from '../src/models/Fund';
 import Commitment from '../src/models/Commitment';
 import NotificationService from '../src/services/NotificationService';
 import investorStatementService from '../src/services/InvestorStatementService';
+import { resetStorageForTests } from '../src/services/storage';
 
 describe('P5 Institutional Features Unit Suite', () => {
   afterEach(() => {
@@ -299,15 +300,27 @@ describe('P5 Institutional Features Unit Suite', () => {
         ],
       } as any);
 
-      jest.spyOn(svc, 'dispatchEmailWithQueue').mockResolvedValue({
-        queueId: 88,
-        status: 'sent',
-        transportMode: 'json',
-        messageId: 'msg-88',
-      });
+      // P6: dispatch stores each PDF and queues an outbox row; the worker sends it later.
+      const stored: string[] = [];
+      resetStorageForTests({
+        name: 'local',
+        put: jest.fn(async (key: string, body: Buffer) => {
+          stored.push(key);
+          return { driver: 'local', key, size: body.length, contentType: 'application/pdf' };
+        }),
+        delete: jest.fn(),
+      } as any);
+      jest.spyOn(NotificationQueue, 'findOne').mockResolvedValue(null);
+      jest.spyOn(NotificationQueue, 'create').mockImplementation((async (values: any) => ({
+        id: 88,
+        ...values,
+        retryCount: 0,
+      })) as any);
 
       const actRes = await svc.dispatchCapitalActivityNotices(5, 1);
       expect(actRes.dispatched).toBe(1);
+      expect(actRes.queued).toBe(1);
+      expect(stored).toHaveLength(1);
       expect(actRes.skipped).toBe(1);
       expect(allocUpdate).toHaveBeenCalledTimes(1);
 
@@ -321,6 +334,7 @@ describe('P5 Institutional Features Unit Suite', () => {
       const k1Res = await svc.dispatchFundK1Packages(1, 2025, 1);
       expect(k1Res.dispatched).toBe(1);
       expect(k1Res.failed).toBe(0);
+      resetStorageForTests();
     });
   });
 });

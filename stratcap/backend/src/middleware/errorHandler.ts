@@ -1,5 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import logger from '../utils/logger';
+import { sendAlert } from '../utils/alerting';
+import { getRoutePattern } from '../utils/metrics';
 
 export class AppError extends Error {
   statusCode: number;
@@ -86,6 +88,14 @@ export const errorHandler = (
   // The stack goes to the log only, never into the response.
   if (statusCode >= 500) {
     logger.error({ ...entry, stack: err.stack });
+    sendAlert({
+      kind: 'http_5xx',
+      status: statusCode,
+      method: req.method,
+      route: getRoutePattern(req),
+      errorName: err.name,
+      message: err.message,
+    });
   } else {
     logger.warn(entry);
   }

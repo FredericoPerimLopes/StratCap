@@ -1288,8 +1288,14 @@ export class ReportController {
         throw new AppError('Authentication required', 401);
       }
 
-      const result = await notificationService.dispatchFundK1Packages(fundId, taxYear, userId);
-      res.status(200).json({ success: true, data: result });
+      const force = req.body?.force;
+      if (force !== undefined && typeof force !== 'boolean') {
+        throw new AppError('force must be a boolean', 400);
+      }
+
+      // Renders and stores each K-1, then queues one email per investor; the worker sends them.
+      const result = await notificationService.dispatchFundK1Packages(fundId, taxYear, userId, { force: force === true });
+      res.status(202).json({ success: true, data: result });
     } catch (error) {
       next(error);
     }
@@ -1297,6 +1303,11 @@ export class ReportController {
 
   getDispatchHistory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
+      // Lists every LP's email address: internal staff only, never LP (viewer) accounts.
+      const role = (req as any).user?.role;
+      if (!['admin', 'manager', 'analyst'].includes(role)) {
+        throw new AppError('You do not have permission to perform this action', 403);
+      }
       const entityType = req.query.entityType as string | undefined;
       const entityId = req.query.entityId !== undefined ? Number(req.query.entityId) : undefined;
       const limit = req.query.limit !== undefined ? Number(req.query.limit) : 50;

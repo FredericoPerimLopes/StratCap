@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { capitalActivityAPI } from '../../services/api';
 import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
+import { approvalPendingMessage } from '../../services/governanceApi';
 import {
   PlusIcon,
   MagnifyingGlassIcon,
@@ -91,6 +92,7 @@ const CapitalActivityList: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [processing, setProcessing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   useEffect(() => {
     fetchActivities();
@@ -270,7 +272,7 @@ const CapitalActivityList: React.FC = () => {
 
   const handleApprove = async (id: number) => {
     try {
-      await capitalActivityAPI.approve(id);
+      setActionNotice(approvalPendingMessage(await capitalActivityAPI.approve(id)));
       await fetchActivities();
     } catch (error) {
       setActionError(apiErrorMessage(error, 'Failed to approve capital activity'));
@@ -279,7 +281,7 @@ const CapitalActivityList: React.FC = () => {
 
   const handleComplete = async (id: number) => {
     try {
-      await capitalActivityAPI.complete(id);
+      setActionNotice(approvalPendingMessage(await capitalActivityAPI.complete(id)));
       await fetchActivities();
     } catch (error) {
       setActionError(apiErrorMessage(error, 'Failed to complete capital activity'));
@@ -417,6 +419,13 @@ const CapitalActivityList: React.FC = () => {
         <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded flex justify-between" role="alert">
           <span>{actionError}</span>
           <button onClick={() => setActionError(null)} className="underline">Dismiss</button>
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 px-4 py-3 rounded flex justify-between" role="status">
+          <span>{actionNotice}</span>
+          <button onClick={() => setActionNotice(null)} className="underline">Dismiss</button>
         </div>
       )}
 

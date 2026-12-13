@@ -4,6 +4,8 @@ import { Op, Transaction } from 'sequelize';
 import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
 import { AppError } from '../middleware/errorHandler';
+import { holdForApproval } from '../services/governance/gate';
+import { journalEntryInput } from '../services/governance/builtInActions';
 
 /** Map an error to its HTTP status: AppError carries one, anything else is a 400. */
 const errorStatus = (error: unknown): number =>
@@ -167,6 +169,8 @@ export class GeneralLedgerController {
    * Post a journal entry
    */
   postJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    // Maker-checker: with the policy on, park the posting for a second user (202) instead.
+    if (await holdForApproval(req, res, 'journal_entry_post', () => journalEntryInput(req.params.id, 'post'))) return;
     const transaction: Transaction = await sequelize.transaction();
     
     try {
@@ -199,6 +203,7 @@ export class GeneralLedgerController {
    * Reverse a journal entry
    */
   reverseJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
+    if (await holdForApproval(req, res, 'journal_entry_reverse', () => journalEntryInput(req.params.id, 'reverse', req.body?.reversalReason))) return;
     const transaction: Transaction = await sequelize.transaction();
     
     try {

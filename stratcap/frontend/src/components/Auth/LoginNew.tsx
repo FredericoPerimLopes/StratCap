@@ -28,6 +28,7 @@ import * as yup from 'yup';
 
 import { RootState, AppDispatch } from '../../store/store';
 import { clearError, login, setCredentials } from '../../store/slices/authSlice';
+import SsoLoginButtons from '../../pages/auth/SsoLoginButtons';
 
 const validationSchema = yup.object({
   email: yup
@@ -330,6 +331,8 @@ const LoginNew: React.FC = () => {
                     )}
                   </Button>
                 </form>
+
+                <SsoLoginButtons />
 
                 <Divider sx={{ mb: 3 }} />
 

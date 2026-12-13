@@ -18,12 +18,20 @@ import {
   Typography,
 } from '@mui/material';
 import { CurrencyExchange as FxIcon } from '@mui/icons-material';
+import { useSelector } from 'react-redux';
 import { fundAPI, fxAPI } from '../../services/api';
+import { RootState } from '../../store/store';
 import { apiErrorMessage, asList, asRecord, formatMoney } from '../../utils/apiData';
+import FxFeedPanel from './FxFeedPanel';
+import FxRevaluationPanel from './FxRevaluationPanel';
+import TranslatedTrialBalanceCard from './TranslatedTrialBalanceCard';
 
 const todayIso = () => new Date().toISOString().split('T')[0];
 
 const FXManagementPage: React.FC = () => {
+  const role = useSelector((state: RootState) => state.auth.user?.role);
+  const canWrite = role === 'admin' || role === 'manager';
+  const isStaff = canWrite || role === 'analyst';
   const [rates, setRates] = useState<any[]>([]);
   const [funds, setFunds] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -46,9 +54,6 @@ const FXManagementPage: React.FC = () => {
   });
   const [convertResult, setConvertResult] = useState<any | null>(null);
 
-  const [selectedFundId, setSelectedFundId] = useState<number | ''>('');
-  const [targetCurrency, setTargetCurrency] = useState('EUR');
-  const [translatedTb, setTranslatedTb] = useState<any | null>(null);
 
   const loadData = useCallback(async () => {
     setError(null);
@@ -58,9 +63,7 @@ const FXManagementPage: React.FC = () => {
         fundAPI.getAll({ limit: 100 }),
       ]);
       setRates(asList(ratesRes.data));
-      const fundList = asList(fundsRes.data);
-      setFunds(fundList);
-      setSelectedFundId((curr) => curr || fundList[0]?.id || '');
+      setFunds(asList(fundsRes.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load FX rates'));
     }
@@ -91,17 +94,6 @@ const FXManagementPage: React.FC = () => {
       setConvertResult(asRecord(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'FX conversion failed'));
-    }
-  };
-
-  const handleTranslateTb = async () => {
-    if (!selectedFundId) return;
-    setError(null);
-    try {
-      const res = await fxAPI.getTranslatedTrialBalance(Number(selectedFundId), { targetCurrency });
-      setTranslatedTb(asRecord(res.data));
-    } catch (err) {
-      setError(apiErrorMessage(err, 'Failed to translate trial balance'));
     }
   };
 
@@ -227,6 +219,8 @@ const FXManagementPage: React.FC = () => {
         </Card>
       </Box>
 
+      {isStaff && <FxFeedPanel canWrite={canWrite} onRatesChanged={loadData} />}
+
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Typography variant="h6" gutterBottom>
@@ -263,81 +257,9 @@ const FXManagementPage: React.FC = () => {
         </CardContent>
       </Card>
 
-      <Card>
-        <CardContent>
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems={{ sm: 'center' }} sx={{ mb: 2 }}>
-            <Typography variant="h6" sx={{ flexGrow: 1 }}>
-              Translated Fund Trial Balance
-            </Typography>
-            <TextField
-              select
-              label="Fund"
-              size="small"
-              sx={{ minWidth: 240 }}
-              value={selectedFundId}
-              onChange={(e) => setSelectedFundId(Number(e.target.value))}
-            >
-              {funds.map((f) => (
-                <MenuItem key={f.id} value={f.id}>
-                  {f.name} ({f.currency || 'USD'})
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              label="Reporting Currency"
-              size="small"
-              sx={{ width: 150 }}
-              value={targetCurrency}
-              onChange={(e) => setTargetCurrency(e.target.value.toUpperCase())}
-            />
-            <Button variant="contained" onClick={handleTranslateTb} disabled={!selectedFundId}>
-              Translate TB
-            </Button>
-          </Stack>
+      {isStaff && <FxRevaluationPanel funds={funds} canWrite={canWrite} />}
 
-          {translatedTb && (
-            <>
-              <Alert severity={translatedTb.summary?.isBalanced ? 'success' : 'warning'} sx={{ mb: 2 }}>
-                {translatedTb.fundName}: {translatedTb.sourceCurrency} -&gt; {translatedTb.targetCurrency} ·
-                Closing Rate {translatedTb.closingRate} · Average Rate {translatedTb.averageRate} ·
-                CTA Reserve: {formatMoney(translatedTb.summary?.ctaAmount || 0, translatedTb.targetCurrency)}
-              </Alert>
-              <TableContainer>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>Account</TableCell>
-                      <TableCell>Type</TableCell>
-                      <TableCell>Rule</TableCell>
-                      <TableCell align="right">Rate</TableCell>
-                      <TableCell align="right">Translated Debit</TableCell>
-                      <TableCell align="right">Translated Credit</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {(translatedTb.accounts || []).map((acc: any, idx: number) => (
-                      <TableRow key={`${acc.accountNumber}-${idx}`}>
-                        <TableCell>
-                          {acc.accountNumber} — {acc.accountName}
-                        </TableCell>
-                        <TableCell>{acc.accountType}</TableCell>
-                        <TableCell>{acc.rateRule}</TableCell>
-                        <TableCell align="right">{acc.rateApplied}</TableCell>
-                        <TableCell align="right">
-                          {formatMoney(acc.translatedDebitBalance, translatedTb.targetCurrency)}
-                        </TableCell>
-                        <TableCell align="right">
-                          {formatMoney(acc.translatedCreditBalance, translatedTb.targetCurrency)}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </>
-          )}
-        </CardContent>
-      </Card>
+      <TranslatedTrialBalanceCard funds={funds} />
     </Box>
   );
 };

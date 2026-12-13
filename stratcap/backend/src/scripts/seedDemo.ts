@@ -14,6 +14,7 @@ import {
   InfrastructureAsset,
 } from '../models';
 import { GeneralLedgerService } from '../services/GeneralLedgerService';
+import { seedFxDemoBalances } from '../services/fx/fxDemoSeed';
 
 export async function runDemoSeed(): Promise<{
   created: Record<string, number>;
@@ -309,6 +310,9 @@ export async function runDemoSeed(): Promise<{
     });
     track('fxRates', fxCreated);
   }
+
+  // 9b. P6 foreign-currency monetary balances (EUR cash, GBP payable) so FX revaluation has data
+  for (const fxEntryCreated of await seedFxDemoBalances(peFund.id, peFund.currency)) track('fxDemoEntries', fxEntryCreated);
 
   // 10. P5 Private Credit fund & sample loan
   const [pcFund, pcFundCreated] = await Fund.findOrCreate({

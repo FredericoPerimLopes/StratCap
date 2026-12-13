@@ -16,6 +16,7 @@ const MFALogin = lazy(() => import('../components/Auth/MFALogin'));
 const ForgotPassword = lazy(() => import('../components/Auth/ForgotPassword'));
 const ResetPassword = lazy(() => import('../components/Auth/ResetPassword'));
 const MFASetup = lazy(() => import('../components/Auth/MFASetup'));
+const SsoCallbackPage = lazy(() => import('../pages/auth/SsoCallbackPage'));
 
 // Dashboard
 const Dashboard = lazy(() => import('../components/Dashboard/Dashboard'));
@@ -91,6 +92,7 @@ const HedgeFundPage = lazy(() => import('../pages/hedge-funds/HedgeFundPage'));
 const PrivateCreditPage = lazy(() => import('../pages/private-credit/PrivateCreditPage'));
 const InfrastructurePage = lazy(() => import('../pages/infrastructure/InfrastructurePage'));
 const FXManagementPage = lazy(() => import('../pages/fx/FXManagementPage'));
+const GovernancePage = lazy(() => import('../pages/governance/GovernancePage'));
 
 // LP Portal
 const LpPortalPage = lazy(() => import('../pages/lp-portal/LpPortalPage'));
@@ -149,6 +151,7 @@ const AppRoutes: React.FC = () => {
           <Route path="forgot-password" element={<ForgotPassword />} />
           <Route path="reset-password" element={<ResetPassword />} />
           <Route path="mfa-setup" element={<MFASetup />} />
+          <Route path="sso/callback" element={<SsoCallbackPage />} />
         </Route>
 
         {/* Protected Dashboard Routes */}
@@ -224,6 +227,7 @@ const AppRoutes: React.FC = () => {
           <Route path="private-credit" element={<PrivateCreditPage />} />
           <Route path="infrastructure" element={<InfrastructurePage />} />
           <Route path="fx" element={<FXManagementPage />} />
+          <Route path="governance" element={<GovernancePage />} />
 
           {/* LP Portal (investor-scoped; GPs preview any LP) */}
           <Route path="lp-portal" element={<LpPortalPage />} />

@@ -4,6 +4,7 @@ import FXRate, { FX_RATE_TYPES, FXRateType } from '../models/FXRate';
 import Fund from '../models/Fund';
 import { GeneralLedgerService, TrialBalanceAccount } from './GeneralLedgerService';
 import { AppError } from '../middleware/errorHandler';
+import { isFeedSource } from './fx/providers';
 
 export interface UpsertRateInput {
   baseCurrency: string;
@@ -184,6 +185,9 @@ class FXService {
     }
     const effectiveDate = parsedDate.toISOString().split('T')[0];
     const source = String(input.source || 'manual').trim().slice(0, 50) || 'manual';
+    if (isFeedSource(source)) {
+      throw new AppError(`source "${source}" is reserved for automated feeds`, 400);
+    }
 
     const existing = await FXRate.findOne({
       where: { baseCurrency, quoteCurrency, rateType, effectiveDate },
@@ -193,6 +197,8 @@ class FXService {
         rate: rate.toFixed(8),
         source,
         createdBy: input.createdBy ?? existing.createdBy,
+        // A manual entry always takes precedence over a feed row and is no longer feed-attributed.
+        feedRunId: null,
       });
     }
 

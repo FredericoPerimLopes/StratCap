@@ -49,7 +49,8 @@ import {
   AccountBox as LpPortalIcon,
   RequestQuote as PrivateCreditIcon,
   Factory as InfrastructureIcon,
-  CurrencyExchange as FxIcon
+  CurrencyExchange as FxIcon,
+  VerifiedUser as GovernanceIcon
 } from '@mui/icons-material';
 
 import { RootState } from '../../store/store';
@@ -63,6 +64,8 @@ interface NavigationItem {
   href?: string;
   icon: React.ComponentType<any>;
   children?: { name: string; href: string; icon?: React.ComponentType<any> }[];
+  /** Only shown to these user roles (all roles when omitted). */
+  roles?: string[];
 }
 
 const navigation: NavigationItem[] = [
@@ -101,6 +104,7 @@ const navigation: NavigationItem[] = [
   },
   { name: 'Documents', href: '/documents', icon: DocumentsIcon },
   { name: 'Reports', href: '/reports', icon: ReportsIcon },
+  { name: 'Governance', href: '/governance', icon: GovernanceIcon, roles: ['admin', 'manager', 'analyst'] },
   { 
     name: 'Configuration', 
     icon: ConfigIcon,
@@ -363,7 +367,7 @@ export const Sidebar: React.FC = () => {
       {/* Navigation */}
       <Box sx={{ flexGrow: 1, py: 1 }}>
         <List sx={{ px: 0 }}>
-          {navigation.map(renderNavigationItem)}
+          {navigation.filter((item) => !item.roles || (user?.role && item.roles.includes(user.role))).map(renderNavigationItem)}
         </List>
       </Box>
 

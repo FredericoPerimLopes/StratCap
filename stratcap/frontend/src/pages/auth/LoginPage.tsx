@@ -7,6 +7,7 @@ import { toast } from 'react-toastify';
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/outline';
 import { useAuth } from '../../contexts/AuthContext';
 import { LoadingSpinner } from '../../components/common/LoadingSpinner';
+import SsoLoginButtons from './SsoLoginButtons';
 
 const schema = yup.object({
   email: yup.string().email('Invalid email').required('Email is required'),
@@ -160,6 +161,8 @@ const LoginPage: React.FC = () => {
               {isLoading ? <LoadingSpinner size="sm" /> : 'Sign in'}
             </button>
           </div>
+
+          <SsoLoginButtons returnTo={from} />
 
           <div className="text-center">
             <span className="text-sm text-gray-600">

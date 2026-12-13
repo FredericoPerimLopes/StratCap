@@ -48,8 +48,14 @@ import NavValuation from './NavValuation';
 import SubscriptionRedemption from './SubscriptionRedemption';
 import InvestorHighWaterMark from './InvestorHighWaterMark';
 import FXRate from './FXRate';
+import FXFeedRun from './FXFeedRun';
+import FXRevaluationRun from './FXRevaluationRun';
 import PrivateCreditLoan from './PrivateCreditLoan';
 import InfrastructureAsset from './InfrastructureAsset';
+import ApprovalPolicy from './ApprovalPolicy';
+import ApprovalRequest from './ApprovalRequest';
+import RevokedToken from './RevokedToken';
+import SsoOneTimeToken from './SsoOneTimeToken';
 
 // These models export an init function instead of initializing on import.
 initCreditFacility(sequelize);
@@ -110,8 +116,14 @@ const models = {
   SubscriptionRedemption,
   InvestorHighWaterMark,
   FXRate,
+  FXFeedRun,
+  FXRevaluationRun,
   PrivateCreditLoan,
   InfrastructureAsset,
+  ApprovalPolicy,
+  ApprovalRequest,
+  RevokedToken,
+  SsoOneTimeToken,
 };
 
 // Initialize associations
@@ -196,8 +208,14 @@ export {
   SubscriptionRedemption,
   InvestorHighWaterMark,
   FXRate,
+  FXFeedRun,
+  FXRevaluationRun,
   PrivateCreditLoan,
   InfrastructureAsset,
+  ApprovalPolicy,
+  ApprovalRequest,
+  RevokedToken,
+  SsoOneTimeToken,
 };
 
 export default models;

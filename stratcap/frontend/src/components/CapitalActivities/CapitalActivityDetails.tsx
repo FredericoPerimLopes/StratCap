@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import {
   Alert,
   Box,
@@ -14,6 +15,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from '@mui/material';
 import {
@@ -22,8 +24,18 @@ import {
   Edit as EditIcon,
   MailOutline as DispatchIcon,
 } from '@mui/icons-material';
-import { capitalActivityAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { capitalActivityAPI, reportAPI } from '../../services/api';
+import { approvalPendingMessage } from '../../services/governanceApi';
+import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { RootState } from '../../store/store';
+import {
+  DELIVERY_STATE_COLOR,
+  DELIVERY_STATE_LABEL,
+  DeliveryState,
+  deliveryStateOf,
+  isInFlight,
+  notificationsAPI,
+} from '../../services/notificationsApi';
 
 const STATUS_COLOR: Record<string, 'default' | 'warning' | 'info' | 'success' | 'error'> = {
   draft: 'default',
@@ -64,6 +76,44 @@ const CapitalActivityDetails: React.FC = () => {
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const [approving, setApproving] = useState(false);
   const [dispatching, setDispatching] = useState(false);
+  const [notices, setNotices] = useState<any[]>([]);
+  const [retryingId, setRetryingId] = useState<number | null>(null);
+  const isAdmin = useSelector((state: RootState) => state.auth.user?.role) === 'admin';
+
+  // Delivery state of this activity's queued notices (staff-only endpoint; ignore a 403).
+  const loadNotices = useCallback(async () => {
+    if (!activityId) return;
+    try {
+      const res = await reportAPI.getDispatchHistory({ entityType: 'capital_activity', entityId: activityId, limit: 200 });
+      setNotices(asList(res.data));
+    } catch {
+      setNotices([]);
+    }
+  }, [activityId]);
+
+  useEffect(() => {
+    loadNotices();
+  }, [loadNotices]);
+
+  const noticesInFlight = notices.some((n) => isInFlight(n));
+  useEffect(() => {
+    if (!noticesInFlight) return undefined;
+    const timer = setInterval(loadNotices, 5000);
+    return () => clearInterval(timer);
+  }, [noticesInFlight, loadNotices]);
+
+  const handleRetryNotice = async (id: number) => {
+    setRetryingId(id);
+    setActionError(null);
+    try {
+      await notificationsAPI.retry(id);
+      await loadNotices();
+    } catch (err) {
+      setActionError(apiErrorMessage(err, 'Failed to retry notice'));
+    } finally {
+      setRetryingId(null);
+    }
+  };
 
   const load = useCallback(async () => {
     if (!activityId) return;
@@ -92,8 +142,8 @@ const CapitalActivityDetails: React.FC = () => {
     setActionError(null);
     setActionMessage(null);
     try {
-      await capitalActivityAPI.approve(activityId);
-      setActionMessage('Capital activity approved.');
+      const response = await capitalActivityAPI.approve(activityId);
+      setActionMessage(approvalPendingMessage(response) ?? 'Capital activity approved.');
       await load();
     } catch (err) {
       setActionError(apiErrorMessage(err, 'Failed to approve capital activity'));
@@ -109,10 +159,11 @@ const CapitalActivityDetails: React.FC = () => {
     try {
       const res = await capitalActivityAPI.dispatchNotices(activityId);
       const data = asRecord<any>(res.data);
+      const already = data?.alreadyQueued ? `, ${data.alreadyQueued} already queued or sent` : '';
       setActionMessage(
-        `Dispatched ${data?.dispatched ?? 0} PDF notice(s) (${data?.skipped ?? 0} skipped, ${data?.failed ?? 0} failed).`
+        `Queued ${data?.queued ?? data?.dispatched ?? 0} PDF notice(s) for delivery${already} (${data?.skipped ?? 0} skipped, ${data?.failed ?? 0} failed). Emails are sent in the background.`
       );
-      await load();
+      await Promise.all([load(), loadNotices()]);
     } catch (err) {
       setActionError(apiErrorMessage(err, 'Failed to dispatch PDF notices'));
     } finally {
@@ -177,7 +228,7 @@ const CapitalActivityDetails: React.FC = () => {
             disabled={dispatching}
             onClick={handleDispatchNotices}
           >
-            {dispatching ? 'Dispatching…' : 'Dispatch PDF Notices'}
+            {dispatching ? 'Queuing…' : 'Dispatch PDF Notices'}
           </Button>
           <Button
             variant="contained"
@@ -283,6 +334,66 @@ const CapitalActivityDetails: React.FC = () => {
           )}
         </CardContent>
       </Card>
+
+      {notices.length > 0 && (
+        <Card sx={{ mt: 3 }}>
+          <CardContent>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1 }}>
+              <Typography variant="h6">Notice Delivery</Typography>
+              <Stack direction="row" spacing={1}>
+                {(Object.entries(
+                  notices.reduce<Record<string, number>>((acc, n) => {
+                    const st = deliveryStateOf(n);
+                    acc[st] = (acc[st] || 0) + 1;
+                    return acc;
+                  }, {})
+                ) as Array<[DeliveryState, number]>).map(([st, count]) => (
+                  <Chip key={st} size="small" variant="outlined" color={DELIVERY_STATE_COLOR[st]} label={`${DELIVERY_STATE_LABEL[st]}: ${count}`} />
+                ))}
+              </Stack>
+            </Stack>
+            <Table size="small" aria-label="Notice delivery">
+              <TableHead>
+                <TableRow>
+                  <TableCell>Recipient</TableCell>
+                  <TableCell>Queued</TableCell>
+                  <TableCell>Sent</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell align="right">Attempts</TableCell>
+                  {isAdmin && <TableCell align="right" />}
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {notices.map((n) => {
+                  const st = deliveryStateOf(n);
+                  return (
+                    <TableRow key={n.id}>
+                      <TableCell>{n.channel?.email || `ID #${n.recipientId}`}</TableCell>
+                      <TableCell>{formatDateShort(n.createdAt)}</TableCell>
+                      <TableCell>{n.sentAt ? formatDateShort(n.sentAt) : '—'}</TableCell>
+                      <TableCell>
+                        <Tooltip title={n.lastError || n.failureReason || ''}>
+                          <Chip size="small" label={DELIVERY_STATE_LABEL[st]} color={DELIVERY_STATE_COLOR[st]} />
+                        </Tooltip>
+                      </TableCell>
+                      <TableCell align="right">{n.attempts ?? '—'}{n.maxAttempts ? ` / ${n.maxAttempts}` : ''}</TableCell>
+                      {isAdmin && (
+                        <TableCell align="right">
+                          {(st === 'failed' || st === 'dead_letter') && (
+                            <Button size="small" disabled={retryingId === n.id} onClick={() => handleRetryNotice(n.id)}>
+                              {retryingId === n.id ? 'Retrying…' : 'Retry'}
+                            </Button>
+                          )}
+                        </TableCell>
+                      )}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
     </Box>
   );
 };

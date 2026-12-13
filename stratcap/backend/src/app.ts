@@ -10,9 +10,13 @@ import logger from './utils/logger';
 import { protect, authorize } from './middleware/auth';
 import { auditTrail } from './middleware/auditMiddleware';
 import { secretsManager } from './config/secrets';
+import { createRateLimitStore } from './middleware/rateLimiter';
+import { metricsMiddleware } from './utils/metrics';
+import platformRoutes from './routes/platform';
 
 // Import routes
 import authRoutes from './routes/auth';
+import ssoRoutes from './routes/sso';
 import fundFamilyRoutes from './routes/fundFamily';
 import capitalActivityRoutes from './routes/capitalActivity';
 import fundRoutes from './routes/fund';
@@ -39,11 +43,18 @@ import lpPortalRoutes from './routes/lpPortal';
 import fxRoutes from './routes/fx';
 import privateCreditRoutes from './routes/privateCredit';
 import infrastructureRoutes from './routes/infrastructure';
+import governanceRoutes from './routes/governance';
+import auditRoutes from './routes/audit';
+import storageRoutes from './routes/storage';
+import notificationRoutes from './routes/notifications';
 
 const app: Application = express();
 
 // Behind nginx / reverse proxy; allows express-rate-limit to read X-Forwarded-For accurately.
 app.set('trust proxy', process.env.TRUST_PROXY === 'false' ? false : 1);
+
+// Prometheus request metrics (first, so every response is counted)
+app.use(metricsMiddleware);
 
 // Security middleware
 app.use(helmet());
@@ -62,6 +73,9 @@ const limiter = rateLimit({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.max,
   message: 'Too many requests from this IP, please try again later.',
+  // Shared across replicas through Redis when available; a store failure never blocks requests.
+  store: createRateLimitStore('global'),
+  passOnStoreError: true,
 });
 
 app.use('/api/', limiter);
@@ -77,14 +91,8 @@ app.use((req, _res, next) => {
   next();
 });
 
-// Health check
-app.get('/health', (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Server is running',
-    timestamp: new Date().toISOString(),
-  });
-});
+// Liveness (/health), readiness (/ready) and Prometheus (/metrics)
+app.use(platformRoutes);
 
 // Secrets health check (admin only)
 app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
@@ -104,6 +112,7 @@ app.use('/api', auditTrail);
 // API routes
 // Routers that do not authenticate internally get `protect` here. capitalActivityRoutes
 // is mounted at /api (which also covers /api/auth), so it protects each of its routes itself.
+app.use('/api/auth/sso', ssoRoutes); // public SSO flow; must precede authRoutes, whose router.use(protect) would 401 it
 app.use('/api/auth', authRoutes);
 app.use('/api/fund-families', protect, fundFamilyRoutes);
 app.use('/api', capitalActivityRoutes); // Keep for backward compatibility but will be deprecated
@@ -131,6 +140,10 @@ app.use('/api/lp-portal', protect, lpPortalRoutes);
 app.use('/api/fx', protect, fxRoutes);
 app.use('/api/private-credit', protect, privateCreditRoutes);
 app.use('/api/infrastructure', protect, infrastructureRoutes);
+app.use('/api/governance', protect, governanceRoutes);
+app.use('/api/audit', protect, auditRoutes);
+app.use('/api/storage', storageRoutes); // signed-token downloads; no session by design
+app.use('/api/notifications', notificationRoutes);
 
 // Error handling
 app.use(notFound);

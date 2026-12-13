@@ -1,5 +1,6 @@
 import { Response, NextFunction } from 'express';
-import { AuditLog } from '../models';
+import { appendAuditEntry } from '../services/governance/auditChain';
+import { redactSensitive } from '../services/governance/canonical';
 import { AuthRequest } from './auth';
 import logger from '../utils/logger';
 
@@ -7,8 +8,9 @@ import logger from '../utils/logger';
  * Audit trail for API mutations.
  *
  * Mounted on /api. For every POST/PUT/PATCH/DELETE that finishes with a 2xx status and has an
- * authenticated user, one AuditLog row is written after the response is sent. Writing is
- * fire-and-forget: a failed insert is logged and never affects the HTTP response.
+ * authenticated user, one hash-chained AuditLog row is written after the response is sent, so
+ * the chain lock is never on the request path. appendAuditEntry retries and falls back to an
+ * unchained row (reported by /api/audit/verify) rather than dropping the event.
  *
  * Unauthenticated mutations (sign-in, registration, password reset) are not recorded here
  * because AuditLog.userId is required; the auth service records those flows itself.
@@ -24,48 +26,14 @@ import logger from '../utils/logger';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
-// Keys never written to the audit log (matched case-insensitively, at any depth).
-const REDACTED_KEYS = new Set([
-  'password',
-  'currentpassword',
-  'newpassword',
-  'confirmpassword',
-  'passwordconfirm',
-  'token',
-  'accesstoken',
-  'refreshtoken',
-  'mfasecret',
-  'mfacode',
-  'backupcodes',
-  'secret',
-  // PII that is encrypted at rest must not be copied into the audit log in plaintext.
-  'taxid',
-  'ssn',
-]);
-
 const MAX_AUDIT_PAYLOAD_CHARS = 20_000;
-const MAX_DEPTH = 6;
 
-const isRedactedKey = (key: string): boolean => REDACTED_KEYS.has(key.toLowerCase());
-
-/** Deep-copy a request body without secret or PII fields. */
-export const sanitizeAuditPayload = (value: unknown, depth = 0): unknown => {
-  if (value === null || value === undefined) return value;
-  if (depth > MAX_DEPTH) return '[truncated]';
-  if (Array.isArray(value)) {
-    return value.map((item) => sanitizeAuditPayload(item, depth + 1));
-  }
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === 'object') {
-    const result: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      if (isRedactedKey(key)) continue;
-      result[key] = sanitizeAuditPayload(item, depth + 1);
-    }
-    return result;
-  }
-  return value;
-};
+/**
+ * Deep-copy a request body with credentials, tokens, bank details and tax/national ids replaced
+ * by `[REDACTED]` (see services/governance/canonical.ts for the key list). Runs before the row is
+ * hashed and stored, so the secret never reaches the audit table or its hash.
+ */
+export const sanitizeAuditPayload = (value: unknown): unknown => redactSensitive(value);
 
 const singularize = (segment: string): string => {
   const snake = segment.replace(/-/g, '_').toLowerCase();
@@ -150,6 +118,20 @@ const boundedPayload = (body: unknown): Record<string, unknown> | undefined => {
   return wrapped;
 };
 
+const positiveInt = (value: unknown): number | undefined => {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && isNumericId(value) ? Number(value) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+};
+
+/** Fund the mutation belongs to, when it can be told from the path, body or response (exported for tests). */
+export const resolveAuditFundId = (target: AuditTarget, body: unknown, responseBody: unknown): number | undefined => {
+  if (target.entityType === 'fund' && target.entityId) return target.entityId;
+  const fromBody = positiveInt((body as { fundId?: unknown } | undefined)?.fundId);
+  if (fromBody) return fromBody;
+  const data = (responseBody as { data?: unknown } | undefined)?.data;
+  return positiveInt((data as { fundId?: unknown } | undefined)?.fundId);
+};
+
 export const auditTrail = (req: AuthRequest, res: Response, next: NextFunction): void => {
   if (!MUTATING_METHODS.has(req.method)) {
     next();
@@ -175,7 +157,12 @@ export const auditTrail = (req: AuthRequest, res: Response, next: NextFunction):
       const action = deriveAction(req.method, path.split('/').filter(Boolean));
       const entityIdSource = target.entityId !== undefined ? (target.entityKey ? 'path' : 'response') : 'actor';
 
-      AuditLog.createAuditEntry(target.entityType, target.entityId ?? userId, action, userId, {
+      appendAuditEntry({
+        entityType: target.entityType,
+        entityId: target.entityId ?? userId,
+        action,
+        userId,
+        fundId: resolveAuditFundId(target, req.body, responseBody) ?? null,
         ipAddress: req.ip || req.socket?.remoteAddress || undefined,
         userAgent: req.get('user-agent') || undefined,
         newValues: req.method === 'DELETE' ? undefined : boundedPayload(req.body),
@@ -187,6 +174,9 @@ export const auditTrail = (req: AuthRequest, res: Response, next: NextFunction):
           entityIdSource,
           ...(target.entityKey && target.entityId === undefined ? { entityKey: target.entityKey } : {}),
           ...(target.subResource ? { subResource: target.subResource } : {}),
+          ...((responseBody as { approvalRequired?: boolean } | undefined)?.approvalRequired
+            ? { approvalRequired: true, approvalRequestId: (responseBody as { approvalRequestId?: number }).approvalRequestId }
+            : {}),
         },
         description: `${req.method} ${path}`,
       }).catch((error: unknown) => {

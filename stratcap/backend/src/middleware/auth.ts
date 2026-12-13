@@ -2,7 +2,9 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { config } from '../config/config';
 import { User } from '../models';
+import { v4 as uuidv4 } from 'uuid';
 import { AppError } from './errorHandler';
+import { assertTokenUsable, RevocableClaims } from '../services/TokenRevocationService';
 
 export interface AuthRequest extends Request {
   user?: User;
@@ -15,10 +17,12 @@ export const generateToken = (user: User): string => {
       id: user.id,
       email: user.email,
       role: user.role,
+      iatMs: Date.now(),
     },
     config.jwt.secret,
     {
       expiresIn: config.jwt.expiresIn,
+      jwtid: uuidv4(),
     } as jwt.SignOptions
   );
 };
@@ -28,10 +32,12 @@ export const generateRefreshToken = (user: User): string => {
     {
       id: user.id,
       type: 'refresh',
+      iatMs: Date.now(),
     },
     config.jwt.refreshSecret,
     {
       expiresIn: config.jwt.refreshExpiresIn,
+      jwtid: uuidv4(),
     } as jwt.SignOptions
   );
 };
@@ -59,8 +65,7 @@ export const protect = async (
     }
 
     // Verify token
-    const decoded = jwt.verify(token, config.jwt.secret) as {
-      id: number;
+    const decoded = jwt.verify(token, config.jwt.secret) as RevocableClaims & {
       email: string;
       role: string;
     };
@@ -75,6 +80,8 @@ export const protect = async (
     if (!user.isActive) {
       throw new AppError('Your account has been deactivated', 401);
     }
+
+    await assertTokenUsable(decoded, user);
 
     // Grant access to protected route
     req.user = user;
@@ -124,14 +131,11 @@ export const optionalAuth = async (
     }
 
     if (token) {
-      const decoded = jwt.verify(token, config.jwt.secret) as {
-        id: number;
-        email: string;
-        role: string;
-      };
+      const decoded = jwt.verify(token, config.jwt.secret) as RevocableClaims;
 
       const user = await User.findByPk(decoded.id);
       if (user && user.isActive) {
+        await assertTokenUsable(decoded, user);
         req.user = user;
         req.userId = user.id.toString();
       }

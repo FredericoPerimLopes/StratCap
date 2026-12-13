@@ -12,6 +12,8 @@ export interface DocumentAttributes {
   fileSize: number;
   mimeType: string;
   storagePath: string;
+  storageDriver?: 'local' | 's3' | null;
+  storageKey?: string | null;
   accessLevel: 'public' | 'internal' | 'confidential' | 'restricted';
   uploadedBy: number;
   status: 'pending' | 'processing' | 'approved' | 'rejected' | 'archived';
@@ -39,6 +41,8 @@ class Document extends Model<DocumentAttributes, DocumentCreationAttributes> imp
   public fileSize!: number;
   public mimeType!: string;
   public storagePath!: string;
+  public storageDriver?: 'local' | 's3' | null;
+  public storageKey?: string | null;
   public accessLevel!: 'public' | 'internal' | 'confidential' | 'restricted';
   public uploadedBy!: number;
   public status!: 'pending' | 'processing' | 'approved' | 'rejected' | 'archived';
@@ -162,6 +166,18 @@ Document.init(
       },
     },
     storagePath: encryptedField('storagePath'),
+    // Object storage location; null on rows written before object storage (they keep storagePath).
+    storageDriver: {
+      type: DataTypes.STRING(16),
+      allowNull: true,
+      validate: {
+        isIn: [['local', 's3']],
+      },
+    },
+    storageKey: {
+      type: DataTypes.STRING(512),
+      allowNull: true,
+    },
     accessLevel: {
       type: DataTypes.ENUM('public', 'internal', 'confidential', 'restricted'),
       allowNull: false,
