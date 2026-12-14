@@ -376,7 +376,7 @@ export const Sidebar: React.FC = () => {
       </Box>
 
       {/* Navigation */}
-      <Box sx={{ flexGrow: 1, py: 1 }}>
+      <Box sx={{ flexGrow: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', py: 1 }}>
         <List sx={{ px: 0 }}>
           {visibleNavigation.map(renderNavigationItem)}
         </List>
