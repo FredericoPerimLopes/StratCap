@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { CreditFacilityController } from '../controllers/creditFacilityController';
 import { protect, authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Roles come from User.role: admin | manager | analyst | viewer.
-const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
-const WRITE_ROLES = ['admin', 'manager'];
+const READ_ROLES: Role[] = ['admin', 'manager', 'analyst', 'viewer'];
+const WRITE_ROLES: Role[] = ['admin', 'manager'];
 
 const router = Router();
 const creditFacilityController = new CreditFacilityController();

@@ -1,6 +1,6 @@
 import express from 'express';
 import InvestorTransferController from '../controllers/InvestorTransferController';
-import { protect } from '../middleware/auth';
+import { authorize, protect } from '../middleware/auth';
 import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
@@ -9,6 +9,8 @@ const investorTransferController = new InvestorTransferController();
 
 // Every transfer route requires a signed-in user.
 router.use(protect);
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 // Validation rules
 const initializeTransferValidation = [
@@ -94,6 +96,7 @@ router.get(
  */
 router.post(
   '/',
+  staff,
   createTransferValidation,
   handleExpressValidator,
   investorTransferController.createTransfer
@@ -106,6 +109,7 @@ router.post(
  */
 router.post(
   '/commitment/:commitmentId/transferor/:transferorId/initialize',
+  staff,
   initializeTransferValidation,
   handleExpressValidator,
   investorTransferController.initializeTransfer
@@ -190,6 +194,7 @@ router.get(
  */
 router.post(
   '/approvals/bulk',
+  managers,
   bulkApprovalValidation,
   handleExpressValidator,
   investorTransferController.bulkApproveTransfers
@@ -202,6 +207,7 @@ router.post(
  */
 router.put(
   '/:transferId/steps/:stepNumber',
+  staff,
   updateStepValidation,
   handleExpressValidator,
   investorTransferController.updateTransferStep
@@ -238,6 +244,7 @@ router.get(
  */
 router.post(
   '/:transferId/submit',
+  staff,
   [param('transferId').isInt({ min: 1 })],
   handleExpressValidator,
   investorTransferController.submitTransfer
@@ -250,6 +257,7 @@ router.post(
  */
 router.post(
   '/:transferId/cancel',
+  staff,
   [
     param('transferId').isInt({ min: 1 }),
     body('reason').isLength({ min: 1, max: 500 }).withMessage('Cancellation reason is required'),

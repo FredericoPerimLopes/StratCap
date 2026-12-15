@@ -1,10 +1,11 @@
 import { Router } from 'express';
 import { GlobalEntityController } from '../controllers/globalEntityController';
 import { protect, authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Roles come from User.role: admin | manager | analyst | viewer.
-const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
-const AUTHOR_ROLES = ['admin', 'manager', 'analyst'];
+const READ_ROLES: Role[] = ['admin', 'manager', 'analyst', 'viewer'];
+const AUTHOR_ROLES: Role[] = ['admin', 'manager', 'analyst'];
 
 const router = Router();
 const globalEntityController = new GlobalEntityController();

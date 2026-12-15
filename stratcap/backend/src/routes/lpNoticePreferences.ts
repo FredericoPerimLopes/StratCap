@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { resolveScopedInvestorId } from '../controllers/LpPortalController';
 import { AppError } from '../middleware/errorHandler';
+import { callerScoped } from '../middleware/routePolicy';
 import { getNoticePreferences, replaceNoticePreferences } from '../services/noticePreferences';
 
 /**
@@ -20,7 +21,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-router.put('/', async (req: Request, res: Response, next: NextFunction) => {
+const ownInvestor = callerScoped('resolveScopedInvestorId: an investor login changes its own investor only; staff need admin or manager');
+
+router.put('/', ownInvestor, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const scope = await resolveScopedInvestorId(req);
     if (scope.privileged && !req.query.investorEntityId) {

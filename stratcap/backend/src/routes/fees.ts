@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import FeeController from '../controllers/FeeController';
 import { handleExpressValidator } from '../middleware/validation';
-import { protect } from '../middleware/auth';
+import { authorize, protect } from '../middleware/auth';
+import { publicRoute } from '../middleware/routePolicy';
 import { body, param, query } from 'express-validator';
 
 const router = Router();
@@ -49,7 +50,7 @@ const feeBasisValidation = [
 ];
 
 // Health check endpoint
-router.get('/health', (_req, res) => {
+router.get('/health', publicRoute('liveness probe; returns no fund data'), (_req, res) => {
   res.json({
     success: true,
     message: 'Fee service is healthy',
@@ -59,10 +60,13 @@ router.get('/health', (_req, res) => {
 
 // Everything below requires a signed-in user.
 router.use(protect);
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 // Management Fee Routes
 router.post(
   '/funds/:fundId/management-fees/calculate',
+  staff,
   managementFeeValidation,
   handleExpressValidator,
   feeController.calculateManagementFee
@@ -70,6 +74,7 @@ router.post(
 
 router.post(
   '/calculations/:calculationId/true-up',
+  staff,
   trueUpValidation,
   handleExpressValidator,
   feeController.createManagementFeetrueUp
@@ -78,6 +83,7 @@ router.post(
 // Carried Interest Routes
 router.post(
   '/funds/:fundId/carried-interest/calculate',
+  staff,
   carriedInterestValidation,
   handleExpressValidator,
   feeController.calculateCarriedInterest
@@ -98,6 +104,7 @@ router.get(
 
 router.post(
   '/calculations/:calculationId/post',
+  managers,
   [param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required')],
   handleExpressValidator,
   feeController.postFeeCalculation
@@ -105,6 +112,7 @@ router.post(
 
 router.post(
   '/calculations/:calculationId/reverse',
+  managers,
   [
     param('calculationId').isInt({ min: 1 }).withMessage('Valid calculation ID is required'),
     body('reason').isString().isLength({ min: 10 }).withMessage('Reversal reason is required and must be at least 10 characters'),
@@ -116,6 +124,7 @@ router.post(
 // Fee Offset Routes
 router.post(
   '/calculations/:calculationId/offsets',
+  staff,
   offsetValidation,
   handleExpressValidator,
   feeController.createFeeOffset
@@ -123,6 +132,7 @@ router.post(
 
 router.post(
   '/offsets/:offsetId/approve',
+  managers,
   [
     param('offsetId').isInt({ min: 1 }).withMessage('Valid offset ID is required'),
     body('userId').optional().isInt({ min: 1 }).withMessage('Valid user ID is required'),
@@ -151,6 +161,7 @@ router.get(
 // Fee Basis Routes
 router.post(
   '/funds/:fundId/basis/snapshot',
+  staff,
   feeBasisValidation,
   handleExpressValidator,
   feeController.createFeeBasisSnapshot

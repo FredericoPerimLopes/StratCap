@@ -2,6 +2,7 @@ import { Router } from 'express';
 import BankingController from '../controllers/BankingController';
 import PaymentBatchController from '../controllers/PaymentBatchController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 /**
  * Mounted at /api/banking behind `protect`.
@@ -10,8 +11,8 @@ import { authorize } from '../middleware/auth';
  *   payment_batch_release policy allows to approve.
  */
 const router = Router();
-const GP = ['admin', 'manager', 'analyst'];
-const RELEASERS = ['admin', 'manager'];
+const GP: Role[] = ['admin', 'manager', 'analyst'];
+const RELEASERS: Role[] = ['admin', 'manager'];
 
 // LP self-service
 router.get('/lp/accounts', authorize('viewer'), BankingController.lpAccounts);

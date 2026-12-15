@@ -1,17 +1,18 @@
 import { Router } from 'express';
 import FXController from '../controllers/FXController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 const router = Router();
 
 // Mounted under `protect` in app.ts. Writes match the existing rate upsert (admin, manager);
 // feed operations and fund revaluations are staff-only reads (no LP `viewer`).
-const STAFF = ['admin', 'manager', 'analyst'];
-const WRITERS = ['admin', 'manager'];
+const STAFF: Role[] = ['admin', 'manager', 'analyst'];
+const WRITERS: Role[] = ['admin', 'manager'];
 
 router.get('/rates', FXController.listRates);
 router.post('/rates', authorize(...WRITERS), FXController.upsertRate);
-router.post('/convert', FXController.convertAmount);
+router.post('/convert', authorize(...STAFF, 'viewer'), FXController.convertAmount);
 router.get('/funds/:fundId/trial-balance', authorize(...STAFF), FXController.getTranslatedTrialBalance);
 
 router.get('/feeds/status', authorize(...STAFF), FXController.getFeedStatus);

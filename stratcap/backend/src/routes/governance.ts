@@ -2,11 +2,12 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { body, param, query, validationResult } from 'express-validator';
 import GovernanceController from '../controllers/GovernanceController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 import { APPROVAL_REQUEST_STATUSES } from '../models/ApprovalRequest';
 import { APPROVER_ROLE_CHOICES } from '../services/governance';
 
 // Mounted at /api/governance behind `protect`. Approver-capable roles: admin, manager, analyst.
-const APPROVAL_ROLES = ['admin', 'manager', 'analyst'];
+const APPROVAL_ROLES: Role[] = ['admin', 'manager', 'analyst'];
 
 const rejectInvalid = (req: Request, res: Response, next: NextFunction): void => {
   const errors = validationResult(req);

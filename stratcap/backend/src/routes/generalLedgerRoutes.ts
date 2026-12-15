@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { GeneralLedgerController } from '../controllers/generalLedgerController';
 import { protect, authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Roles come from User.role: admin | manager | analyst | viewer.
-const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
-const REVIEW_ROLES = ['admin', 'manager', 'analyst'];
-const WRITE_ROLES = ['admin', 'manager'];
+const READ_ROLES: Role[] = ['admin', 'manager', 'analyst', 'viewer'];
+const REVIEW_ROLES: Role[] = ['admin', 'manager', 'analyst'];
+const WRITE_ROLES: Role[] = ['admin', 'manager'];
 
 const router = Router();
 const generalLedgerController = new GeneralLedgerController();

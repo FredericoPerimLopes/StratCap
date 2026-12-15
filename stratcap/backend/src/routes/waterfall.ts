@@ -1,16 +1,19 @@
 import { Router } from 'express';
 import WaterfallController from '../controllers/WaterfallController';
+import { authorize } from '../middleware/auth';
 import { validateWaterfallCalculation, validateHypotheticalScenarios } from '../middleware/validation';
 
 const router = Router();
 const waterfallController = new WaterfallController();
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 /**
  * @route POST /api/waterfall/calculate
  * @desc Calculate waterfall distribution
  * @access Private
  */
-router.post('/calculate', validateWaterfallCalculation, waterfallController.calculateWaterfall);
+router.post('/calculate', staff, validateWaterfallCalculation, waterfallController.calculateWaterfall);
 
 /**
  * @route GET /api/waterfall/:id
@@ -31,7 +34,7 @@ router.get('/fund/:fundId', waterfallController.getFundWaterfallCalculations);
  * @desc Create hypothetical waterfall scenarios
  * @access Private
  */
-router.post('/hypothetical', validateHypotheticalScenarios, waterfallController.createHypotheticalScenarios);
+router.post('/hypothetical', staff, validateHypotheticalScenarios, waterfallController.createHypotheticalScenarios);
 
 /**
  * @route GET /api/waterfall/:calculationId/audit
@@ -59,14 +62,14 @@ router.get('/:calculationId/distributions', waterfallController.getDistributionE
  * @desc Update distribution event status
  * @access Private
  */
-router.put('/distribution/:eventId/status', waterfallController.updateDistributionEventStatus);
+router.put('/distribution/:eventId/status', managers, waterfallController.updateDistributionEventStatus);
 
 /**
  * @route POST /api/waterfall/:calculationId/approve
  * @desc Approve waterfall calculation
  * @access Private
  */
-router.post('/:calculationId/approve', waterfallController.approveCalculation);
+router.post('/:calculationId/approve', managers, waterfallController.approveCalculation);
 
 /**
  * @route GET /api/waterfall/:calculationId/allocation-summary
@@ -80,20 +83,20 @@ router.get('/:calculationId/allocation-summary', waterfallController.getAllocati
  * @desc Calculate preferred return only
  * @access Private
  */
-router.post('/preferred-return/calculate', waterfallController.calculatePreferredReturn);
+router.post('/preferred-return/calculate', staff, waterfallController.calculatePreferredReturn);
 
 /**
  * @route POST /api/waterfall/carried-interest/calculate
  * @desc Calculate carried interest only
  * @access Private
  */
-router.post('/carried-interest/calculate', waterfallController.calculateCarriedInterest);
+router.post('/carried-interest/calculate', staff, waterfallController.calculateCarriedInterest);
 
 /**
  * @route POST /api/waterfall/clawback/calculate
  * @desc Calculate GP clawback
  * @access Private
  */
-router.post('/clawback/calculate', waterfallController.calculateClawback);
+router.post('/clawback/calculate', staff, waterfallController.calculateClawback);
 
 export default router;

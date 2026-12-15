@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { AppError } from './errorHandler';
 import { assertWithinAccessBoundary } from './accessBoundary';
 import { assertTokenUsable, RevocableClaims } from '../services/TokenRevocationService';
+import { Role, withPolicy } from './routePolicy';
 
 export interface AuthRequest extends Request {
   user?: User;
@@ -43,7 +44,7 @@ export const generateRefreshToken = (user: User): string => {
   );
 };
 
-export const protect = async (
+export const protect = withPolicy(async (
   req: AuthRequest,
   _res: Response,
   next: NextFunction
@@ -98,10 +99,10 @@ export const protect = async (
       next(error);
     }
   }
-};
+}, { kind: 'session' });
 
-export const authorize = (...roles: string[]) => {
-  return (req: AuthRequest, _res: Response, next: NextFunction): void => {
+export const authorize = (...roles: Role[]) => {
+  return withPolicy((req: AuthRequest, _res: Response, next: NextFunction): void => {
     if (!req.user) {
       return next(new AppError('User not authenticated', 401));
     }
@@ -113,7 +114,7 @@ export const authorize = (...roles: string[]) => {
     }
 
     next();
-  };
+  }, { kind: 'roles', roles });
 };
 
 export const optionalAuth = async (
