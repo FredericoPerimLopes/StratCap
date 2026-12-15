@@ -15,31 +15,6 @@ jobs:
     name: Run Tests
     runs-on: ubuntu-latest
     
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_DB: stratcap_test
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-      
-      redis:
-        image: redis:7-alpine
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 6379:6379
-
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
@@ -65,39 +40,9 @@ jobs:
       working-directory: stratcap
       run: npm run check
 
-    - name: Run database migrations
+    - name: Run the checks that need Postgres (the command starts and removes its own database)
       working-directory: stratcap
-      env:
-        NODE_ENV: production
-        DB_HOST: localhost
-        DB_PORT: 5432
-        DB_USER: postgres
-        DB_PASSWORD: postgres
-        DB_NAME: stratcap_test
-        DB_SSL: 'false'
-      run: npm run migrate -w backend
-
-    - name: Run backend integration tests
-      working-directory: stratcap
-      env:
-        NODE_ENV: test
-        RUN_DB_TESTS: 'true'
-        DB_HOST: localhost
-        DB_PORT: 5432
-        DB_USER: postgres
-        DB_PASSWORD: postgres
-        DB_NAME: stratcap_test
-        DB_SSL: 'false'
-        REDIS_HOST: localhost
-        REDIS_PORT: 6379
-        RATE_LIMIT_MAX_REQUESTS: '10000'
-        JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
-        JWT_REFRESH_SECRET: ci-test-jwt-refresh-secret-min-32-chars
-        ENCRYPTION_KEY: ci-test-encryption-key-min-32-chars
-        MASTER_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-        FIELD_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-        SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
-      run: npm run test:integration -w backend
+      run: npm run check:db
 
   e2e:
     name: Playwright E2E Smoke

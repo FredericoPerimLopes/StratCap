@@ -12,9 +12,9 @@ All code is in `stratcap/`, one npm workspace with two packages:
 Run these from `stratcap/`, after `npm ci`:
 
 - `npm run check` runs lint, types, the dead-file check, this file's own references, the build and every test that needs no database. CI runs the same command, so a change that passes here passes there.
-- `npm run test:integration -w backend` runs the suites that need Postgres. `.github/workflows/ci-cd.yml` lists the environment they expect.
+- `npm run check:db` runs what needs Postgres: every migration on an empty database, a comparison of the result with the models, then the database suites. It starts its own database in Docker and removes it, and CI runs the same command. To run one suite, name it: `npm run check:db -- generalLedger`.
 
-A failing check says what to fix. Fix the code, not the check. To run one backend suite, name it: `npm test -w backend -- routePolicy`.
+A failing check says what to fix. Fix the code, not the check. To run one suite that needs no database, name it: `npm test -w backend -- routePolicy`.
 
 To prove a change works in the running app, use the `verify-stratcap` skill: `.claude/skills/verify-stratcap/SKILL.md`. It starts a private instance and can sign in as each role.
 

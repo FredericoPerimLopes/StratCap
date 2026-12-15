@@ -121,8 +121,8 @@ npm run test
 # Watch mode for TDD
 npm run test:watch
 
-# Integration tests with real database
-npm run test:integration
+# Database suites, on a Postgres that the command starts and removes (needs Docker; run from stratcap/)
+npm run check:db
 ```
 
 ### Frontend Testing
