@@ -10,6 +10,7 @@ import InvestorEntity from '../models/InvestorEntity';
 import InvestorClass from '../models/InvestorClass';
 import NotificationService from './NotificationService';
 import AllocationService from './AllocationService';
+import { planProRataCall } from './capitalCallAllocation';
 import { GeneralLedgerService } from './GeneralLedgerService';
 import { safeRecordCashTransaction } from './CashTransactionRecorder';
 import logger from '../utils/logger';
@@ -96,11 +97,11 @@ class CapitalCallService {
       },
     });
 
-    // Generate allocations based on method
-    const allocationResult = await this.generateAllocations(
-      capitalActivity,
-      request
-    );
+    // Generate allocations based on method. A call that cannot be allocated is not kept.
+    const allocationResult = await this.generateAllocations(capitalActivity, request).catch(async (error) => {
+      await capitalActivity.destroy();
+      throw error;
+    });
 
     return {
       capitalActivity,
@@ -240,47 +241,8 @@ class CapitalCallService {
     const allocations: CapitalAllocation[] = [];
     const errors: Array<{ commitmentId: number; error: string }> = [];
 
-    // Calculate total unfunded commitments
-    const totalUnfunded = commitments.reduce(
-      (sum, commitment) => sum.add(new Decimal(commitment.unfundedCommitment)),
-      new Decimal(0)
-    );
-
-    if (totalUnfunded.isZero()) {
-      throw new Error('No unfunded commitments available for allocation');
-    }
-
+    const { totalUnfunded, planned } = planProRataCall(commitments, totalAmount);
     let totalAllocated = new Decimal(0);
-
-    // 1. Compute cent-rounded (rounded down) pro-rata amounts, capped at each unfunded commitment
-    const targetTotal = totalAmount.toDecimalPlaces(2, Decimal.ROUND_HALF_UP);
-    const planned = commitments
-      .map(commitment => {
-        const unfundedAmount = new Decimal(commitment.unfundedCommitment || 0);
-        const allocationPercentage = unfundedAmount.isZero() ? new Decimal(0) : unfundedAmount.div(totalUnfunded);
-        const rawAmount = targetTotal.mul(allocationPercentage);
-        const amount = Decimal.min(rawAmount, unfundedAmount).toDecimalPlaces(2, Decimal.ROUND_DOWN);
-        return { commitment, unfundedAmount, allocationPercentage, amount };
-      })
-      .filter(p => !p.unfundedAmount.isZero()); // Skip fully funded commitments
-
-    // 2. Assign the penny residual to the largest eligible commitments (within their unfunded cap)
-    let residual = targetTotal.minus(planned.reduce((sum, p) => sum.add(p.amount), new Decimal(0)));
-    if (residual.gt(0)) {
-      const byLargest = [...planned].sort((a, b) =>
-        new Decimal(b.commitment.commitmentAmount || 0).cmp(new Decimal(a.commitment.commitmentAmount || 0)) ||
-        b.unfundedAmount.cmp(a.unfundedAmount)
-      );
-      for (const p of byLargest) {
-        if (residual.lte(0)) break;
-        const headroom = p.unfundedAmount.minus(p.amount);
-        if (headroom.lte(0)) continue;
-        const add = Decimal.min(headroom, residual).toDecimalPlaces(2, Decimal.ROUND_DOWN);
-        if (add.lte(0)) continue;
-        p.amount = p.amount.add(add);
-        residual = residual.minus(add);
-      }
-    }
 
     for (const { commitment, unfundedAmount, allocationPercentage, amount } of planned) {
       try {

@@ -552,5 +552,40 @@ describe('Integration Tests', () => {
       expect(portfolioResponse.body.success).toBe(true);
       expect(portfolioResponse.body.data.commitments).toHaveLength(1);
     });
+
+    it('refuses a capital call larger than the unfunded commitments and keeps nothing of it', async () => {
+      const fundFamily = await createTestFundFamily({ name: 'Over-call Family', description: 'Over-call' });
+      const fund = await createTestFund(fundFamily.id, { name: 'Over-call Fund', type: 'master', status: 'investing' });
+      const investor = await createTestInvestor({ name: 'Over-call Investor', primaryEmail: 'overcall@test.com' });
+      await createTestCommitment({
+        fundId: fund.id,
+        investorEntityId: investor.id,
+        commitmentAmount: '10000000.00',
+        unfundedCommitment: '4000000.00',
+        commitmentDate: new Date('2024-01-01'),
+        status: 'active',
+      });
+
+      const response = await request(app)
+        .post('/api/capital-activities/capital-calls')
+        .set('Authorization', `Bearer ${authToken}`)
+        .send({
+          fundId: fund.id,
+          eventNumber: 'CC-OVER-1',
+          eventDate: '2024-03-01',
+          description: 'Larger than what is unfunded',
+          totalAmount: '4000000.01',
+          allocationMethod: 'pro_rata',
+        })
+        .expect(400);
+
+      expect(response.body.error).toBe(
+        'The call of 4000000.01 is larger than the 4000000.00 still unfunded on the commitments it covers'
+      );
+      const [kept] = await sequelize.query('SELECT COUNT(*)::int AS count FROM "CapitalActivities" WHERE fund_id = :fundId', {
+        replacements: { fundId: fund.id },
+      });
+      expect(kept).toEqual([{ count: 0 }]);
+    });
   });
 });
