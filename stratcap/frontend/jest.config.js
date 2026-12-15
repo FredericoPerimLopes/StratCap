@@ -2,10 +2,8 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'jsdom',
   roots: ['<rootDir>/src'],
-  testMatch: [
-    '**/__tests__/**/*.{js,jsx,ts,tsx}',
-    '**/*.(test|spec).{js,jsx,ts,tsx}'
-  ],
+  // Every *.test.ts(x) under src runs. Helpers in __tests__/ are not suites.
+  testMatch: ['**/*.test.{ts,tsx}'],
   transform: {
     '^.+\\.(ts|tsx)$': 'ts-jest',
   },

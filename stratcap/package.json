@@ -19,7 +19,8 @@
   },
   "devDependencies": {
     "concurrently": "^8.2.2",
-    "prettier": "^3.2.5"
+    "prettier": "^3.2.5",
+    "puppeteer-core": "^24.43.1"
   },
   "engines": {
     "node": ">=18.0.0",

@@ -69,9 +69,13 @@ jobs:
       working-directory: stratcap
       run: npm run lint -w backend
 
-    - name: Type check frontend
-      working-directory: stratcap/frontend
-      run: npx tsc -p tsconfig.build.json --noEmit
+    - name: Type check frontend (every file under src, tests included)
+      working-directory: stratcap
+      run: npm run typecheck -w frontend
+
+    - name: Check that every frontend source file is reachable from the app
+      working-directory: stratcap
+      run: npm run check:unreachable -w frontend
 
     - name: Run frontend lint
       working-directory: stratcap
@@ -97,7 +101,7 @@ jobs:
       working-directory: stratcap
       env:
         JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
-      run: npm run test:unit -w backend
+      run: npm test -w backend
 
     - name: Run backend integration tests
       working-directory: stratcap
@@ -123,7 +127,7 @@ jobs:
 
     - name: Run frontend unit tests
       working-directory: stratcap
-      run: npm run test:unit -w frontend -- --watchAll=false
+      run: npm test -w frontend
 
   e2e:
     name: Playwright E2E Smoke
@@ -239,7 +243,7 @@ jobs:
           cat /tmp/ci-ui.log || true
           exit 1
         fi
-        if ! npm run test:e2e:pw -w frontend; then
+        if ! npm run test:e2e -w frontend; then
           echo "Playwright E2E tests failed"
           echo "=== /tmp/ci-api.log ==="
           cat /tmp/ci-api.log || true

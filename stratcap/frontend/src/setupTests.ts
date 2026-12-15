@@ -54,7 +54,7 @@ afterAll(() => {
 
 // Global test utilities
 global.TextEncoder = TextEncoder;
-global.TextDecoder = TextDecoder;
+global.TextDecoder = TextDecoder as typeof global.TextDecoder;
 
 // Mock fetch if not available
 if (!global.fetch) {

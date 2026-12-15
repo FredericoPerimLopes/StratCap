@@ -152,8 +152,7 @@ npm run test:coverage # Run tests with coverage
 ### End-to-End Testing
 ```bash
 cd frontend
-npm run test:e2e      # Run Cypress tests
-npm run test:e2e:open # Open Cypress GUI
+npm run test:e2e      # Run the Playwright tests in e2e/ (needs the app running)
 ```
 
 ## 🚀 Deployment
