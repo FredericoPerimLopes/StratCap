@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authorize, protect } from '../middleware/auth';
+import { callerScoped, publicRoute } from '../middleware/routePolicy';
 import SubscriptionController, { uploadMiddleware } from '../controllers/SubscriptionController';
 
 /**
@@ -10,9 +11,11 @@ import SubscriptionController, { uploadMiddleware } from '../controllers/Subscri
  */
 const router = Router();
 const gp = authorize('admin', 'manager');
+const byInvitation = publicRoute('the invitation token is the credential');
+const ownApplication = callerScoped('the service refuses anyone but the investor on the application (withdraw also admits admin and manager)');
 
-router.post('/invitations/inspect', SubscriptionController.inspectInvitation);
-router.post('/invitations/accept', SubscriptionController.acceptInvitation);
+router.post('/invitations/inspect', byInvitation, SubscriptionController.inspectInvitation);
+router.post('/invitations/accept', byInvitation, SubscriptionController.acceptInvitation);
 
 router.use(protect);
 
@@ -22,13 +25,13 @@ router.post('/', gp, SubscriptionController.open);
 router.get('/:id', SubscriptionController.get);
 
 // Investor
-router.put('/:id/sections/:section', SubscriptionController.saveSection);
-router.post('/:id/documents', uploadMiddleware, SubscriptionController.uploadDocument);
-router.delete('/:id/documents/:documentId', SubscriptionController.removeDocument);
+router.put('/:id/sections/:section', ownApplication, SubscriptionController.saveSection);
+router.post('/:id/documents', ownApplication, uploadMiddleware, SubscriptionController.uploadDocument);
+router.delete('/:id/documents/:documentId', ownApplication, SubscriptionController.removeDocument);
 router.get('/:id/documents/:documentId/download', SubscriptionController.downloadDocument);
-router.post('/:id/submit', SubscriptionController.submit);
-router.post('/:id/withdraw', SubscriptionController.withdraw);
-router.post('/:id/sign', SubscriptionController.sign);
+router.post('/:id/submit', ownApplication, SubscriptionController.submit);
+router.post('/:id/withdraw', ownApplication, SubscriptionController.withdraw);
+router.post('/:id/sign', ownApplication, SubscriptionController.sign);
 
 // GP review
 router.post('/:id/start-review', gp, SubscriptionController.startReview);

@@ -17,13 +17,13 @@ A user signs in and lands on the executive dashboard.
 
 Preconditions: launched and seeded.
 
-- **Sign in.** `$S/ui "$RUN" login` prints `login -> / | signed in`.
-- **Read the dashboard.** `$S/ui "$RUN" open / text shot dashboard`. The text has `Active Funds 0 of 2` and `Active Investors 0 of 4`: the totals must match the number of records.
-- **Proof.** `$S/snapshot "$RUN" dashboard` and compare the totals with the `Funds` and `InvestorEntities` row counts.
+- **Sign in.** `$S/ui "$RUN" login` prints `login -> / | signed in as admin`. A second `login` in the same run prints `already signed in as admin`.
+- **Sign in as an investor.** `$S/ui "$RUN" --as investor login text` prints `login -> /lp-portal | signed in as investor`, and the text has `Signed in as Northwind Pension Plan`.
+- **Read the dashboard.** `$S/ui "$RUN" open / text shot dashboard`. The text has `Active Funds 2 of 2`, `Active Investors 4 of 4`, `Total Commitments $60.0M` and `Capital Calls $25.0M`: the totals must match the records.
+- **Proof.** `$S/snapshot "$RUN" dashboard` and compare the totals with the `Funds`, `InvestorEntities`, `Commitments` and `CapitalActivities` rows.
 
 ## Gotchas
 
-- Outside production the backend accepts any email and password, so a successful sign-in proves nothing about authentication.
-- Most API routes do not check the token at all.
-- "Active" counts stay at 0: seeded funds are `fundraising`, and investors have no `status` field.
-- YTD totals are 0 on a seeded instance, because no capital activity can be created (see [capital-activities.md](capital-activities.md)).
+- The API answers `401` to a wrong password and to an unknown email. Only the accounts in SKILL.md exist.
+- Every `/api` route but sign-in needs a token: `GET /api/funds` without one answers `401`.
+- An investor is sent to `/lp-portal` from staff routes (`/funds`, `/investors`, `/capital-activities`), and the API answers `403` to its staff calls.

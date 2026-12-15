@@ -8,6 +8,7 @@ import { config } from './config/config';
 import { errorHandler, notFound } from './middleware/errorHandler';
 import logger from './utils/logger';
 import { protect, authorize } from './middleware/auth';
+import { assertRoutePolicies } from './middleware/routePolicy';
 import { auditTrail } from './middleware/auditMiddleware';
 import { secretsManager } from './config/secrets';
 import { createRateLimitStore } from './middleware/rateLimiter';
@@ -154,6 +155,9 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/banking', protect, bankingRoutes);
 app.use('/api/reconciliation', protect, reconciliationRoutes);
 app.use('/api/accounting-export', protect, accountingExportRoutes);
+
+// Every route above must say who may call it; the app does not start otherwise.
+assertRoutePolicies(app);
 
 // Error handling
 app.use(notFound);

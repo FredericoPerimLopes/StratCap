@@ -3,6 +3,7 @@ import net from 'net';
 import { Router, Request, Response } from 'express';
 import { Gauge } from 'prom-client';
 import sequelize from '../db/database';
+import { publicRoute } from '../middleware/routePolicy';
 import { registerHealthCheck, runHealthChecks } from '../utils/health';
 import { metricsRegistry } from '../utils/metrics';
 import { getRedis, isRedisConfigured } from '../utils/redis';
@@ -54,7 +55,7 @@ for (const [stat, help] of [
   });
 }
 
-router.get('/health', (_req, res) => {
+router.get('/health', publicRoute('liveness probe'), (_req, res) => {
   res.status(200).json({
     success: true,
     message: 'Server is running',
@@ -62,7 +63,7 @@ router.get('/health', (_req, res) => {
   });
 });
 
-router.get('/ready', async (_req, res) => {
+router.get('/ready', publicRoute('readiness probe'), async (_req, res) => {
   const report = await runHealthChecks();
   res.status(report.ok ? 200 : 503).json({
     success: report.ok,
@@ -105,7 +106,7 @@ export const metricsAccessAllowed = (req: Request): boolean => {
   return !req.headers['x-forwarded-for'] && isPrivateAddress(req.socket.remoteAddress);
 };
 
-router.get('/metrics', async (req: Request, res: Response) => {
+router.get('/metrics', publicRoute('no session; metricsAccessAllowed checks METRICS_TOKEN or a private address'), async (req: Request, res: Response) => {
   if (!metricsAccessAllowed(req)) {
     res.status(process.env.METRICS_TOKEN ? 401 : 403).json({ success: false, error: 'Forbidden' });
     return;

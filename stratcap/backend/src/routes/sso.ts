@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import ssoController from '../controllers/SsoController';
+import { publicRoute } from '../middleware/routePolicy';
 
-/**
- * Public by design (mounted without `protect`): these endpoints are how a user without a
- * session gets one. Each handler validates its own input and IdP response.
- */
 const router = Router();
+
+// Each handler validates its own input and the identity provider's response.
+router.use(publicRoute('single sign-on: how a user without a session gets one'));
 
 router.get('/config', ssoController.config.bind(ssoController));
 router.get('/oidc/login', ssoController.oidcLogin.bind(ssoController));

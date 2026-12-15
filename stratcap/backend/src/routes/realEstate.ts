@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import realEstateController from '../controllers/RealEstateController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Mounted at /api/real-estate behind `protect` in app.ts.
 // Roles come from User.role: admin | manager | analyst | viewer.
-const READ_ROLES = ['admin', 'manager', 'analyst', 'viewer'];
-const WRITE_ROLES = ['admin', 'manager'];
+const READ_ROLES: Role[] = ['admin', 'manager', 'analyst', 'viewer'];
+const WRITE_ROLES: Role[] = ['admin', 'manager'];
 
 const router = Router();
 

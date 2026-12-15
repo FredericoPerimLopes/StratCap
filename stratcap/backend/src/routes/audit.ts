@@ -2,9 +2,10 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { query, validationResult } from 'express-validator';
 import AuditController from '../controllers/AuditController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Mounted at /api/audit behind `protect`. User.role has no separate compliance role; admin only.
-const AUDIT_ROLES = ['admin'];
+const AUDIT_ROLES: Role[] = ['admin'];
 
 const rejectInvalid = (req: Request, res: Response, next: NextFunction): void => {
   const errors = validationResult(req);

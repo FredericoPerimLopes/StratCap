@@ -1,11 +1,13 @@
 import express from 'express';
 import DocumentController from '../controllers/DocumentController';
-import { auth } from '../middleware/auth';
+import { auth, authorize } from '../middleware/auth';
 import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
 const router = express.Router();
 const documentController = new DocumentController();
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 // Validation rules
 const uploadDocumentValidation = [
@@ -96,6 +98,7 @@ router.get(
 router.post(
   '/upload',
   auth,
+  staff,
   documentController.getUploadMiddleware(),
   uploadDocumentValidation,
   handleExpressValidator,
@@ -157,6 +160,7 @@ router.get(
 router.post(
   '/approvals/bulk',
   auth,
+  managers,
   bulkApprovalValidation,
   handleExpressValidator,
   documentController.bulkApproveDocuments
@@ -227,6 +231,7 @@ router.get(
 router.put(
   '/:documentId/version',
   auth,
+  staff,
   documentController.getUploadMiddleware(),
   [
     param('documentId').isUUID(),
@@ -244,6 +249,7 @@ router.put(
 router.post(
   '/:documentId/approve',
   auth,
+  managers,
   approveDocumentValidation,
   handleExpressValidator,
   documentController.approveDocument
@@ -257,6 +263,7 @@ router.post(
 router.delete(
   '/:documentId',
   auth,
+  staff, // DocumentService narrows this to the uploader, an admin or a manager
   [
     param('documentId').isUUID(),
     body('reason').optional().isLength({ max: 500 }),

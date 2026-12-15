@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 'use strict';
-// Calls the run's API as the signed-in test user and logs the call to the transcript.
+// Calls the run's API as a signed-in user (the admin, or the role after --as) and logs the call to the transcript.
 //   api "$RUN" GET /api/funds
+//   api "$RUN" --as viewer PATCH /api/funds/1 '{"name": "…"}'
 //   api "$RUN" POST /api/funds '{"name": "…"}'
 //   api "$RUN" POST /api/funds --body @funds/new.json
 // Exit code 0 for a 2xx answer, 1 for anything else.
 const fs = require('fs');
 const L = require('./lib');
 
-const USAGE = 'usage: api "$RUN" <GET|POST|PUT|PATCH|DELETE> </api/…> [json-body | --body @file.json]';
+const USAGE = `usage: api "$RUN" [--as <${L.ROLES.join('|')}>] <GET|POST|PUT|PATCH|DELETE> </api/…> [json-body | --body @file.json]`;
 
 (async () => {
   const argv = process.argv.slice(2);
+  const role = L.takeRole(argv);
   const runDir = L.runDir(argv.shift());
   const method = (argv.shift() || '').toUpperCase();
   const apiPath = argv.shift();
@@ -24,9 +26,9 @@ const USAGE = 'usage: api "$RUN" <GET|POST|PUT|PATCH|DELETE> </api/…> [json-bo
   if (body !== undefined && !/^[[{]/.test(body)) L.die(`the body must be JSON that starts with { or [, or --body @file.json\n${USAGE}`);
 
   const state = L.readState(runDir);
-  const shown = `api ${method} ${apiPath}${body === undefined ? '' : ` ${body.replace(/\s+/g, ' ').slice(0, 400)}`}`;
+  const shown = `api${role === 'admin' ? '' : ` --as ${role}`} ${method} ${apiPath}${body === undefined ? '' : ` ${body.replace(/\s+/g, ' ').slice(0, 400)}`}`;
   try {
-    const r = await L.apiCall(runDir, state, method, apiPath, body === undefined ? undefined : body);
+    const r = await L.apiCall(runDir, state, method, apiPath, body, role);
     const out = L.show(r);
     const code = r.status >= 200 && r.status < 300 ? 0 : 1;
     console.log(out);

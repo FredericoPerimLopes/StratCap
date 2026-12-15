@@ -1,9 +1,12 @@
 import { Router } from 'express';
 import transactionController from '../controllers/TransactionController';
+import { authorize } from '../middleware/auth';
 import { validate, validateParams, validateQuery, schemas } from '../middleware/validation';
 import Joi from 'joi';
 
 const router = Router();
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 // Additional validation schemas for transactions
 const transactionSchemas = {
@@ -59,14 +62,14 @@ const transactionSchemas = {
 };
 
 // Transaction CRUD operations
-router.post('/', validate(transactionSchemas.createTransaction), transactionController.createTransaction);
+router.post('/', staff, validate(transactionSchemas.createTransaction), transactionController.createTransaction);
 router.get('/', validateQuery(transactionSchemas.transactionQuery), transactionController.getTransactions);
 router.get('/summary', validateQuery(transactionSchemas.summaryQuery), transactionController.getTransactionSummary);
 router.get('/batch/:batchId', transactionController.getBatchTransactions);
 router.get('/:id', validateParams(schemas.id), transactionController.getTransactionById);
-router.patch('/:id', validateParams(schemas.id), transactionController.updateTransaction);
+router.patch('/:id', staff, validateParams(schemas.id), transactionController.updateTransaction);
 
 // Transaction-specific operations
-router.post('/:id/reverse', validateParams(schemas.id), validate(transactionSchemas.reverseTransaction), transactionController.reverseTransaction);
+router.post('/:id/reverse', managers, validateParams(schemas.id), validate(transactionSchemas.reverseTransaction), transactionController.reverseTransaction);
 
 export default router;

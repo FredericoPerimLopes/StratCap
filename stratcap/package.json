@@ -15,11 +15,14 @@
     "test": "npm run test -w backend && npm run test -w frontend",
     "test:e2e": "npm run test:e2e -w frontend",
     "lint": "npm run lint -w backend && npm run lint -w frontend",
+    "check": "npm run lint -w backend -- --quiet && npm run lint -w frontend -- --quiet && npm run typecheck -w frontend && npm run check:unreachable -w frontend && npm run check:docs && npm run build && npm test",
+    "check:docs": "node scripts/check-docs.mjs",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\""
   },
   "devDependencies": {
     "concurrently": "^8.2.2",
-    "prettier": "^3.2.5"
+    "prettier": "^3.2.5",
+    "puppeteer-core": "^24.43.1"
   },
   "engines": {
     "node": ">=18.0.0",

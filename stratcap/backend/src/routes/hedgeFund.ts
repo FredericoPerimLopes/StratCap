@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import hedgeFundController from '../controllers/HedgeFundController';
 import { authorize } from '../middleware/auth';
+import { Role } from '../middleware/routePolicy';
 
 // Mounted at /api/hedge-funds behind `protect` in app.ts.
-const WRITE_ROLES = ['admin', 'manager'];
+const WRITE_ROLES: Role[] = ['admin', 'manager'];
 
 const router = Router();
 

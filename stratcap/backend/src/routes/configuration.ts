@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import configurationController from '../controllers/ConfigurationController';
 import { protect, authorize } from '../middleware/auth';
+import { callerScoped } from '../middleware/routePolicy';
 
 const router = Router();
 
@@ -14,7 +15,7 @@ router.put('/system/:key', authorize('admin'), configurationController.updateSys
 
 // Preferences of the signed-in user.
 router.get('/preferences', configurationController.getPreferences);
-router.put('/preferences', configurationController.updatePreferences);
+router.put('/preferences', callerScoped('stores the caller\'s own preferences'), configurationController.updatePreferences);
 
 // Workflow configurations.
 router.get('/workflows', authorize('admin', 'manager'), configurationController.getWorkflows);

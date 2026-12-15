@@ -1,6 +1,6 @@
 ---
 name: verify-stratcap
-description: Drive a real, isolated StratCap (fund administration web app and its REST API) in a headless browser and capture proof. Use when you must show that a change to sign-in, the dashboard, funds, fund families, investors, capital activities or their API works in the running app, not only that it builds.
+description: Drive a real, isolated StratCap (fund administration web app and its REST API) in a headless browser, as an admin, manager, analyst, viewer or investor, and capture proof. Use when you must show that a change to sign-in, the dashboard, funds, fund families, investors, capital activities, their API or who may do what works in the running app, not only that it builds.
 ---
 
 # Verify StratCap
@@ -9,7 +9,7 @@ This skill starts a private copy of StratCap (its own Postgres, backend and fron
 
 Run every command from the repo root. `S` below stands for `.claude/skills/verify-stratcap/scripts`.
 
-Read [features/README.md](features/README.md) and the matching feature file before you drive. They hold the recipes and the list of journeys that fail today.
+Read [features/README.md](features/README.md) and the matching feature file before you drive. They hold the recipes and what each one prints when it works.
 
 ## Launch
 
@@ -23,7 +23,7 @@ $S/seed "$RUN"                # baseline data through the API
 - Needs Node 18 or later, `npm ci` done in `stratcap/`, and Docker (or `--pg-url postgresql://user:password@host:5432/postgres`).
 - The database, API and frontend all listen on 127.0.0.1, on ports the OS picks. Every launch starts with empty tables.
 - Ready means `launch` ran `doctor` and every line was `ok`.
-- `seed` creates one fund family, two funds and four investors. It **exits 1 today**: it cannot create commitments or capital activities (see the feature map), and prints those two as `blocked`. Any other `blocked` line is a new failure.
+- `seed` creates one fund family, two funds, four investors, one commitment and one capital call dated this year. A `blocked` line and exit code 1 mean the API refused part of the baseline: report that as a failure.
 - Shell variables do not survive between separate tool calls. Set `S` and `RUN` again in each one.
 - Never drive ports 3000, 5000, 8000 or 5432. Those belong to the user's own instance.
 
@@ -47,13 +47,13 @@ $S/ui "$RUN" open /funds count "table tbody tr" fill 'input[placeholder="Search 
 $S/ui "$RUN" open /fund-families/new fill "#name" "Boreal Capital" click "button[type=submit]" wait 3000 report after-submit
 ```
 
-Steps run in order in one browser session. The sign-in is kept between calls.
+Steps run in order in one browser session. The sign-in is kept between calls, separately for each role.
 
 | Step | Does |
 |---|---|
-| `login` | signs in through the login page (any credentials work outside production) |
+| `login` | signs in through the login page, as the admin or as the role after `--as` |
 | `open <route>` | loads a route and prints one summary line |
-| `click <css>` / `press <key>` | clicks an element, presses a key |
+| `click <css>` / `press <key>` | clicks an element (`"::-p-text(Add Investor)"` finds it by its text), presses a key |
 | `fill <css> <text>` | replaces a field's value by typing. Use this, since forms pre-fill fields |
 | `type <css> <text>` | appends to what the field holds |
 | `set <css> <value>` | sets a date input or `<select>` |
@@ -78,11 +78,29 @@ $S/wait-for "$RUN" GET /api/funds '"code":"AGF3"' 20
 
 Use the API to check what the UI did. Do not use it in place of a UI journey you are asked to prove.
 
+### As another role
+
+`ui`, `api` and `wait-for` act as the admin unless `--as <role>` follows `"$RUN"`:
+
+```sh
+$S/api "$RUN" --as viewer PATCH /api/funds/1 '{"description":"x"}'    # HTTP 403, exit 1
+$S/ui "$RUN" --as investor login text                                 # login -> /lp-portal | signed in as investor
+$S/ui "$RUN" --as investor open /funds                                # sent back to /lp-portal
+```
+
+| Role | Is |
+|---|---|
+| `admin` | the account the backend creates when it starts in development mode |
+| `manager`, `analyst`, `viewer` | staff accounts, created by the admin the first time the role is used |
+| `investor` | a `viewer` tied to the first seeded investor, the way a limited partner signs in. Needs `seed` first |
+
+Each role keeps its own browser profile, so `--as viewer login` does not sign the admin out. A change to who may do something is proven by the same call made as a role that may (2xx) and a role that may not (`403`).
+
 ## Evidence
 
 Everything stays in `$RUN` (under `/tmp/stratcap-verify/`, or `$STRATCAP_VERIFY_ROOT`):
 
-- `transcript.txt`: every helper call with its time, output and exit code.
+- `transcript.txt`: every `seed`, `doctor`, `ui`, `api`, `wait-for` and `snapshot` call with its time, output and exit code, failed calls included.
 - `shots/*.png` from `ui … shot`.
 - `<label>.json` from `$S/snapshot "$RUN" <label>`: what each list endpoint returns, and the rows of the tables behind them.
 
@@ -92,7 +110,7 @@ What a proof must show:
 - The state before and after the step: a `snapshot` or `api` read on both sides.
 - The side effect from a second view. A created record is proven by `writes: 201` and the row in a snapshot.
 - Refusals too: the `writes:` line carries the server's message.
-- If a journey in the feature map fails, report it with the transcript lines. Do not change the journey to make it pass.
+- If a journey in the feature map fails, report it as a bug with the transcript lines. Do not change the journey to make it pass.
 
 `/tmp` does not survive a reboot. Copy the run folder somewhere else if the proof must last.
 
@@ -111,9 +129,9 @@ Stops the two processes this run started, removes its database container and del
 | `launch` | `$S/launch [--name <label>] [--pg-url <url>] [--pg-image <image>]` | starts an instance |
 | `doctor` | `$S/doctor "$RUN"` | read-only health check |
 | `seed` | `$S/seed "$RUN"` | baseline data through the API, safe to repeat |
-| `ui` | `$S/ui "$RUN" <steps…> [--chrome <path>]` | drives the browser |
-| `api` | `$S/api "$RUN" <method> </api/…> [json \| --body @file]` | one signed-in API call |
-| `wait-for` | `$S/wait-for "$RUN" <method> </api/…> <text> [seconds]` | polls until the answer contains the text |
+| `ui` | `$S/ui "$RUN" [--as <role>] <steps…> [--chrome <path>]` | drives the browser |
+| `api` | `$S/api "$RUN" [--as <role>] <method> </api/…> [json \| --body @file]` | one signed-in API call |
+| `wait-for` | `$S/wait-for "$RUN" [--as <role>] <method> </api/…> <text> [seconds]` | polls until the answer contains the text |
 | `snapshot` | `$S/snapshot "$RUN" <label>` | saves API and database state |
 | `cleanup` | `$S/cleanup "$RUN"` | stops the instance, keeps the evidence |
 

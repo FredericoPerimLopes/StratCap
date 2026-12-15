@@ -1,6 +1,6 @@
 import express from 'express';
 import ClosingController from '../controllers/ClosingController';
-import { protect } from '../middleware/auth';
+import { authorize, protect } from '../middleware/auth';
 import { handleExpressValidator } from '../middleware/validation';
 import { body, param, query } from 'express-validator';
 
@@ -9,6 +9,8 @@ const closingController = new ClosingController();
 
 // Every closing route requires a signed-in user.
 router.use(protect);
+const staff = authorize('admin', 'manager', 'analyst');
+const managers = authorize('admin', 'manager');
 
 // Validation rules
 const initializeClosingValidation = [
@@ -44,6 +46,7 @@ const equalizationValidation = [
  */
 router.post(
   '/fund/:fundId/initialize',
+  staff,
   initializeClosingValidation,
   handleExpressValidator,
   closingController.initializeClosing
@@ -68,6 +71,7 @@ router.get(
  */
 router.put(
   '/:closingId/steps/:stepNumber',
+  staff,
   updateStepValidation,
   handleExpressValidator,
   closingController.updateClosingStep
@@ -104,6 +108,7 @@ router.get(
  */
 router.post(
   '/:closingId/clone',
+  staff,
   [param('closingId').isInt({ min: 1 })],
   handleExpressValidator,
   closingController.cloneClosing
@@ -134,6 +139,7 @@ router.get(
  */
 router.post(
   '/fund/:fundId/equalization/calculate',
+  staff,
   equalizationValidation,
   handleExpressValidator,
   closingController.calculateEqualization
@@ -146,6 +152,7 @@ router.post(
  */
 router.post(
   '/fund/:fundId/equalization/apply',
+  managers,
   [
     param('fundId').isInt({ min: 1 }),
     body('equalizationSummary').isObject().withMessage('Equalization summary is required'),
@@ -173,6 +180,7 @@ router.get(
  */
 router.post(
   '/equalization/interest/calculate',
+  staff,
   [
     body('principal').isFloat({ min: 0 }).withMessage('Principal amount is required'),
     body('interestRate').isFloat({ min: 0, max: 1 }).withMessage('Valid interest rate is required'),
