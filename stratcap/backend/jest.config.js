@@ -1,4 +1,4 @@
-// Suites that need a real Postgres: `npm run test:integration` (RUN_DB_TESTS=true) runs exactly
+// Suites that need a real Postgres: `npm run check:db` (from stratcap/) starts one and runs exactly
 // these. Every other *.test.ts is a unit suite and runs with `npm test`, so a new test file is
 // picked up without being listed anywhere.
 const DB_SUITES = [

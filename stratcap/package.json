@@ -17,6 +17,7 @@
     "lint": "npm run lint -w backend && npm run lint -w frontend",
     "check": "npm run lint -w backend -- --quiet && npm run lint -w frontend -- --quiet && npm run typecheck -w frontend && npm run check:unreachable -w frontend && npm run check:docs && npm run build && npm test",
     "check:docs": "node scripts/check-docs.mjs",
+    "check:db": "node scripts/check-db.mjs",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\""
   },
   "devDependencies": {

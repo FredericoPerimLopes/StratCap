@@ -21,6 +21,15 @@ jest.mock('nodemailer', () => ({
 const runDbTests = process.env.RUN_DB_TESTS === 'true';
 
 if (runDbTests) {
+  // The sync below drops every table, so it only ever runs against a database named for tests.
+  const database = process.env.DB_NAME || '';
+  if (!database.endsWith('_test')) {
+    throw new Error(
+      `The database suites empty the database they run on, and "${database}" is not named *_test. ` +
+        'Run them with `npm run check:db` from stratcap/, which starts its own database.',
+    );
+  }
+
   beforeAll(async () => {
     const { sequelize } = require('../src/models');
     await sequelize.sync({ force: true });
