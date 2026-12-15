@@ -15,6 +15,8 @@
     "test": "npm run test -w backend && npm run test -w frontend",
     "test:e2e": "npm run test:e2e -w frontend",
     "lint": "npm run lint -w backend && npm run lint -w frontend",
+    "check": "npm run lint -w backend -- --quiet && npm run lint -w frontend -- --quiet && npm run typecheck -w frontend && npm run check:unreachable -w frontend && npm run check:docs && npm run build && npm test",
+    "check:docs": "node scripts/check-docs.mjs",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\""
   },
   "devDependencies": {

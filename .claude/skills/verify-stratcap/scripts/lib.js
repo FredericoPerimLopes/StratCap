@@ -16,8 +16,22 @@ const BACKEND = path.join(WORK, 'backend');
 // Ports the user's own StratCap uses (the package defaults, and the local stack on this machine).
 const DEV_PORTS = [3000, 5000, 8000, 5432];
 
-// Outside production the backend signs in any credentials, so these only need to be well-formed.
+// The backend seeds this admin when it starts in development mode (src/db/database.ts).
 const SIGNIN = { email: 'verify@example.com', password: 'verify-password-1' };
+
+// Who a helper can act as. `investor` is a viewer tied to one investor: what a limited partner gets.
+const ROLES = ['admin', 'manager', 'analyst', 'viewer', 'investor'];
+const account = (role) => (role === 'admin' ? SIGNIN : { email: `verify-${role}@example.com`, password: SIGNIN.password });
+
+// Takes `--as <role>` out of argv and returns the role (admin when absent).
+function takeRole(argv) {
+  const i = argv.indexOf('--as');
+  if (i === -1) return 'admin';
+  const role = argv[i + 1];
+  if (!ROLES.includes(role)) die(`--as needs one of: ${ROLES.join(', ')}`);
+  argv.splice(i, 2);
+  return role;
+}
 
 function die(message, code = 2) {
   console.error(message);
@@ -82,21 +96,41 @@ function request(url, { method = 'GET', headers = {}, body, timeout = 20000 } = 
   });
 }
 
-async function signIn(state) {
-  return request(state.api.url + '/api/auth/login', { method: 'POST', body: SIGNIN });
+async function signIn(state, role = 'admin') {
+  return request(state.api.url + '/api/auth/login', { method: 'POST', body: account(role) });
 }
 
-// One call to the run's API, signed in as the test user.
-async function apiCall(run, state, method, apiPath, body) {
-  if (!state.token) {
-    const s = await signIn(state);
-    let token;
-    try { token = JSON.parse(s.body).data.token; } catch { token = undefined; }
-    if (!token) throw new Error(`sign-in failed (HTTP ${s.status}): ${s.body.slice(0, 200)}`);
-    state.token = token;
-    writeState(run, state);
+// Signs in as the role and returns the token. The admin creates the role's account the first time it is asked for.
+async function tokenFor(run, state, role = 'admin') {
+  state.tokens = state.tokens || {};
+  if (state.tokens[role]) return state.tokens[role];
+  if (role !== 'admin') {
+    const made = await request(state.api.url + '/api/auth/register', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${await tokenFor(run, state, 'admin')}` },
+      body: { ...account(role), firstName: 'Verify', lastName: role, role: role === 'investor' ? 'viewer' : role },
+    });
+    if (made.status >= 400 && !/already exists/.test(made.body)) {
+      throw new Error(`the admin could not create the ${role} account (HTTP ${made.status}): ${made.body.slice(0, 200)}`);
+    }
   }
-  return request(state.api.url + apiPath, { method, body, headers: { authorization: `Bearer ${state.token}` } });
+  if (role === 'investor') {
+    // No API route ties a login to an investor (the demo seed writes the column too), so this one write goes to the run's database.
+    const rows = await sql(run, state, `update "Users" set investor_entity_id = (select min(id) from "InvestorEntities") where email = '${account(role).email}' returning investor_entity_id`);
+    if (!rows[0]?.investor_entity_id) throw new Error('an investor login needs an investor to belong to, and there is none: run `seed` first, then repeat this call');
+  }
+  const answer = await signIn(state, role);
+  const token = answer.status === 200 ? json(answer.body)?.data?.token : undefined;
+  if (!token) throw new Error(`sign-in as ${role} failed (HTTP ${answer.status}): ${answer.body.slice(0, 200)}`);
+  state.tokens[role] = token;
+  writeState(run, state);
+  return token;
+}
+
+// One call to the run's API, signed in as the role.
+async function apiCall(run, state, method, apiPath, body, role = 'admin') {
+  const token = await tokenFor(run, state, role);
+  return request(state.api.url + apiPath, { method, body, headers: { authorization: `Bearer ${token}` } });
 }
 
 // ---- processes ----------------------------------------------------------
@@ -168,7 +202,7 @@ function show(result, max = 4000) {
 }
 
 module.exports = {
-  SCRIPTS, REPO, WORK, FRONTEND, BACKEND, DEV_PORTS, SIGNIN,
+  SCRIPTS, REPO, WORK, FRONTEND, BACKEND, DEV_PORTS, SIGNIN, ROLES, account, takeRole,
   die, parseArgs, run, runDir, readState, writeState, log,
-  request, signIn, apiCall, procStart, isAlive, freePort, until, prerequisites, sql, json, show,
+  request, signIn, tokenFor, apiCall, procStart, isAlive, freePort, until, prerequisites, sql, json, show,
 };

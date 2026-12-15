@@ -110,31 +110,8 @@ kubeconfig
 *.temp
 ~*
 
-# Claude Flow generated files
+# Local agent settings, and state left on disk by agent tools this repo no longer uses
 .claude/settings.local.json
-.mcp.json
-claude-flow.config.json
-.swarm/
-.hive-mind/
-memory/claude-flow-data.json
-memory/sessions/*
-!memory/sessions/README.md
-memory/agents/*
-!memory/agents/README.md
-coordination/memory_bank/*
-coordination/subtasks/*
-coordination/orchestration/*
-*.db
-*.db-journal
-*.db-wal
-*.sqlite
-*.sqlite-journal
-*.sqlite-wal
-claude-flow
-claude-flow.bat
-claude-flow.ps1
-hive-mind-prompt-*.txt
-
-# Agent tooling runtime state
 .swarm/
 .claude-flow/
+.hive-mind/

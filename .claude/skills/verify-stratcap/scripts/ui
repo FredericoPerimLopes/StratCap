@@ -2,7 +2,9 @@
 'use strict';
 // Drives the run's frontend in a headless Chrome, the way a user would, and logs what happened.
 // Steps run in order inside one browser session; the sign-in survives between calls.
+// Each role has its own browser profile: `--as viewer` uses the viewer's, and no flag means the admin's.
 //   ui "$RUN" login
+//   ui "$RUN" --as viewer login open /funds
 //   ui "$RUN" open /funds text shot funds
 //   ui "$RUN" click "button[data-testid=create-fund]" fill "#name" "Aurora III" press Enter report after-save
 //   ui "$RUN" set "#eventDate" 2026-02-01 count "table tr"
@@ -16,7 +18,7 @@ const os = require('os');
 const path = require('path');
 const L = require('./lib');
 
-const USAGE = 'usage: ui "$RUN" <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>> …';
+const USAGE = 'usage: ui "$RUN" [--as <role>] <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>> …';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CLEAN = /Error loading|Something went wrong|Failed to (load|fetch|save)|Network Error|not authenticated|error occurred/i;
 
@@ -39,10 +41,16 @@ function findChrome(args) {
   return search(path.join(os.homedir(), '.t3', 'tools'), 3);
 }
 
+let runDir;
+let browser;
+let shown = 'ui';
 (async () => {
-  const args = L.parseArgs(process.argv.slice(2));
-  const runDir = L.runDir(args._.shift());
+  const argv = process.argv.slice(2);
+  const role = L.takeRole(argv);
+  const args = L.parseArgs(argv);
+  runDir = L.runDir(args._.shift());
   const steps = args._;
+  shown = `ui${role === 'admin' ? '' : ` --as ${role}`} ${steps.join(' ')}`;
   if (!steps.length) L.die(USAGE);
   const problems = L.prerequisites(['puppeteer-core']);
   if (problems.length) L.die(problems.join('\n'));
@@ -54,9 +62,8 @@ function findChrome(args) {
   const strip = (url) => url.replace(s.ui.url, '');
   const pageText = () => page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').trim());
 
-  const profile = path.join(runDir, 'instance', 'browser-profile');
+  const profile = path.join(runDir, 'instance', role === 'admin' ? 'browser-profile' : `browser-profile-${role}`);
   const launch = (extra) => puppeteer.launch({ executablePath: chrome, userDataDir: profile, headless: true, args: ['--disable-gpu', '--window-size=1366,900', ...extra] });
-  let browser;
   let note = '';
   try {
     browser = await launch([]);
@@ -110,13 +117,18 @@ function findChrome(args) {
     const next = () => { if (i + 1 >= steps.length) L.die(`"${step}" needs an argument. ${USAGE}`); return steps[++i]; };
     if (step === 'login') {
       reset();
+      await L.tokenFor(runDir, s, role); // makes sure the role's account exists
       await page.goto(s.ui.url + '/auth/login', { waitUntil: 'networkidle2', timeout: 60000 });
-      await page.waitForSelector('#email', { timeout: 20000 });
-      await page.type('#email', L.SIGNIN.email);
-      await page.type('#password', L.SIGNIN.password);
-      await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {}), page.click('button[type=submit]')]);
-      await sleep(1500);
-      say(`login -> ${strip(page.url())} | ${strip(page.url()).startsWith('/auth/login') ? 'NOT SIGNED IN' : 'signed in'}`);
+      // A profile that is signed in already is sent straight on from the login page.
+      const already = !strip(page.url()).startsWith('/auth/login');
+      if (!already) {
+        await page.waitForSelector('#email', { timeout: 20000 });
+        await page.type('#email', L.account(role).email);
+        await page.type('#password', L.account(role).password);
+        await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle2', timeout: 30000 }).catch(() => {}), page.click('button[type=submit]')]);
+        await sleep(1500);
+      }
+      say(`login -> ${strip(page.url())} | ${strip(page.url()).startsWith('/auth/login') ? 'NOT SIGNED IN' : `${already ? 'already ' : ''}signed in as ${role}`}`);
     } else if (step === 'open') {
       const route = next();
       reset();
@@ -161,6 +173,12 @@ function findChrome(args) {
   await browser.close();
   if (note) lines.push(note);
   const bad = lines.some((l) => /-> .*\| (SHOWS ERROR|API ERROR|NOT SIGNED IN) \||login -> .*NOT SIGNED IN/.test(l));
-  L.log(runDir, `ui ${steps.join(' ')}`, `${note ? `${note}\n` : ''}${lines.join('\n')}`, bad ? 1 : 0);
+  L.log(runDir, shown, `${note ? `${note}\n` : ''}${lines.join('\n')}`, bad ? 1 : 0);
   process.exit(bad ? 1 : 0);
-})().catch((e) => L.die(`ui failed: ${e.message}`));
+})().catch(async (e) => {
+  // A step that throws (a selector that never appears, a browser that will not start) still belongs in the transcript,
+  // and the browser must close properly or the profile loses the sign-in it just made.
+  if (browser) await browser.close().catch(() => {});
+  if (runDir) L.log(runDir, shown, `ui failed: ${e.message}`, 2);
+  L.die(`ui failed: ${e.message}`);
+});

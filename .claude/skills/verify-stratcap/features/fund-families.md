@@ -23,5 +23,5 @@ Preconditions: launched, seeded, signed in.
 
 ## Gotchas
 
-- **Create fails today** with `400`: an empty Description is refused, and `fiscalYearEnd` must be `MM-DD` while the date field can only send `YYYY-MM-DD`. There is no input that works.
-- The four tiles above the list are literals, not data.
+- `fiscalYearEnd` is a date field on the form and `MM-DD` in the API. The form converts it.
+- The tiles above the list are sums over the records: with the seed they read `$650M`, `2` funds, `1` investor and `$60M`.

@@ -7,15 +7,16 @@ const L = require('./lib');
 
 (async () => {
   const argv = process.argv.slice(2);
+  const role = L.takeRole(argv);
   const runDir = L.runDir(argv.shift());
   const [method, apiPath, text, seconds] = argv;
-  if (!method || !apiPath || !text) L.die('usage: wait-for "$RUN" <GET|POST|…> </api/…> <text that must appear in the answer> [timeout seconds]');
+  if (!method || !apiPath || !text) L.die('usage: wait-for "$RUN" [--as <role>] <GET|POST|…> </api/…> <text that must appear in the answer> [timeout seconds]');
   const s = L.readState(runDir);
   const limit = (Number(seconds) || 30) * 1000;
   const end = Date.now() + limit;
   let last = '';
   for (;;) {
-    const r = await L.apiCall(runDir, s, method.toUpperCase(), apiPath);
+    const r = await L.apiCall(runDir, s, method.toUpperCase(), apiPath, undefined, role);
     last = `HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 200)}`;
     if (r.body.includes(text)) {
       console.log(`found "${text}" in ${method} ${apiPath}\n${last}`);

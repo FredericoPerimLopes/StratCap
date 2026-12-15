@@ -61,29 +61,9 @@ jobs:
       working-directory: stratcap
       run: npm ci
 
-    - name: Type check backend
-      working-directory: stratcap/backend
-      run: npx tsc --noEmit
-
-    - name: Run backend lint
+    - name: Run the checks that need no database (the same command as on a developer machine)
       working-directory: stratcap
-      run: npm run lint -w backend
-
-    - name: Type check frontend (every file under src, tests included)
-      working-directory: stratcap
-      run: npm run typecheck -w frontend
-
-    - name: Check that every frontend source file is reachable from the app
-      working-directory: stratcap
-      run: npm run check:unreachable -w frontend
-
-    - name: Run frontend lint
-      working-directory: stratcap
-      run: npm run lint -w frontend
-
-    - name: Build project (tsc + vite build)
-      working-directory: stratcap
-      run: npm run build
+      run: npm run check
 
     - name: Run database migrations
       working-directory: stratcap
@@ -96,12 +76,6 @@ jobs:
         DB_NAME: stratcap_test
         DB_SSL: 'false'
       run: npm run migrate -w backend
-
-    - name: Run backend unit tests
-      working-directory: stratcap
-      env:
-        JWT_SECRET: ci-test-jwt-secret-key-min-32-chars-long
-      run: npm test -w backend
 
     - name: Run backend integration tests
       working-directory: stratcap
@@ -124,10 +98,6 @@ jobs:
         FIELD_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
         SESSION_SECRET: ci-test-session-secret-min-32-chars-ok
       run: npm run test:integration -w backend
-
-    - name: Run frontend unit tests
-      working-directory: stratcap
-      run: npm test -w frontend
 
   e2e:
     name: Playwright E2E Smoke
