@@ -17,7 +17,7 @@ const parsePositiveId = (raw: unknown, label = 'id'): number => {
 };
 
 const requireUserId = (req: Request): number => {
-  const id = Number((req as any).user?.id);
+  const id = Number(req.user?.id);
   if (!Number.isInteger(id) || id <= 0) {
     throw new AppError('Authenticated user required', 401);
   }
@@ -51,7 +51,7 @@ export class FXController {
 
   upsertRate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const record = await FXService.upsertRate({
         ...req.body,
         createdBy: userId ? Number(userId) : undefined,

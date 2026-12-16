@@ -1254,7 +1254,7 @@ export class ReportController {
       if (!Number.isInteger(taxYear) || taxYear < 1990 || taxYear > 2100) {
         throw new AppError('Valid taxYear is required', 400);
       }
-      const userId = Number((req as any).user?.id);
+      const userId = Number(req.user?.id);
       if (!Number.isInteger(userId) || userId <= 0) {
         throw new AppError('Authentication required', 401);
       }
@@ -1275,8 +1275,8 @@ export class ReportController {
   getDispatchHistory = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       // Lists every LP's email address: internal staff only, never LP (viewer) accounts.
-      const role = (req as any).user?.role;
-      if (!['admin', 'manager', 'analyst'].includes(role)) {
+      const role = req.user?.role;
+      if (!role || !['admin', 'manager', 'analyst'].includes(role)) {
         throw new AppError('You do not have permission to perform this action', 403);
       }
       const entityType = req.query.entityType as string | undefined;

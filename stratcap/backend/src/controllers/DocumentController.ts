@@ -22,7 +22,7 @@ const errorMessage = (error: unknown, fallback: string): string => {
   return error instanceof Error ? error.message : fallback;
 };
 
-const userIdOf = (req: Request): number | undefined => (req as any).user?.id;
+const userIdOf = (req: Request): number | undefined => req.user?.id;
 
 const parseJsonField = (value: unknown, field: string): any => {
   if (value === undefined || value === null || value === '') return undefined;

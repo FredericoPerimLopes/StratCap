@@ -19,7 +19,7 @@ class ClosingController {
   initializeClosing = async (req: Request, res: Response): Promise<void> => {
     try {
       const { fundId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const initialData = req.body;
 
       if (!userId) {
@@ -62,7 +62,7 @@ class ClosingController {
   updateClosingStep = async (req: Request, res: Response): Promise<void> => {
     try {
       const { closingId, stepNumber } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const stepData = req.body;
 
       if (!userId) {
@@ -122,7 +122,7 @@ class ClosingController {
   cloneClosing = async (req: Request, res: Response): Promise<void> => {
     try {
       const { closingId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -209,7 +209,7 @@ class ClosingController {
     try {
       const { fundId } = req.params;
       const { equalizationSummary } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');

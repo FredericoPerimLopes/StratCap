@@ -37,7 +37,7 @@ class InvestorTransferController {
    */
   createTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
         return;
@@ -58,7 +58,7 @@ class InvestorTransferController {
   initializeTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
       const { commitmentId, transferorId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const initialData = req.body;
 
       if (!userId) {
@@ -86,7 +86,7 @@ class InvestorTransferController {
   updateTransferStep = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferId, stepNumber } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const stepData = req.body;
 
       if (!userId) {
@@ -130,7 +130,7 @@ class InvestorTransferController {
   submitTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -156,7 +156,7 @@ class InvestorTransferController {
     try {
       const { transferId } = req.params;
       const { reason } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -387,7 +387,7 @@ class InvestorTransferController {
    */
   getPendingApprovals = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const { fundId } = req.query;
 
       if (!userId) {
@@ -424,7 +424,7 @@ class InvestorTransferController {
   bulkApproveTransfers = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferIds, comments } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');

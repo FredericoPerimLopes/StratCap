@@ -55,7 +55,7 @@ export class PrivateCreditController {
   accrueInterest = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const id = parsePositiveId(req.params.id);
-      const userId = (req as any).user?.id ? Number((req as any).user.id) : undefined;
+      const userId = req.user?.id ? Number(req.user.id) : undefined;
       const result = await PrivateCreditService.recordAccrual(id, {
         startDate: req.body.startDate,
         endDate: req.body.endDate || new Date().toISOString().split('T')[0],
@@ -70,7 +70,7 @@ export class PrivateCreditController {
   repayLoan = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const id = parsePositiveId(req.params.id);
-      const userId = (req as any).user?.id ? Number((req as any).user.id) : undefined;
+      const userId = req.user?.id ? Number(req.user.id) : undefined;
       const result = await PrivateCreditService.recordRepayment(id, {
         principalAmount: req.body.principalAmount,
         interestAmount: req.body.interestAmount,

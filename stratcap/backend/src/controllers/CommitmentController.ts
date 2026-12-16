@@ -426,7 +426,7 @@ export class CommitmentController {
   async recalculateCommitment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const { reason } = req.body;
       
       if (!userId) {
@@ -462,7 +462,7 @@ export class CommitmentController {
     try {
       const { id } = req.params;
       const { terms } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       
       if (!userId) {
         throw new AppError('User not authenticated', 401);
@@ -488,7 +488,7 @@ export class CommitmentController {
     try {
       const { fundId } = req.params;
       const { commitmentIds, recalculationType = 'nav_update' } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       
       if (!userId) {
         throw new AppError('User not authenticated', 401);

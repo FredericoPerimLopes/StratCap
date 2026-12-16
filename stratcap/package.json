@@ -15,7 +15,7 @@
     "test": "npm run test -w backend && npm run test -w frontend",
     "test:e2e": "npm run test:e2e -w frontend",
     "lint": "npm run lint -w backend && npm run lint -w frontend",
-    "check": "npm run lint -w backend -- --quiet --max-warnings 1286 && npm run lint -w frontend -- --quiet --max-warnings 641 && npm run typecheck -w frontend && npm run check:unreachable -w backend && npm run check:unreachable -w frontend && npm run check:docs && npm run build && npm test",
+    "check": "npm run lint -w backend -- --quiet --max-warnings 1249 && npm run lint -w frontend -- --quiet --max-warnings 641 && npm run typecheck -w frontend && npm run check:unreachable -w backend && npm run check:unreachable -w frontend && npm run check:docs && npm run build && npm test",
     "check:docs": "node scripts/check-docs.mjs",
     "check:db": "node scripts/check-db.mjs",
     "format": "prettier --write \"**/*.{js,jsx,ts,tsx,json,md}\""

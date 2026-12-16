@@ -62,6 +62,10 @@
           {
             "selector": "CatchClause[param] CallExpression[callee.name='sendError'][arguments.1.type='Literal']",
             "message": "Take the status of a caught error from statusOf(error, fallback) in middleware/errorHandler, so that it is answered as the error handler answers it."
+          },
+          {
+            "selector": "MemberExpression[property.name='user'][object.type='TSAsExpression'][object.typeAnnotation.type='TSAnyKeyword']",
+            "message": "req.user is typed (types/express.d.ts): read it without a cast to any."
           }
         ]
       }

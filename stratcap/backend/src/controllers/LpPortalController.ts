@@ -35,7 +35,7 @@ export interface ScopedInvestor {
 }
 
 const portalUser = (req: Request): PortalUser => {
-  const user = (req as any).user as PortalUser | undefined;
+  const user = req.user as PortalUser | undefined;
   if (!user) {
     throw new AppError('User not authenticated', 401);
   }

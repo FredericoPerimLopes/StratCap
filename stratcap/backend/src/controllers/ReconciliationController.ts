@@ -25,7 +25,7 @@ import { pageInfo, sendError, sendOk } from '../utils/respond';
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxUploadBytes(), files: 1 } });
 
 const userIdOf = (req: Request): number => {
-  const id = Number((req as any).user?.id);
+  const id = Number(req.user?.id);
   if (!Number.isInteger(id) || id <= 0) throw new AppError('User not authenticated', 401);
   return id;
 };

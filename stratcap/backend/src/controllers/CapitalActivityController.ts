@@ -191,7 +191,7 @@ class CapitalActivityController {
         return sendError(res, 400, 'Validation failed', errors.array());
       }
 
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
       }
@@ -220,7 +220,7 @@ class CapitalActivityController {
         return sendError(res, 400, 'Validation failed', errors.array());
       }
 
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
       }
@@ -245,7 +245,7 @@ class CapitalActivityController {
   async approveCapitalActivity(req: Request, res: Response) {
     try {
       const { id } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
@@ -291,7 +291,7 @@ class CapitalActivityController {
         paidAmount,
         new Date(paidDate),
         notes,
-        (req as any).user?.id
+        req.user?.id
       );
 
       return sendOk(res, null, { message: 'Capital allocation payment updated successfully' });
@@ -748,7 +748,7 @@ class CapitalActivityController {
       if (!activityId) {
         return sendError(res, 400, 'Valid capital activity ID is required');
       }
-      const userId = Number((req as any).user?.id);
+      const userId = Number(req.user?.id);
       if (!Number.isInteger(userId) || userId <= 0) {
         return sendError(res, 401, 'Authentication required');
       }

@@ -31,7 +31,8 @@ router.put('/', ownInvestor, async (req: Request, res: Response, next: NextFunct
       throw new AppError('investorEntityId is required when staff change an investor\'s preferences', 400);
     }
     if (scope.investorEntityId === null) throw new AppError('No investor entities exist', 404);
-    const user = (req as any).user;
+    const user = req.user;
+    if (!user) throw new AppError('Not authorized to access this route', 401);
     const data = await replaceNoticePreferences(scope.investorEntityId, req.body, { id: Number(user.id), email: user.email });
     sendOk(res, data);
   } catch (err) {
