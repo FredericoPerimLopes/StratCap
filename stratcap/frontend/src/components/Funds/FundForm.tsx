@@ -5,8 +5,8 @@ import { Fund } from '../../store/slices/fundSlice';
 import {
   SUPPORTED_CURRENCIES,
   apiErrorMessage,
-  asList,
-  asRecord,
+  rowsOf,
+  dataOf,
   percentToRate,
   rateToPercent,
 } from '../../utils/apiData';
@@ -129,7 +129,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
     fundFamilyAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const families = asList(res.data);
+        const families = rowsOf(res.data);
         setFundFamilies(families);
         // Pre-select the only family when creating, so the user is not forced to pick.
         setFormData((prev) =>
@@ -142,7 +142,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
   useEffect(() => {
     fundAPI
       .getAll({ limit: 100 })
-      .then((res) => setParentCandidates(asList(res?.data)))
+      .then((res) => setParentCandidates(rowsOf(res?.data)))
       .catch(() => setParentCandidates([]));
   }, []);
 
@@ -159,7 +159,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
     fundAPI
       .getById(Number(routeId))
       .then((res) => {
-        const record = asRecord(res.data);
+        const record = dataOf(res.data);
         if (record) setFormData(fundToForm(record));
       })
       .catch((err) => setErrors({ general: apiErrorMessage(err, 'Failed to load fund') }))
@@ -249,7 +249,7 @@ const FundForm: React.FC<FundFormProps> = ({ fund, onSubmit, onCancel }) => {
 
     try {
       const res = isEdit && fundId ? await fundAPI.update(fundId, payload) : await fundAPI.create(payload);
-      const saved = asRecord<Fund>(res.data);
+      const saved = dataOf<Fund>(res.data);
       setSuccess(isEdit ? 'Fund updated.' : 'Fund created.');
       if (onSubmit && saved) {
         onSubmit(saved);

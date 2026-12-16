@@ -1,7 +1,7 @@
 import axios, { AxiosInstance, AxiosResponse, AxiosError } from 'axios';
 import { store } from '../store/store';
 import { clearCredentials, refreshTokens } from '../store/slices/authSlice';
-import type { FundAssetClass, FundLiquidityStructure } from '../types/api';
+import type { APIResponse, FundAssetClass, FundLiquidityStructure } from '../types/api';
 
 const API_BASE_URL = (import.meta as any).env?.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -100,18 +100,6 @@ api.interceptors.response.use(
 // API response interface
 /** Decimal amounts arrive as strings (DECIMAL columns) or numbers (computed values). */
 export type DecimalValue = string | number | null;
-
-interface APIResponse<T = any> {
-  success: boolean;
-  data: T;
-  message?: string;
-  pagination?: {
-    total: number;
-    page: number;
-    limit: number;
-    pages: number;
-  };
-}
 
 // Auth API
 export const authAPI = {

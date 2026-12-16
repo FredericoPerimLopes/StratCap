@@ -5,6 +5,7 @@ import { authorize } from '../middleware/auth';
 import { Role } from '../middleware/routePolicy';
 import { APPROVAL_REQUEST_STATUSES } from '../models/ApprovalRequest';
 import { APPROVER_ROLE_CHOICES } from '../services/governance';
+import { sendError } from '../utils/respond';
 
 // Mounted at /api/governance behind `protect`. Approver-capable roles: admin, manager, analyst.
 const APPROVAL_ROLES: Role[] = ['admin', 'manager', 'analyst'];
@@ -12,7 +13,7 @@ const APPROVAL_ROLES: Role[] = ['admin', 'manager', 'analyst'];
 const rejectInvalid = (req: Request, res: Response, next: NextFunction): void => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) {
-    res.status(400).json({ success: false, error: 'Validation failed', details: errors.array() });
+    sendError(res, 400, 'Validation failed', errors.array());
     return;
   }
   next();

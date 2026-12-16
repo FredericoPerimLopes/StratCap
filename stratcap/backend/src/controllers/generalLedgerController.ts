@@ -7,6 +7,7 @@ import { AppError } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { approvalService } from '../services/governance';
 import { journalEntryInput } from '../services/governance/builtInActions';
+import { sendError, sendOk } from '../utils/respond';
 
 /** Map an error to its HTTP status: AppError carries one, anything else is a 400. */
 const errorStatus = (error: unknown): number =>
@@ -50,10 +51,7 @@ export class GeneralLedgerController {
       GeneralLedgerService.validateGLAccountRequest(request);
       if (request.fundId !== null && request.fundId !== undefined) request.fundId = Number(request.fundId);
     } catch (error) {
-      res.status(errorStatus(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Invalid GL account',
-      });
+      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'Invalid GL account');
       return;
     }
 
@@ -68,18 +66,11 @@ export class GeneralLedgerController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: glAccount,
-        message: 'GL account created successfully',
-      });
+      sendOk(res, glAccount, { status: 201, message: 'GL account created successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -109,18 +100,11 @@ export class GeneralLedgerController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: journalEntry,
-        message: 'Journal entry created successfully',
-      });
+      sendOk(res, journalEntry, { status: 201, message: 'Journal entry created successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -136,7 +120,7 @@ export class GeneralLedgerController {
         && this.generalLedgerService.shouldAutoPost(req.body?.sourceSystem, req.body?.sourceType)
         && Boolean((await approvalService.resolvePolicy('journal_entry_post'))?.enabled);
     } catch {
-      res.status(503).json({ success: false, error: 'Approval policy check failed; the action was not performed' });
+      sendError(res, 503, 'Approval policy check failed; the action was not performed');
       return;
     }
     if (gated) {
@@ -166,18 +150,11 @@ export class GeneralLedgerController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: journalEntry,
-        message: 'Automated journal entry created successfully',
-      });
+      sendOk(res, journalEntry, { status: 201, message: 'Automated journal entry created successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -191,16 +168,16 @@ export class GeneralLedgerController {
       ));
       draftId = draft.id;
     } catch (error) {
-      res.status(errorStatus(error)).json({ success: false, message: error instanceof Error ? error.message : 'An error occurred' });
+      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'An error occurred');
       return;
     }
     if (await holdForApproval(req, res, 'journal_entry_post', () => journalEntryInput(draftId, 'post'))) return;
     // Under the policy threshold: post now, as the ungated path does.
     try {
       const journalEntry = await this.generalLedgerService.postJournalEntry(draftId, GeneralLedgerService.SYSTEM_USER_ID);
-      res.status(201).json({ success: true, data: journalEntry, message: 'Automated journal entry created successfully' });
+      sendOk(res, journalEntry, { status: 201, message: 'Automated journal entry created successfully' });
     } catch (error) {
-      res.status(errorStatus(error)).json({ success: false, message: error instanceof Error ? error.message : 'An error occurred' });
+      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -235,18 +212,11 @@ export class GeneralLedgerController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: journalEntry,
-        message: 'Journal entry posted successfully',
-      });
+      sendOk(res, journalEntry, { message: 'Journal entry posted successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -270,18 +240,11 @@ export class GeneralLedgerController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: reversalEntry,
-        message: 'Journal entry reversed successfully',
-      });
+      sendOk(res, reversalEntry, { message: 'Journal entry reversed successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -298,7 +261,7 @@ export class GeneralLedgerController {
       const validStatuses = ['draft', 'posted', 'reversed'];
       const status = req.query.status as string | undefined;
       if (status && !validStatuses.includes(status)) {
-        res.status(400).json({ success: false, message: `Invalid status. Must be one of: ${validStatuses.join(', ')}` });
+        sendError(res, 400, `Invalid status. Must be one of: ${validStatuses.join(', ')}`);
         return;
       }
 
@@ -314,23 +277,16 @@ export class GeneralLedgerController {
       };
 
       if (filters.fundId !== undefined && !Number.isInteger(filters.fundId)) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
 
       const result = await this.generalLedgerService.getJournalEntries(filters);
 
-      res.json({
-        success: true,
-        data: result.entries,
-        pagination: result.pagination,
-      });
+      sendOk(res, result.entries, { pagination: result.pagination });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(500).json({
-        success: false,
-        message,
-      });
+      sendError(res, 500, message);
     }
   };
 
@@ -342,16 +298,10 @@ export class GeneralLedgerController {
       const journalEntryId = req.params.id;
       const journalEntry = await this.generalLedgerService.getJournalEntryById(parseInt(journalEntryId));
       
-      res.json({
-        success: true,
-        data: journalEntry,
-      });
+      sendOk(res, journalEntry);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(404).json({
-        success: false,
-        message,
-      });
+      sendError(res, 404, message);
     }
   };
 
@@ -362,12 +312,12 @@ export class GeneralLedgerController {
     try {
       const asOfDate = req.query.asOfDate ? new Date(req.query.asOfDate as string) : new Date();
       if (isNaN(asOfDate.getTime())) {
-        res.status(400).json({ success: false, message: 'Invalid asOfDate' });
+        sendError(res, 400, 'Invalid asOfDate');
         return;
       }
       const fundId = parseOptionalFundId(req.query.fundId);
       if (fundId === null) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
       const options: TrialBalanceOptions = {
@@ -381,23 +331,17 @@ export class GeneralLedgerController {
       const trialBalance = await this.generalLedgerService.getTrialBalance(options);
       const totals = GeneralLedgerService.sumTrialBalance(trialBalance);
       
-      res.json({
-        success: true,
-        data: {
-          asOfDate: options.asOfDate,
-          fundId: options.fundId ?? null,
-          accounts: trialBalance,
-          totalDebits: totals.totalDebits,
-          totalCredits: totals.totalCredits,
-          isBalanced: totals.isBalanced,
-        },
+      sendOk(res, {
+        asOfDate: options.asOfDate,
+        fundId: options.fundId ?? null,
+        accounts: trialBalance,
+        totalDebits: totals.totalDebits,
+        totalCredits: totals.totalCredits,
+        isBalanced: totals.isBalanced,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -416,16 +360,10 @@ export class GeneralLedgerController {
         fundId ? parseInt(fundId) : undefined
       );
       
-      res.json({
-        success: true,
-        data: balance,
-      });
+      sendOk(res, balance);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -436,7 +374,7 @@ export class GeneralLedgerController {
     try {
       const fundId = parseOptionalFundId(req.query.fundId);
       if (fundId === null) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
 
@@ -448,16 +386,10 @@ export class GeneralLedgerController {
         fundOnly: req.query.fundOnly === 'true',
       });
 
-      res.json({
-        success: true,
-        data: accounts,
-      });
+      sendOk(res, accounts);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -512,21 +444,15 @@ export class GeneralLedgerController {
         offset,
       });
       
-      res.json({
-        success: true,
-        data: {
-          lineItems: lineItems.rows,
-          totalCount: lineItems.count,
-          limit,
-          offset,
-        },
+      sendOk(res, {
+        lineItems: lineItems.rows,
+        totalCount: lineItems.count,
+        limit,
+        offset,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -578,33 +504,27 @@ export class GeneralLedgerController {
         },
       });
 
-      res.json({
-        success: true,
-        data: {
-          balanceSheet: {
-            totalAssets: assets.toString(),
-            totalLiabilities: liabilities.toString(),
-            totalEquity: equity.toString(),
-            balanceCheck: (assets - liabilities - equity).toString(),
-          },
-          incomeStatement: {
-            totalRevenue: revenue.toString(),
-            totalExpenses: expenses.toString(),
-            netIncome: netIncome.toString(),
-          },
-          activity: {
-            recentEntries: recentEntryCount,
-            pendingEntries: pendingEntryCount,
-          },
-          asOfDate,
+      sendOk(res, {
+        balanceSheet: {
+          totalAssets: assets.toString(),
+          totalLiabilities: liabilities.toString(),
+          totalEquity: equity.toString(),
+          balanceCheck: (assets - liabilities - equity).toString(),
         },
+        incomeStatement: {
+          totalRevenue: revenue.toString(),
+          totalExpenses: expenses.toString(),
+          netIncome: netIncome.toString(),
+        },
+        activity: {
+          recentEntries: recentEntryCount,
+          pendingEntries: pendingEntryCount,
+        },
+        asOfDate,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 
@@ -616,10 +536,7 @@ export class GeneralLedgerController {
       const { lineItems } = req.body;
 
       if (!lineItems || !Array.isArray(lineItems)) {
-        res.status(400).json({
-          success: false,
-          message: 'Line items are required',
-        });
+        sendError(res, 400, 'Line items are required');
         return;
       }
 
@@ -668,25 +585,19 @@ export class GeneralLedgerController {
 
       const isValid = errors.length === 0;
 
-      res.json({
-        success: true,
-        data: {
-          isValid,
-          errors,
-          warnings,
-          totals: {
-            debits: totalDebits.toString(),
-            credits: totalCredits.toString(),
-            difference: difference.toString(),
-          },
+      sendOk(res, {
+        isValid,
+        errors,
+        warnings,
+        totals: {
+          debits: totalDebits.toString(),
+          credits: totalCredits.toString(),
+          difference: difference.toString(),
         },
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(errorStatus(error)).json({
-        success: false,
-        message,
-      });
+      sendError(res, errorStatus(error), message);
     }
   };
 }

@@ -2,6 +2,7 @@ import { AppError } from '../middleware/errorHandler';
 import { batchFiles, paymentBatches } from '../services/banking';
 import { PAYMENT_BATCH_STATUSES } from '../models/PaymentBatch';
 import { actorOf, parseId, wrap } from './BankingController';
+import { sendOk } from '../utils/respond';
 
 const requestMeta = (req: { ip?: string; headers: Record<string, unknown> }) => ({
   ipAddress: req.ip,
@@ -15,47 +16,41 @@ export const PaymentBatchController = {
       throw new AppError(`status must be one of ${PAYMENT_BATCH_STATUSES.join(', ')}`, 400);
     }
     const fundId = req.query.fundId !== undefined ? parseId(req.query.fundId, 'fundId') : undefined;
-    res.json({ success: true, data: await paymentBatches.listBatches({ fundId, status: status as string | undefined }) });
+    sendOk(res, await paymentBatches.listBatches({ fundId, status: status as string | undefined }));
   }),
 
   get: wrap(async (req, res) => {
-    res.json({ success: true, data: await paymentBatches.getBatch(parseId(req.params.id)) });
+    sendOk(res, await paymentBatches.getBatch(parseId(req.params.id)));
   }),
 
   preview: wrap(async (req, res) => {
-    res.json({ success: true, data: await paymentBatches.previewBatch(req.body ?? {}) });
+    sendOk(res, await paymentBatches.previewBatch(req.body ?? {}));
   }),
 
   create: wrap(async (req, res) => {
-    res.status(201).json({ success: true, data: await paymentBatches.createBatch(actorOf(req), req.body ?? {}) });
+    sendOk(res, await paymentBatches.createBatch(actorOf(req), req.body ?? {}), { status: 201 });
   }),
 
   submit: wrap(async (req, res) => {
     const data = await paymentBatches.submitBatch(actorOf(req), parseId(req.params.id));
     if (data.status === 'pending_approval') {
-      res.status(202).json({
-        success: true,
-        approvalRequired: true,
-        approvalRequestId: data.approvalRequestId,
-        data,
-        message: 'Submitted for release; a second authorised user must approve before the bank file is generated',
-      });
+      sendOk(res, { ...data, approvalRequired: true }, { status: 202, message: 'Submitted for release; a second authorised user must approve before the bank file is generated' });
       return;
     }
-    res.json({ success: true, data });
+    sendOk(res, data);
   }),
 
   markSent: wrap(async (req, res) => {
-    res.json({ success: true, data: await paymentBatches.markBatchSent(actorOf(req), parseId(req.params.id)) });
+    sendOk(res, await paymentBatches.markBatchSent(actorOf(req), parseId(req.params.id)));
   }),
 
   cancel: wrap(async (req, res) => {
-    res.json({ success: true, data: await paymentBatches.cancelBatch(actorOf(req), parseId(req.params.id), req.body?.reason) });
+    sendOk(res, await paymentBatches.cancelBatch(actorOf(req), parseId(req.params.id), req.body?.reason));
   }),
 
   fileUrl: wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ success: true, data: await batchFiles.issueFileUrl(actorOf(req), parseId(req.params.id), requestMeta(req)) });
+    sendOk(res, await batchFiles.issueFileUrl(actorOf(req), parseId(req.params.id), requestMeta(req)));
   }),
 
   file: wrap(async (req, res) => {

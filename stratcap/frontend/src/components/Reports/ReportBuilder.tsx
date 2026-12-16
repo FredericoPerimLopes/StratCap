@@ -11,7 +11,7 @@ import {
   Typography,
 } from '@mui/material';
 import { fundAPI, reportAPI } from '../../services/api';
-import { apiErrorMessage, asList, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, todayISO } from '../../utils/apiData';
 
 type ExportFormat = 'csv' | 'xlsx' | 'pdf';
 
@@ -32,7 +32,7 @@ const ReportBuilder: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const list = asList(res.data);
+        const list = rowsOf(res.data);
         setFunds(list);
         if (list.length > 0) setFundId(String(list[0].id));
       })

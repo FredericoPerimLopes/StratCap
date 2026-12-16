@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-material';
 import { fundAPI, generalLedgerAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatDateShort, formatMoney } from '../../utils/apiData';
 import GeneralLedgerTabs from './GeneralLedgerTabs';
 
 const SOURCE_TYPES = [
@@ -64,7 +64,7 @@ const JournalEntriesHistory: React.FC = () => {
   useEffect(() => {
     fundAPI
       .getAll({ limit: 100 })
-      .then((res) => setFunds(asList(res.data)))
+      .then((res) => setFunds(rowsOf(res.data)))
       .catch(() => setFunds([]));
   }, []);
 
@@ -86,10 +86,9 @@ const JournalEntriesHistory: React.FC = () => {
         ...(status ? { status } : {}),
         ...(search ? { search } : {}),
       });
-      const list = asList(res.data);
-      const pagination = (res.data as any)?.pagination;
+      const list = rowsOf(res.data);
       setEntries(list);
-      setTotal(Number(pagination?.total ?? pagination?.totalItems ?? list.length));
+      setTotal(res.data.pagination?.total ?? list.length);
     } catch (err) {
       setEntries([]);
       setTotal(0);

@@ -14,6 +14,7 @@ import {
   safeFileToken,
 } from './LpPortalController';
 import { IlpaQuarterlyReport } from '../services/InvestorStatementService';
+import { sendOk } from '../utils/respond';
 
 export class AnalyticsController {
 
@@ -62,16 +63,13 @@ export class AnalyticsController {
         );
       }
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          asOfDate: asOf?.toISOString() || new Date().toISOString(),
-          performanceMetrics,
-          timeWeightedReturns,
-          rollingPerformance,
-          benchmarkComparison
-        }
+      sendOk(res, {
+        fundId,
+        asOfDate: asOf?.toISOString() || new Date().toISOString(),
+        performanceMetrics,
+        timeWeightedReturns,
+        rollingPerformance,
+        benchmarkComparison
       });
     } catch (error) {
       next(error);
@@ -94,14 +92,11 @@ export class AnalyticsController {
         asOf
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investorId,
-          fundId,
-          asOfDate: asOf?.toISOString() || new Date().toISOString(),
-          performanceMetrics
-        }
+      sendOk(res, {
+        investorId,
+        fundId,
+        asOfDate: asOf?.toISOString() || new Date().toISOString(),
+        performanceMetrics
       });
     } catch (error) {
       next(error);
@@ -127,17 +122,14 @@ export class AnalyticsController {
         includeProj
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          analysisParameters: {
-            startDate: start?.toISOString(),
-            endDate: end?.toISOString(),
-            includeProjections: includeProj
-          },
-          ...cashFlowAnalysis
-        }
+      sendOk(res, {
+        fundId,
+        analysisParameters: {
+          startDate: start?.toISOString(),
+          endDate: end?.toISOString(),
+          includeProjections: includeProj
+        },
+        ...cashFlowAnalysis
       });
     } catch (error) {
       next(error);
@@ -160,14 +152,11 @@ export class AnalyticsController {
         asOf
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investorId,
-          fundId,
-          asOfDate: asOf?.toISOString() || new Date().toISOString(),
-          ...cashFlowAnalysis
-        }
+      sendOk(res, {
+        investorId,
+        fundId,
+        asOfDate: asOf?.toISOString() || new Date().toISOString(),
+        ...cashFlowAnalysis
       });
     } catch (error) {
       next(error);
@@ -190,14 +179,11 @@ export class AnalyticsController {
         asOf
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          distributionEventId,
-          asOfDate: asOf?.toISOString() || new Date().toISOString(),
-          waterfallTiers: waterfallAnalysis
-        }
+      sendOk(res, {
+        fundId,
+        distributionEventId,
+        asOfDate: asOf?.toISOString() || new Date().toISOString(),
+        waterfallTiers: waterfallAnalysis
       });
     } catch (error) {
       next(error);
@@ -222,10 +208,7 @@ export class AnalyticsController {
         assumptions
       );
 
-      res.status(201).json({
-        success: true,
-        data: scenario
-      });
+      sendOk(res, scenario, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -244,10 +227,7 @@ export class AnalyticsController {
 
       const comparison = await HypotheticalScenarioService.compareScenarios(scenarios);
 
-      res.status(200).json({
-        success: true,
-        data: comparison
-      });
+      sendOk(res, comparison);
     } catch (error) {
       next(error);
     }
@@ -271,13 +251,10 @@ export class AnalyticsController {
         parameters
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          simulationParameters: parameters,
-          ...simulationResults
-        }
+      sendOk(res, {
+        fundId,
+        simulationParameters: parameters,
+        ...simulationResults
       });
     } catch (error) {
       next(error);
@@ -301,10 +278,7 @@ export class AnalyticsController {
         correlationAssumptions
       );
 
-      res.status(201).json({
-        success: true,
-        data: portfolioScenario
-      });
+      sendOk(res, portfolioScenario, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -328,13 +302,10 @@ export class AnalyticsController {
         stressScenarios
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          baseAssumptions,
-          stressTestResults
-        }
+      sendOk(res, {
+        fundId,
+        baseAssumptions,
+        stressTestResults
       });
     } catch (error) {
       next(error);
@@ -365,10 +336,7 @@ export class AnalyticsController {
         includeAttach
       );
 
-      res.status(200).json({
-        success: true,
-        data: statement
-      });
+      sendOk(res, statement);
     } catch (error) {
       next(error);
     }
@@ -390,10 +358,7 @@ export class AnalyticsController {
         asOf
       );
 
-      res.status(200).json({
-        success: true,
-        data: statement
-      });
+      sendOk(res, statement);
     } catch (error) {
       next(error);
     }
@@ -423,14 +388,11 @@ export class AnalyticsController {
         options
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          quarterEndDate: quarterEnd.toISOString(),
-          statementsGenerated: statements.length,
-          statements
-        }
+      sendOk(res, {
+        fundId,
+        quarterEndDate: quarterEnd.toISOString(),
+        statementsGenerated: statements.length,
+        statements
       });
     } catch (error) {
       next(error);
@@ -456,14 +418,11 @@ export class AnalyticsController {
         year
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investorId,
-          fundId,
-          taxYear: year,
-          ...taxPackage
-        }
+      sendOk(res, {
+        investorId,
+        fundId,
+        taxYear: year,
+        ...taxPackage
       });
     } catch (error) {
       next(error);
@@ -489,13 +448,10 @@ export class AnalyticsController {
 
       const exportResult = await ExportService.exportFundPerformance(fundId, options);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        fundId,
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -520,13 +476,10 @@ export class AnalyticsController {
 
       const exportResult = await ExportService.exportInvestorPortfolio(investorId, options);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investorId,
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        investorId,
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -557,17 +510,14 @@ export class AnalyticsController {
         options
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          dateRange: {
-            startDate: start?.toISOString(),
-            endDate: end?.toISOString()
-          },
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        fundId,
+        dateRange: {
+          startDate: start?.toISOString(),
+          endDate: end?.toISOString()
+        },
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -598,17 +548,14 @@ export class AnalyticsController {
         options
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          dateRange: {
-            startDate: start?.toISOString(),
-            endDate: end?.toISOString()
-          },
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        fundId,
+        dateRange: {
+          startDate: start?.toISOString(),
+          endDate: end?.toISOString()
+        },
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -632,14 +579,11 @@ export class AnalyticsController {
 
       const exportResult = await ExportService.createPivotTable(dataSource, config, options);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          dataSource,
-          pivotConfig: config,
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        dataSource,
+        pivotConfig: config,
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -663,13 +607,10 @@ export class AnalyticsController {
 
       const exportResult = await ExportService.buildCustomReport(reportConfig, options);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          reportName: reportConfig.name,
-          exportFormat: options.format,
-          ...exportResult
-        }
+      sendOk(res, {
+        reportName: reportConfig.name,
+        exportFormat: options.format,
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -694,14 +635,11 @@ export class AnalyticsController {
         (format as 'png' | 'svg' | 'pdf') || 'png'
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          chartType,
-          exportFormat: format || 'png',
-          ...exportResult
-        }
+      sendOk(res, {
+        fundId,
+        chartType,
+        exportFormat: format || 'png',
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -734,17 +672,14 @@ export class AnalyticsController {
         transactions: 0
       };
 
-      res.status(200).json({
-        success: true,
-        data: {
-          fundId,
-          timeframe: timeframe || 'ytd',
-          performanceMetrics,
-          cashFlowSummary: cashFlowAnalysis.summary,
-          liquidityAnalysis: cashFlowAnalysis.liquidityAnalysis,
-          recentActivity,
-          generatedAt: new Date().toISOString()
-        }
+      sendOk(res, {
+        fundId,
+        timeframe: timeframe || 'ytd',
+        performanceMetrics,
+        cashFlowSummary: cashFlowAnalysis.summary,
+        liquidityAnalysis: cashFlowAnalysis.liquidityAnalysis,
+        recentActivity,
+        generatedAt: new Date().toISOString()
       });
     } catch (error) {
       next(error);
@@ -814,7 +749,7 @@ export class AnalyticsController {
         res.status(200).end(pdf);
         return;
       }
-      res.status(200).json({ success: true, data: k1 });
+      sendOk(res, k1);
     } catch (error) {
       next(error);
     }
@@ -830,7 +765,7 @@ function sendIlpaReport(res: Response, report: IlpaQuarterlyReport, format: 'jso
     res.status(200).send(InvestorStatementService.formatIlpaReportCsv(report));
     return;
   }
-  res.status(200).json({ success: true, data: report });
+  sendOk(res, report);
 }
 
 export default new AnalyticsController();

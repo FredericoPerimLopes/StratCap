@@ -25,8 +25,8 @@ import { Add as AddIcon, Construction as DrawIcon } from '@mui/icons-material';
 import { PropertyDebtLoanType, realEstateAPI } from '../../services/api';
 import {
   apiErrorMessage,
-  asList,
-  asRecord,
+  rowsOf,
+  dataOf,
   formatDateShort,
   formatMoney,
   percentToRate,
@@ -105,7 +105,7 @@ const PropertyDebtTab: React.FC<Props> = ({ currency, properties, onChanged }) =
     setError(null);
     try {
       const res = await realEstateAPI.getPropertyDebt(propertyId);
-      setDebts(asList(res.data));
+      setDebts(rowsOf(res.data));
     } catch (err) {
       setDebts([]);
       setError(apiErrorMessage(err, 'Failed to load property debt'));
@@ -193,7 +193,7 @@ const PropertyDebtTab: React.FC<Props> = ({ currency, properties, onChanged }) =
         description: draw.description.trim() || undefined,
         capexCategory: draw.capexCategory.trim() || undefined,
       });
-      const result = asRecord<any>(res.data) || {};
+      const result = dataOf<any>(res.data) || {};
       setDrawResult(result);
       if (result.debt) setDrawDebt(result.debt);
       setDraw((prev) => ({ ...prev, drawAmount: '', description: '' }));

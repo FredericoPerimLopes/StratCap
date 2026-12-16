@@ -35,7 +35,7 @@ import {
   clearError
 } from '../../store/slices/fundSlice';
 import { fundAPI } from '../../services/api';
-import { asList } from '../../utils/apiData';
+import { rowsOf } from '../../utils/apiData';
 import { assetClassLabel, liquidityLabel, taxStructureLabel } from '../../utils/strategy';
 import { StrategyChips } from '../MultiStrategy/StrategyWidgets';
 
@@ -92,7 +92,7 @@ const FundDetails: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        if (!cancelled) setChildFunds(asList(res?.data).filter((f: any) => Number(f.parentFundId) === fundId));
+        if (!cancelled) setChildFunds(rowsOf(res?.data).filter((f: any) => Number(f.parentFundId) === fundId));
       })
       .catch(() => {
         if (!cancelled) setChildFunds([]);

@@ -20,7 +20,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Download as DownloadIcon, VerifiedUser as VerifyIcon } from '@mui/icons-material';
-import { apiErrorMessage } from '../../utils/apiData';
+import { apiErrorDetails, apiErrorMessage } from '../../utils/apiData';
 import {
   SubscriptionCatalogue,
   SubscriptionDetail,
@@ -122,8 +122,7 @@ const SubscriptionReviewPanel: React.FC<{ id: number; catalogue: SubscriptionCat
       onChanged();
       return true;
     } catch (err) {
-      const body = (err as { response?: { data?: { errors?: string[] } } })?.response?.data;
-      setError([apiErrorMessage(err, 'Action failed'), ...(body?.errors ?? [])].join(' · '));
+      setError([apiErrorMessage(err, 'Action failed'), ...(apiErrorDetails<{ errors?: string[] }>(err)?.errors ?? [])].join(' · '));
       return false;
     } finally {
       setBusy(false);

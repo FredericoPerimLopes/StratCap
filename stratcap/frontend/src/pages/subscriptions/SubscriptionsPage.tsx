@@ -30,8 +30,7 @@ import {
 import { Add as AddIcon, Close as CloseIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import api from '../../services/api';
 import { RootState } from '../../store/store';
-import { apiErrorMessage } from '../../utils/apiData';
-import { listFrom } from '../lp-portal/lpPortalUtils';
+import { apiErrorMessage, rowsOf } from '../../utils/apiData';
 import {
   OpenSubscriptionInput,
   SubscriptionCatalogue,
@@ -72,8 +71,8 @@ const OpenSubscriptionDialog: React.FC<{ open: boolean; catalogue: SubscriptionC
     // Both list endpoints cap limit at 100.
     Promise.all([api.get('/funds', { params: { limit: 100 } }), api.get('/investors', { params: { limit: 100 } })])
       .then(([f, i]) => {
-        setFunds(listFrom(f.data, 'funds').map((r) => ({ id: Number(r.id), name: String(r.name) })));
-        setInvestors(listFrom(i.data, 'investors').map((r) => ({ id: Number(r.id), name: String(r.name) })));
+        setFunds(rowsOf<Record<string, unknown>>(f.data).map((r) => ({ id: Number(r.id), name: String(r.name) })));
+        setInvestors(rowsOf<Record<string, unknown>>(i.data).map((r) => ({ id: Number(r.id), name: String(r.name) })));
       })
       .catch((err) => setError(apiErrorMessage(err, 'Could not load funds and investors')));
   }, [open]);

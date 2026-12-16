@@ -210,7 +210,7 @@ describe('InvestorForm Component', () => {
     it('handles API validation errors', async () => {
       const user = userEvent.setup();
       api.create.mockRejectedValue(
-        apiError(400, { success: false, errors: [{ msg: 'Tax ID already registered' }] })
+        apiError(400, { success: false, error: 'Tax ID already registered' })
       );
       renderWithRouter(<InvestorForm {...defaultProps} />);
 

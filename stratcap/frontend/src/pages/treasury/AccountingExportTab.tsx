@@ -6,7 +6,7 @@ import {
 import {
   AccountingTarget, ExportRun, ExportTarget, ExternalMapping, GlAccountRef, UnmappedAccount, accountingExportAPI, errorText,
 } from '../../services/treasuryApi';
-import { formatMoney } from '../../utils/apiData';
+import { apiErrorDetails, formatMoney } from '../../utils/apiData';
 
 type Draft = Record<number, { code: string; name: string; tax: string }>;
 
@@ -94,7 +94,7 @@ const AccountingExportTab: React.FC<{ fundId: number; canEdit: boolean }> = ({ f
       setReason('');
       await load();
     } catch (e) {
-      const unmapped = (e as { response?: { data?: { unmappedAccounts?: UnmappedAccount[] } } })?.response?.data?.unmappedAccounts;
+      const unmapped = apiErrorDetails<{ unmappedAccounts?: UnmappedAccount[] }>(e)?.unmappedAccounts;
       setMessage({ severity: 'error', text: errorText(e), unmapped });
     } finally {
       setBusy(false);

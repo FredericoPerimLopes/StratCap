@@ -16,7 +16,7 @@ import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
 import { creditFacilityAPI, fundAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, percentToRate, rateToPercent, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, percentToRate, rateToPercent, todayISO, toNumber } from '../../utils/apiData';
 
 type FacilityType = 'revolving' | 'term_loan' | 'bridge' | 'subscription_line';
 type SecurityType = 'subscription_commitments' | 'portfolio_assets' | 'hybrid' | 'unsecured';
@@ -179,7 +179,7 @@ const CreditFacilityForm: React.FC = () => {
   useEffect(() => {
     fundAPI
       .getAll({ limit: 100 })
-      .then((res) => setFunds(asList(res.data)))
+      .then((res) => setFunds(rowsOf(res.data)))
       .catch((err) => setError(apiErrorMessage(err, 'Failed to load funds')));
   }, []);
 
@@ -189,7 +189,7 @@ const CreditFacilityForm: React.FC = () => {
     creditFacilityAPI
       .getById(Number(id))
       .then((res) => {
-        const f: any = asRecord(res.data) || {};
+        const f: any = dataOf(res.data) || {};
         formik.setValues({
           fundId: f.fundId ? String(f.fundId) : '',
           facilityName: f.facilityName || '',

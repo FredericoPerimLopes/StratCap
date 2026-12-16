@@ -10,13 +10,8 @@ const L = require('./lib');
 const LISTS = ['/api/fund-families', '/api/funds', '/api/investors', '/api/commitments', '/api/capital-activities'];
 const TABLES = ['FundFamilies', 'Funds', 'InvestorEntities', 'InvestorClasses', 'Commitments', 'CapitalActivities', 'CapitalAllocations', 'Transactions', 'Users'];
 
-// List endpoints wrap their items differently (`data`, `data.funds`, `data.investors`); find the array.
-function items(body) {
-  const data = body && body.data;
-  if (Array.isArray(data)) return data;
-  if (data && typeof data === 'object') return Object.values(data).find(Array.isArray) || [];
-  return [];
-}
+// Every list endpoint answers { success, data: [...] }.
+const items = (body) => (body && Array.isArray(body.data) ? body.data : []);
 
 (async () => {
   const runDir = L.runDir(process.argv[2]);

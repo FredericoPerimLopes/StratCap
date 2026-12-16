@@ -4,6 +4,7 @@ import { Commitment, Fund, InvestorEntity, InvestorClass, Transaction, CapitalAc
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import CommitmentWorkflowService from '../services/CommitmentWorkflowService';
+import { pageInfo, sendOk } from '../utils/respond';
 
 export class CommitmentController {
   private commitmentWorkflowService: CommitmentWorkflowService;
@@ -97,10 +98,7 @@ export class CommitmentController {
         ]
       });
 
-      res.status(201).json({
-        success: true,
-        data: createdCommitment,
-      });
+      sendOk(res, createdCommitment, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -167,18 +165,7 @@ export class CommitmentController {
         offset
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          commitments: rows,
-          pagination: {
-            currentPage: Number(page),
-            totalPages: Math.ceil(count / Number(limit)),
-            totalItems: count,
-            itemsPerPage: Number(limit)
-          }
-        },
-      });
+      sendOk(res, rows, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -215,10 +202,7 @@ export class CommitmentController {
         throw new AppError('Commitment not found', 404);
       }
 
-      res.status(200).json({
-        success: true,
-        data: commitment,
-      });
+      sendOk(res, commitment);
     } catch (error) {
       next(error);
     }
@@ -260,10 +244,7 @@ export class CommitmentController {
         ]
       });
 
-      res.status(200).json({
-        success: true,
-        data: updatedCommitment,
-      });
+      sendOk(res, updatedCommitment);
     } catch (error) {
       next(error);
     }
@@ -292,11 +273,7 @@ export class CommitmentController {
 
       await commitment.update(updateData);
 
-      res.status(200).json({
-        success: true,
-        data: commitment,
-        message: `Commitment status updated to ${status}`,
-      });
+      sendOk(res, commitment, { message: `Commitment status updated to ${status}` });
     } catch (error) {
       next(error);
     }
@@ -344,19 +321,7 @@ export class CommitmentController {
         offset
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          commitment,
-          transactions: rows,
-          pagination: {
-            currentPage: Number(page),
-            totalPages: Math.ceil(count / Number(limit)),
-            totalItems: count,
-            itemsPerPage: Number(limit)
-          }
-        },
-      });
+      sendOk(res, { commitment, transactions: rows }, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -452,10 +417,7 @@ export class CommitmentController {
         }
       };
 
-      res.status(200).json({
-        success: true,
-        data: summary,
-      });
+      sendOk(res, summary);
     } catch (error) {
       next(error);
     }
@@ -478,11 +440,7 @@ export class CommitmentController {
         reason
       );
 
-      res.status(200).json({
-        success: true,
-        data: recalculation,
-        message: 'Commitment recalculated successfully',
-      });
+      sendOk(res, recalculation, { message: 'Commitment recalculated successfully' });
     } catch (error) {
       next(error);
     }
@@ -494,10 +452,7 @@ export class CommitmentController {
       
       const analytics = await this.commitmentWorkflowService.generateCommitmentAnalytics(parseInt(id));
 
-      res.status(200).json({
-        success: true,
-        data: analytics,
-      });
+      sendOk(res, analytics);
     } catch (error) {
       next(error);
     }
@@ -523,11 +478,7 @@ export class CommitmentController {
         userId
       );
 
-      res.status(200).json({
-        success: true,
-        data: commitment,
-        message: 'Side letter terms updated successfully',
-      });
+      sendOk(res, commitment, { message: 'Side letter terms updated successfully' });
     } catch (error) {
       next(error);
     }
@@ -550,17 +501,13 @@ export class CommitmentController {
         commitmentIds
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          recalculations,
-          summary: {
-            total: recalculations.length,
-            successful: recalculations.length,
-          }
-        },
-        message: `${recalculations.length} commitments recalculated successfully`,
-      });
+      sendOk(res, {
+        recalculations,
+        summary: {
+          total: recalculations.length,
+          successful: recalculations.length,
+        }
+      }, { message: `${recalculations.length} commitments recalculated successfully` });
     } catch (error) {
       next(error);
     }
@@ -574,10 +521,7 @@ export class CommitmentController {
         fundId ? parseInt(fundId as string) : undefined
       );
 
-      res.status(200).json({
-        success: true,
-        data: attentionItems,
-      });
+      sendOk(res, attentionItems);
     } catch (error) {
       next(error);
     }
@@ -587,10 +531,7 @@ export class CommitmentController {
     try {
       const steps = this.commitmentWorkflowService.getCommitmentWorkflowSteps();
 
-      res.status(200).json({
-        success: true,
-        data: steps,
-      });
+      sendOk(res, steps);
     } catch (error) {
       next(error);
     }

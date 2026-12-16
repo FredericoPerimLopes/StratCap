@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import { Bolt as CrystallizeIcon, CallMerge as RollUpIcon } from '@mui/icons-material';
 import { SeriesRollUpResult, hedgeFundAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 import { ResultRowsTable } from '../../components/MultiStrategy/StrategyWidgets';
 import { investorName } from './OrdersTab';
 
@@ -63,7 +63,7 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
     setError(null);
     try {
       const res = await hedgeFundAPI.getHighWaterMarks(fundId);
-      setRecords(asList(res.data));
+      setRecords(rowsOf(res.data));
     } catch (err) {
       setRecords([]);
       setError(apiErrorMessage(err, 'Failed to load high-water marks'));
@@ -109,7 +109,7 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
         crystallizationDate: form.crystallizationDate,
         navPerShare: form.navPerShare.trim() || undefined,
       });
-      setResult(asRecord(res.data));
+      setResult(dataOf(res.data));
       setOpen(false);
       await load();
       onChanged();
@@ -144,7 +144,7 @@ const HighWaterMarksTab: React.FC<Props> = ({ fundId, currency, shareClasses, in
         asOfDate: rollForm.asOfDate || undefined,
         navPerShare: rollForm.navPerShare.trim() || undefined,
       });
-      setRollResult(asRecord<SeriesRollUpResult>(res.data) ?? {});
+      setRollResult(dataOf<SeriesRollUpResult>(res.data) ?? {});
       setRollOpen(false);
       await load();
       onChanged();

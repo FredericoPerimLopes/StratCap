@@ -12,6 +12,7 @@ import {
   RevocableClaims,
 } from '../services/TokenRevocationService';
 import logger from '../utils/logger';
+import { sendOk } from '../utils/respond';
 
 const ACCESS_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000; // 7 days
 const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -66,10 +67,7 @@ export class AuthController {
       const caller = (req as Request & { user?: { id: number; role: string } }).user;
       const user = await authService.register(req.body, caller ? { id: Number(caller.id), role: caller.role } : null);
       
-      res.status(201).json({
-        success: true,
-        data: user,
-      });
+      sendOk(res, user, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -83,13 +81,10 @@ export class AuthController {
 
       setAuthCookies(res, result.token, result.refreshToken);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          user: toPublicUser(result.user),
-          token: result.token,
-          refreshToken: result.refreshToken,
-        },
+      sendOk(res, {
+        user: toPublicUser(result.user),
+        token: result.token,
+        refreshToken: result.refreshToken,
       });
     } catch (error) {
       next(error);
@@ -109,10 +104,7 @@ export class AuthController {
 
       clearAuthCookies(res);
 
-      res.status(200).json({
-        success: true,
-        message: 'Logged out successfully',
-      });
+      sendOk(res, null, { message: 'Logged out successfully' });
     } catch (error) {
       next(error);
     }
@@ -141,13 +133,10 @@ export class AuthController {
 
       setAuthCookies(res, result.token, result.refreshToken);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          user: toPublicUser(result.user),
-          token: result.token,
-          refreshToken: result.refreshToken,
-        },
+      sendOk(res, {
+        user: toPublicUser(result.user),
+        token: result.token,
+        refreshToken: result.refreshToken,
       });
     } catch (error) {
       next(error);
@@ -164,10 +153,7 @@ export class AuthController {
       logger.info(`All sessions revoked by user ${req.user.id}`);
       clearAuthCookies(res);
 
-      res.status(200).json({
-        success: true,
-        message: 'All sessions have been signed out',
-      });
+      sendOk(res, null, { message: 'All sessions have been signed out' });
     } catch (error) {
       next(error);
     }
@@ -186,10 +172,7 @@ export class AuthController {
       }
       logger.info(`Admin ${req.user?.id} revoked all sessions of user ${userId}`);
 
-      res.status(200).json({
-        success: true,
-        message: 'All sessions of the user have been revoked',
-      });
+      sendOk(res, null, { message: 'All sessions of the user have been revoked' });
     } catch (error) {
       next(error);
     }
@@ -201,10 +184,7 @@ export class AuthController {
         throw new AppError('User not found', 404);
       }
 
-      res.status(200).json({
-        success: true,
-        data: toPublicUser(req.user),
-      });
+      sendOk(res, toPublicUser(req.user));
     } catch (error) {
       next(error);
     }
@@ -223,10 +203,7 @@ export class AuthController {
 
       await req.user.save();
 
-      res.status(200).json({
-        success: true,
-        data: toPublicUser(req.user),
-      });
+      sendOk(res, toPublicUser(req.user));
     } catch (error) {
       next(error);
     }
@@ -251,11 +228,7 @@ export class AuthController {
       const refreshToken = generateRefreshToken(user);
       setAuthCookies(res, token, refreshToken);
 
-      res.status(200).json({
-        success: true,
-        message: 'Password changed successfully',
-        data: { token, refreshToken },
-      });
+      sendOk(res, { token, refreshToken }, { message: 'Password changed successfully' });
     } catch (error) {
       next(error);
     }
@@ -269,10 +242,7 @@ export class AuthController {
 
       const result = await authService.setupMFA(parseInt(req.userId!));
 
-      res.status(200).json({
-        success: true,
-        data: result,
-      });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -291,10 +261,7 @@ export class AuthController {
         throw new AppError('Invalid MFA token', 400);
       }
 
-      res.status(200).json({
-        success: true,
-        message: 'MFA enabled successfully',
-      });
+      sendOk(res, null, { message: 'MFA enabled successfully' });
     } catch (error) {
       next(error);
     }
@@ -309,10 +276,7 @@ export class AuthController {
       const { token, password } = req.body ?? {};
       await authService.disableMFA(parseInt(req.userId!), { token, password });
 
-      res.status(200).json({
-        success: true,
-        message: 'MFA disabled successfully',
-      });
+      sendOk(res, null, { message: 'MFA disabled successfully' });
     } catch (error) {
       next(error);
     }
@@ -323,10 +287,7 @@ export class AuthController {
       const { email } = req.body;
       const message = await authService.requestPasswordReset(email);
 
-      res.status(200).json({
-        success: true,
-        message,
-      });
+      sendOk(res, null, { message });
     } catch (error) {
       next(error);
     }
@@ -337,10 +298,7 @@ export class AuthController {
       const { token, password } = req.body;
       await authService.resetPassword(token, password);
 
-      res.status(200).json({
-        success: true,
-        message: 'Password reset successfully',
-      });
+      sendOk(res, null, { message: 'Password reset successfully' });
     } catch (error) {
       next(error);
     }

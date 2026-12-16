@@ -15,10 +15,10 @@ import {
 } from '@mui/material';
 import { Download as DownloadIcon, PictureAsPdf as PdfIcon } from '@mui/icons-material';
 import { lpPortalAPI } from '../../services/api';
-import { apiErrorMessage, formatDateShort, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, blobErrorMessage, dataOf, formatDateShort, todayISO } from '../../utils/apiData';
 import { multiple, pct, pick } from '../../utils/strategy';
 import { KpiCard, ResultFields, ResultRowsTable } from '../../components/MultiStrategy/StrategyWidgets';
-import { blobErrorMessage, filenameFrom, recordFrom, saveBlob, section, text } from './lpPortalUtils';
+import { filenameFrom, saveBlob, section, text } from './lpPortalUtils';
 
 type Row = Record<string, unknown>;
 
@@ -80,7 +80,7 @@ export const IlpaStatementDialog: React.FC<StatementDialogProps> = ({ open, fund
       setError(null);
       try {
         const res = await lpPortalAPI.getIlpaStatement(fundId, { investorEntityId, startDate, endDate, format: 'json' });
-        setStatement(recordFrom(res.data));
+        setStatement(dataOf(res.data));
       } catch (err) {
         setStatement(null);
         setError(apiErrorMessage(err, 'Failed to load the ILPA statement'));
@@ -206,7 +206,7 @@ export const K1PackageDialog: React.FC<StatementDialogProps> = ({ open, fundId, 
     setError(null);
     lpPortalAPI
       .getK1Package(fundId, { investorEntityId, taxYear })
-      .then((res) => !cancelled && setPkg(recordFrom(res.data)))
+      .then((res) => !cancelled && setPkg(dataOf(res.data)))
       .catch((err) => {
         if (cancelled) return;
         setPkg(null);

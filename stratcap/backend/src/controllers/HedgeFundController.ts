@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import hedgeFundService from '../services/HedgeFundService';
+import { sendError, sendOk } from '../utils/respond';
 
 const parsePositiveInt = (value: unknown, field: string): number => {
   const n = Number(value);
@@ -12,21 +13,21 @@ const parsePositiveInt = (value: unknown, field: string): number => {
 const optionalPositiveInt = (value: unknown, field: string): number | undefined =>
   value === undefined || value === '' ? undefined : parsePositiveInt(value, field);
 
-const sendError = (res: Response, error: unknown, fallback: string): void => {
+const sendCaught = (res: Response, error: unknown, fallback: string): void => {
   if (error instanceof AppError) {
-    res.status(error.statusCode).json({ success: false, message: error.message });
+    sendError(res, error.statusCode, error.message);
     return;
   }
   const name = (error as any)?.name;
   if (name === 'SequelizeUniqueConstraintError') {
-    res.status(409).json({ success: false, message: 'A record with these keys already exists' });
+    sendError(res, 409, 'A record with these keys already exists');
     return;
   }
   if (name === 'SequelizeValidationError' || name === 'SequelizeDatabaseError' || name === 'SequelizeForeignKeyConstraintError') {
-    res.status(400).json({ success: false, message: (error as Error).message });
+    sendError(res, 400, (error as Error).message);
     return;
   }
-  res.status(500).json({ success: false, message: fallback });
+  sendError(res, 500, fallback);
 };
 
 export class HedgeFundController {
@@ -35,9 +36,9 @@ export class HedgeFundController {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const data = await hedgeFundService.listShareClasses(fundId);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch share classes');
+      sendCaught(res, error, 'Failed to fetch share classes');
     }
   };
 
@@ -46,9 +47,9 @@ export class HedgeFundController {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const data = await hedgeFundService.createShareClass(fundId, req.body || {});
-      res.status(201).json({ success: true, data });
+      sendOk(res, data, { status: 201 });
     } catch (error) {
-      sendError(res, error, 'Failed to create share class');
+      sendCaught(res, error, 'Failed to create share class');
     }
   };
 
@@ -57,9 +58,9 @@ export class HedgeFundController {
     try {
       const id = parsePositiveInt(req.params.id, 'share class id');
       const data = await hedgeFundService.updateShareClass(id, req.body || {});
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to update share class');
+      sendCaught(res, error, 'Failed to update share class');
     }
   };
 
@@ -69,9 +70,9 @@ export class HedgeFundController {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const shareClassId = optionalPositiveInt(req.query.shareClassId, 'shareClassId');
       const data = await hedgeFundService.listNavValuations(fundId, shareClassId);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch NAV valuations');
+      sendCaught(res, error, 'Failed to fetch NAV valuations');
     }
   };
 
@@ -80,9 +81,9 @@ export class HedgeFundController {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const data = await hedgeFundService.strikeNav(fundId, req.body || {});
-      res.status(201).json({ success: true, data });
+      sendOk(res, data, { status: 201 });
     } catch (error) {
-      sendError(res, error, 'Failed to strike NAV');
+      sendCaught(res, error, 'Failed to strike NAV');
     }
   };
 
@@ -91,9 +92,9 @@ export class HedgeFundController {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const data = await hedgeFundService.listOrders(fundId, req.query as Record<string, any>);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch orders');
+      sendCaught(res, error, 'Failed to fetch orders');
     }
   };
 
@@ -102,9 +103,9 @@ export class HedgeFundController {
     try {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const data = await hedgeFundService.submitOrder(fundId, req.body || {}, { userId: req.user?.id });
-      res.status(201).json({ success: true, data });
+      sendOk(res, data, { status: 201 });
     } catch (error) {
-      sendError(res, error, 'Failed to submit order');
+      sendCaught(res, error, 'Failed to submit order');
     }
   };
 
@@ -119,9 +120,9 @@ export class HedgeFundController {
         requestDate: body.requestDate,
         requests: body.requests,
       }, { userId: req.user?.id });
-      res.status(201).json({ success: true, data });
+      sendOk(res, data, { status: 201 });
     } catch (error) {
-      sendError(res, error, 'Failed to process redemption batch');
+      sendCaught(res, error, 'Failed to process redemption batch');
     }
   };
 
@@ -135,9 +136,9 @@ export class HedgeFundController {
         asOfDate: body.asOfDate,
         navPerShare: body.navPerShare,
       });
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to roll up series');
+      sendCaught(res, error, 'Failed to roll up series');
     }
   };
 
@@ -147,9 +148,9 @@ export class HedgeFundController {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const shareClassId = optionalPositiveInt(req.query.shareClassId, 'shareClassId');
       const data = await hedgeFundService.listHighWaterMarks(fundId, shareClassId);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch high-water marks');
+      sendCaught(res, error, 'Failed to fetch high-water marks');
     }
   };
 
@@ -163,9 +164,9 @@ export class HedgeFundController {
         crystallizationDate: body.crystallizationDate,
         navPerShare: body.navPerShare,
       }, { userId: req.user?.id });
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to crystallize performance fees');
+      sendCaught(res, error, 'Failed to crystallize performance fees');
     }
   };
 
@@ -175,9 +176,9 @@ export class HedgeFundController {
       const fundId = parsePositiveInt(req.params.fundId, 'fund id');
       const shareClassId = optionalPositiveInt(req.query.shareClassId, 'shareClassId');
       const data = await hedgeFundService.getFundAnalytics(fundId, shareClassId);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error, 'Failed to compute hedge fund analytics');
+      sendCaught(res, error, 'Failed to compute hedge fund analytics');
     }
   };
 }

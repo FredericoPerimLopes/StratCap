@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import ClosingWorkflowService from '../services/ClosingWorkflowService';
 import { EqualizationService } from '../services/EqualizationService';
+import { sendError, sendOk } from '../utils/respond';
 
 class ClosingController {
   private closingWorkflowService: ClosingWorkflowService;
@@ -21,7 +22,7 @@ class ClosingController {
       const initialData = req.body;
 
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
 
@@ -31,17 +32,10 @@ class ClosingController {
         initialData
       );
 
-      res.status(201).json({
-        success: true,
-        data: closing,
-        message: 'Closing workflow initialized successfully',
-      });
+      sendOk(res, closing, { status: 201, message: 'Closing workflow initialized successfully' });
     } catch (error) {
       console.error('Error initializing closing:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to initialize closing',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to initialize closing');
     }
   };
 
@@ -54,16 +48,10 @@ class ClosingController {
 
       const steps = await this.closingWorkflowService.getClosingSteps(parseInt(closingId));
 
-      res.json({
-        success: true,
-        data: steps,
-      });
+      sendOk(res, steps);
     } catch (error) {
       console.error('Error getting closing steps:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get closing steps',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closing steps');
     }
   };
 
@@ -77,7 +65,7 @@ class ClosingController {
       const stepData = req.body;
 
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
 
@@ -88,17 +76,10 @@ class ClosingController {
         userId
       );
 
-      res.json({
-        success: true,
-        data: closing,
-        message: `Step ${stepNumber} updated successfully`,
-      });
+      sendOk(res, closing, { message: `Step ${stepNumber} updated successfully` });
     } catch (error) {
       console.error('Error updating closing step:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to update closing step',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to update closing step');
     }
   };
 
@@ -111,16 +92,10 @@ class ClosingController {
 
       const summary = await this.closingWorkflowService.getClosingSummary(parseInt(closingId));
 
-      res.json({
-        success: true,
-        data: summary,
-      });
+      sendOk(res, summary);
     } catch (error) {
       console.error('Error getting closing summary:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get closing summary',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closing summary');
     }
   };
 
@@ -133,16 +108,10 @@ class ClosingController {
 
       const validation = await this.closingWorkflowService.validateClosingCompletion(parseInt(closingId));
 
-      res.json({
-        success: true,
-        data: validation,
-      });
+      sendOk(res, validation);
     } catch (error) {
       console.error('Error validating closing:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to validate closing',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to validate closing');
     }
   };
 
@@ -155,7 +124,7 @@ class ClosingController {
       const userId = (req as any).user?.id;
 
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
 
@@ -164,17 +133,10 @@ class ClosingController {
         userId
       );
 
-      res.status(201).json({
-        success: true,
-        data: clonedClosing,
-        message: 'Closing cloned successfully',
-      });
+      sendOk(res, clonedClosing, { status: 201, message: 'Closing cloned successfully' });
     } catch (error) {
       console.error('Error cloning closing:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to clone closing',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to clone closing');
     }
   };
 
@@ -197,16 +159,10 @@ class ClosingController {
         filters
       );
 
-      res.json({
-        success: true,
-        data: closings,
-      });
+      sendOk(res, closings);
     } catch (error) {
       console.error('Error getting closings for fund:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get closings',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closings');
     }
   };
 
@@ -226,10 +182,7 @@ class ClosingController {
       );
 
       if (!validation.isValid) {
-        res.status(400).json({
-          success: false,
-          error: `Invalid parameters: ${validation.errors.join(', ')}`,
-        });
+        sendError(res, 400, `Invalid parameters: ${validation.errors.join(', ')}`);
         return;
       }
 
@@ -241,16 +194,10 @@ class ClosingController {
         includeNonCapital || false
       );
 
-      res.json({
-        success: true,
-        data: equalizationReport,
-      });
+      sendOk(res, equalizationReport);
     } catch (error) {
       console.error('Error calculating equalization:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to calculate equalization',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to calculate equalization');
     }
   };
 
@@ -264,7 +211,7 @@ class ClosingController {
       const userId = (req as any).user?.id;
 
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
 
@@ -274,16 +221,10 @@ class ClosingController {
         userId
       );
 
-      res.json({
-        success: true,
-        message: 'Equalization adjustments applied successfully',
-      });
+      sendOk(res, null, { message: 'Equalization adjustments applied successfully' });
     } catch (error) {
       console.error('Error applying equalization adjustments:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to apply equalization adjustments',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to apply equalization adjustments');
     }
   };
 
@@ -297,20 +238,14 @@ class ClosingController {
 
       const recommendedRate = this.equalizationService.getRecommendedInterestRate(date);
 
-      res.json({
-        success: true,
-        data: {
-          recommendedRate,
-          effectiveDate: date,
-          explanation: 'Based on current market conditions and regulatory guidelines',
-        },
+      sendOk(res, {
+        recommendedRate,
+        effectiveDate: date,
+        explanation: 'Based on current market conditions and regulatory guidelines',
       });
     } catch (error) {
       console.error('Error getting recommended interest rate:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get recommended interest rate',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get recommended interest rate');
     }
   };
 
@@ -328,23 +263,17 @@ class ClosingController {
         new Date(endDate)
       );
 
-      res.json({
-        success: true,
-        data: {
-          principal: parseFloat(principal),
-          interestRate: parseFloat(interestRate),
-          startDate: new Date(startDate),
-          endDate: new Date(endDate),
-          interest: interest.toFixed(2),
-          total: (parseFloat(principal) + interest).toFixed(2),
-        },
+      sendOk(res, {
+        principal: parseFloat(principal),
+        interestRate: parseFloat(interestRate),
+        startDate: new Date(startDate),
+        endDate: new Date(endDate),
+        interest: interest.toFixed(2),
+        total: (parseFloat(principal) + interest).toFixed(2),
       });
     } catch (error) {
       console.error('Error calculating equalization interest:', error);
-      res.status(400).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to calculate equalization interest',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'Failed to calculate equalization interest');
     }
   };
 }

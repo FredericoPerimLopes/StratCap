@@ -123,7 +123,7 @@ describe('CapitalActivityController', () => {
 
       expect(MockedCapitalAllocation.findAll.mock.calls[0][0].where).toEqual({ capitalActivityId: 1 });
       expect(MockedDistributionAllocation.findAll).not.toHaveBeenCalled();
-      expect(bodyOf(res).allocations).toEqual([{ id: 11 }]);
+      expect(bodyOf(res).data.allocations).toEqual([{ id: 11 }]);
     });
 
     it('returns a distribution with its distribution allocations', async () => {
@@ -131,7 +131,7 @@ describe('CapitalActivityController', () => {
       MockedDistributionAllocation.findAll.mockResolvedValue([{ id: 21 }]);
       const res = makeRes();
       await controller.getCapitalActivity(makeReq({ params: { id: '1' } }), res);
-      expect(bodyOf(res).allocations).toEqual([{ id: 21 }]);
+      expect(bodyOf(res).data.allocations).toEqual([{ id: 21 }]);
     });
 
     it('returns 404 for a non-numeric or missing id', async () => {
@@ -207,7 +207,7 @@ describe('CapitalActivityController', () => {
       const res = makeRes();
       await controller.approveCapitalActivity(makeReq({ params: { id: '1' } }), res);
       expect(capitalCallService.approveCapitalCall).toHaveBeenCalledWith(1, 7);
-      expect(bodyOf(res)).toEqual({ message: 'Capital activity approved successfully' });
+      expect(bodyOf(res)).toEqual({ success: true, data: null, message: 'Capital activity approved successfully' });
     });
 
     it('approves a distribution through DistributionService', async () => {
@@ -255,7 +255,7 @@ describe('CapitalActivityController', () => {
       const res = makeRes();
       await controller.processDistributionPayments(makeReq({ params: { id: '3' }, body: { paymentDate: '2026-04-01' } }), res);
       expect(distributionService.processDistributionPayments).toHaveBeenCalledWith(3, new Date('2026-04-01'));
-      expect(bodyOf(res)).toEqual({ message: 'Distribution payments processed successfully' });
+      expect(bodyOf(res)).toEqual({ success: true, data: null, message: 'Distribution payments processed successfully' });
     });
 
     it('updates a distribution allocation payment', async () => {
@@ -274,7 +274,7 @@ describe('CapitalActivityController', () => {
       capitalCallService.getCapitalCallSummary.mockResolvedValue({ totalCalled: '5000000.00' });
       const res = makeRes();
       await controller.getCapitalCallSummary(makeReq({ params: { id: '1' } }), res);
-      expect(bodyOf(res)).toEqual({ totalCalled: '5000000.00' });
+      expect(bodyOf(res).data).toEqual({ totalCalled: '5000000.00' });
     });
 
     it('sends a capital call reminder', async () => {
@@ -282,7 +282,7 @@ describe('CapitalActivityController', () => {
       const res = makeRes();
       await controller.sendCapitalCallReminder(makeReq({ params: { allocationId: '5' } }), res);
       expect(notificationService.sendCapitalCallReminder).toHaveBeenCalledWith(5);
-      expect(bodyOf(res)).toEqual({ message: 'Reminder sent successfully' });
+      expect(bodyOf(res)).toEqual({ success: true, data: null, message: 'Reminder sent successfully' });
     });
   });
 
@@ -296,7 +296,7 @@ describe('CapitalActivityController', () => {
 
       expect(activity.update).toHaveBeenCalledWith({ status: 'cancelled', notes: 'Deal fell through' });
       expect(MockedCapitalAllocation.update).toHaveBeenCalledWith({ status: 'cancelled' }, { where: { capitalActivityId: 1 } });
-      expect(bodyOf(res)).toEqual({ message: 'Capital activity cancelled successfully' });
+      expect(bodyOf(res)).toEqual({ success: true, data: null, message: 'Capital activity cancelled successfully' });
     });
 
     it('refuses to cancel a completed activity', async () => {
@@ -316,7 +316,7 @@ describe('CapitalActivityController', () => {
       const res = makeRes();
       await controller.updateCapitalActivity(makeReq({ params: { id: '1' }, body: { description: 'Q1 call' } }), res);
       expect(activity.update).toHaveBeenCalledWith({ description: 'Q1 call' });
-      expect(bodyOf(res)).toBe(activity);
+      expect(bodyOf(res).data).toBe(activity);
     });
 
     it('refuses to update a completed activity', async () => {

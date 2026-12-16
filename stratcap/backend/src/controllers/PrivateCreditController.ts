@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import PrivateCreditService from '../services/PrivateCreditService';
 import { AppError } from '../middleware/errorHandler';
+import { sendOk } from '../utils/respond';
 
 const parsePositiveId = (raw: unknown, label = 'id'): number => {
   const n = Number(raw);
@@ -16,7 +17,7 @@ export class PrivateCreditController {
       const fundId = req.query.fundId !== undefined ? parsePositiveId(req.query.fundId, 'fundId') : undefined;
       const status = req.query.status as string | undefined;
       const loans = await PrivateCreditService.listLoans({ fundId, status });
-      res.status(200).json({ success: true, data: loans });
+      sendOk(res, loans);
     } catch (error) {
       next(error);
     }
@@ -25,7 +26,7 @@ export class PrivateCreditController {
   createLoan = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const loan = await PrivateCreditService.createLoan(req.body);
-      res.status(201).json({ success: true, data: loan });
+      sendOk(res, loan, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -35,7 +36,7 @@ export class PrivateCreditController {
     try {
       const id = parsePositiveId(req.params.id);
       const loan = await PrivateCreditService.getLoanById(id);
-      res.status(200).json({ success: true, data: loan });
+      sendOk(res, loan);
     } catch (error) {
       next(error);
     }
@@ -45,7 +46,7 @@ export class PrivateCreditController {
     try {
       const id = parsePositiveId(req.params.id);
       const loan = await PrivateCreditService.updateLoan(id, req.body);
-      res.status(200).json({ success: true, data: loan });
+      sendOk(res, loan);
     } catch (error) {
       next(error);
     }
@@ -60,7 +61,7 @@ export class PrivateCreditController {
         endDate: req.body.endDate || new Date().toISOString().split('T')[0],
         userId,
       });
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -76,7 +77,7 @@ export class PrivateCreditController {
         paymentDate: req.body.paymentDate || new Date().toISOString().split('T')[0],
         userId,
       });
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -87,7 +88,7 @@ export class PrivateCreditController {
       const id = parsePositiveId(req.params.id);
       const ioMonths = req.query.ioMonths !== undefined ? Number(req.query.ioMonths) : 0;
       const schedule = await PrivateCreditService.getLoanSchedule(id, Number.isFinite(ioMonths) ? ioMonths : 0);
-      res.status(200).json({ success: true, data: schedule });
+      sendOk(res, schedule);
     } catch (error) {
       next(error);
     }
@@ -97,7 +98,7 @@ export class PrivateCreditController {
     try {
       const fundId = parsePositiveId(req.params.fundId, 'fundId');
       const summary = await PrivateCreditService.getFundPortfolioSummary(fundId);
-      res.status(200).json({ success: true, data: summary });
+      sendOk(res, summary);
     } catch (error) {
       next(error);
     }

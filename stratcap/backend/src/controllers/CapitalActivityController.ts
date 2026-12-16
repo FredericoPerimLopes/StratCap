@@ -14,23 +14,21 @@ import NotificationService from '../services/NotificationService';
 import { AppError } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { capitalActivityActionType, capitalActivityApprovalInput } from '../services/governance/builtInActions';
+import { pageInfo, sendError, sendOk } from '../utils/respond';
 
 /**
  * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
  */
 const sendActivityError = (res: Response, error: unknown, fallbackMessage: string) => {
   if (error instanceof AppError) {
-    return res.status(error.statusCode).json({ success: false, error: error.message });
+    return sendError(res, error.statusCode, error.message);
   }
   if ((error as any)?.name === 'SequelizeUniqueConstraintError') {
-    return res.status(409).json({
-      success: false,
-      error: 'A capital activity with this event number already exists for this fund',
-    });
+    return sendError(res, 409, 'A capital activity with this event number already exists for this fund');
   }
   const message = error instanceof Error ? error.message : fallbackMessage;
   const status = /not found/i.test(message) ? 404 : 500;
-  return res.status(status).json({ success: false, error: message || fallbackMessage });
+  return sendError(res, status, message || fallbackMessage);
 };
 
 /** Parse a positive integer route id, or null if it isn't one */
@@ -79,10 +77,7 @@ class CapitalActivityController {
       if (fundId !== undefined) {
         const parsedFundId = parseInt(String(fundId));
         if (isNaN(parsedFundId)) {
-          return res.status(400).json({
-            success: false,
-            error: 'Invalid fund ID provided'
-          });
+          return sendError(res, 400, 'Invalid fund ID provided');
         }
         whereClause.fundId = parsedFundId;
       }
@@ -110,20 +105,10 @@ class CapitalActivityController {
         offset,
       });
 
-      return res.json({
-        success: true,
-        data: activities,
-        activities,
-        pagination: {
-          total: count,
-          page: parseInt(page as string),
-          limit: parseInt(limit as string),
-          totalPages: Math.ceil(count / parseInt(limit as string)),
-        },
-      });
+      return sendOk(res, activities, { pagination: pageInfo(parseInt(page as string), parseInt(limit as string), count) });
     } catch (error) {
       console.error('Error fetching capital activities:', error);
-      return res.status(500).json({ error: 'Failed to fetch capital activities' });
+      return sendError(res, 500, 'Failed to fetch capital activities');
     }
   }
 
@@ -144,7 +129,7 @@ class CapitalActivityController {
       });
 
       if (!activity) {
-        return res.status(404).json({ error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       // Get allocations based on activity type
@@ -187,13 +172,10 @@ class CapitalActivityController {
         });
       }
 
-      return res.json({
-        activity,
-        allocations: allocations || [],
-      });
+      return sendOk(res, { activity, allocations: allocations || [] });
     } catch (error) {
       console.error('Error fetching capital activity:', error);
-      return res.status(500).json({ error: 'Failed to fetch capital activity' });
+      return sendError(res, 500, 'Failed to fetch capital activity');
     }
   }
 
@@ -204,12 +186,12 @@ class CapitalActivityController {
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendError(res, 400, 'Validation failed', errors.array());
       }
 
       const userId = (req as any).user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'User not authenticated' });
+        return sendError(res, 401, 'User not authenticated');
       }
 
       const capitalCallRequest = {
@@ -219,7 +201,7 @@ class CapitalActivityController {
 
       const result = await this.capitalCallService.createCapitalCall(capitalCallRequest);
 
-      return res.status(201).json(result);
+      return sendOk(res, result, { status: 201 });
     } catch (error) {
       console.error('Error creating capital call:', error);
       return sendActivityError(res, error, 'Failed to create capital call');
@@ -233,12 +215,12 @@ class CapitalActivityController {
     try {
       const errors = validationResult(req);
       if (!errors.isEmpty()) {
-        return res.status(400).json({ errors: errors.array() });
+        return sendError(res, 400, 'Validation failed', errors.array());
       }
 
       const userId = (req as any).user?.id;
       if (!userId) {
-        return res.status(401).json({ error: 'User not authenticated' });
+        return sendError(res, 401, 'User not authenticated');
       }
 
       const distributionRequest = {
@@ -248,7 +230,7 @@ class CapitalActivityController {
 
       const result = await this.distributionService.createDistribution(distributionRequest);
 
-      return res.status(201).json(result);
+      return sendOk(res, result, { status: 201 });
     } catch (error) {
       console.error('Error creating distribution:', error);
       return sendActivityError(res, error, 'Failed to create distribution');
@@ -264,12 +246,12 @@ class CapitalActivityController {
       const userId = (req as any).user?.id;
 
       if (!userId) {
-        return res.status(401).json({ error: 'User not authenticated' });
+        return sendError(res, 401, 'User not authenticated');
       }
 
       const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
-        return res.status(404).json({ error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       // Maker-checker: with the policy on, park the approval for a second user (202) instead.
@@ -280,10 +262,10 @@ class CapitalActivityController {
       } else if (activity.eventType === 'distribution') {
         await this.distributionService.approveDistribution(activity.id, userId);
       } else {
-        return res.status(400).json({ error: 'Invalid activity type for approval' });
+        return sendError(res, 400, 'Invalid activity type for approval');
       }
 
-      return res.json({ message: 'Capital activity approved successfully' });
+      return sendOk(res, null, { message: 'Capital activity approved successfully' });
     } catch (error) {
       console.error('Error approving capital activity:', error);
       return sendActivityError(res, error, 'Failed to approve capital activity');
@@ -299,7 +281,7 @@ class CapitalActivityController {
       const { paidAmount, paidDate, notes } = req.body;
 
       if (allocationId === null || !(await CapitalAllocation.findByPk(allocationId))) {
-        return res.status(404).json({ success: false, error: 'Capital allocation not found' });
+        return sendError(res, 404, 'Capital allocation not found');
       }
 
       await this.capitalCallService.recordCapitalCallPayment(
@@ -310,7 +292,7 @@ class CapitalActivityController {
         (req as any).user?.id
       );
 
-      return res.json({ message: 'Capital allocation payment updated successfully' });
+      return sendOk(res, null, { message: 'Capital allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating capital allocation payment:', error);
       return sendActivityError(res, error, 'Failed to update payment');
@@ -326,7 +308,7 @@ class CapitalActivityController {
       const { paymentDate, notes } = req.body;
 
       if (allocationId === null || !(await DistributionAllocation.findByPk(allocationId))) {
-        return res.status(404).json({ success: false, error: 'Distribution allocation not found' });
+        return sendError(res, 404, 'Distribution allocation not found');
       }
 
       await this.allocationService.updateDistributionAllocationPayment(
@@ -335,7 +317,7 @@ class CapitalActivityController {
         notes
       );
 
-      return res.json({ message: 'Distribution allocation payment updated successfully' });
+      return sendOk(res, null, { message: 'Distribution allocation payment updated successfully' });
     } catch (error) {
       console.error('Error updating distribution allocation payment:', error);
       return sendActivityError(res, error, 'Failed to update payment');
@@ -349,10 +331,10 @@ class CapitalActivityController {
     try {
       const id = parseId(req.params.id);
       if (id === null || !(await CapitalActivity.findByPk(id))) {
-        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
       const summary = await this.capitalCallService.getCapitalCallSummary(id);
-      return res.json(summary);
+      return sendOk(res, summary);
     } catch (error) {
       console.error('Error fetching capital call summary:', error);
       return sendActivityError(res, error, 'Failed to fetch summary');
@@ -366,10 +348,10 @@ class CapitalActivityController {
     try {
       const id = parseId(req.params.id);
       if (id === null || !(await CapitalActivity.findByPk(id))) {
-        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
       const summary = await this.distributionService.getDistributionSummary(id);
-      return res.json(summary);
+      return sendOk(res, summary);
     } catch (error) {
       console.error('Error fetching distribution summary:', error);
       return sendActivityError(res, error, 'Failed to fetch summary');
@@ -389,7 +371,7 @@ class CapitalActivityController {
         fundId ? parseInt(fundId as string) : undefined
       );
 
-      return res.json(history);
+      return sendOk(res, history);
     } catch (error) {
       console.error('Error fetching investor allocation history:', error);
       return sendActivityError(res, error, 'Failed to fetch allocation history');
@@ -403,7 +385,7 @@ class CapitalActivityController {
     try {
       const { fundId } = req.params;
       const metrics = await this.allocationService.getFundAllocationMetrics(parseInt(fundId));
-      return res.json(metrics);
+      return sendOk(res, metrics);
     } catch (error) {
       console.error('Error fetching fund allocation metrics:', error);
       return sendActivityError(res, error, 'Failed to fetch metrics');
@@ -417,12 +399,12 @@ class CapitalActivityController {
     try {
       const allocationId = parseId(req.params.allocationId);
       if (allocationId === null || !(await CapitalAllocation.findByPk(allocationId))) {
-        return res.status(404).json({ success: false, error: 'Capital allocation not found' });
+        return sendError(res, 404, 'Capital allocation not found');
       }
 
       await this.notificationService.sendCapitalCallReminder(allocationId);
       
-      return res.json({ message: 'Reminder sent successfully' });
+      return sendOk(res, null, { message: 'Reminder sent successfully' });
     } catch (error) {
       console.error('Error sending reminder:', error);
       return sendActivityError(res, error, 'Failed to send reminder');
@@ -438,7 +420,7 @@ class CapitalActivityController {
       const allocationId = parseId(req.params.allocationId);
       const allocationModel: any = type === 'distribution' ? DistributionAllocation : CapitalAllocation;
       if (allocationId === null || !(await allocationModel.findByPk(allocationId))) {
-        return res.status(404).json({ success: false, error: 'Allocation not found' });
+        return sendError(res, 404, 'Allocation not found');
       }
 
       const history = await this.notificationService.getNotificationHistory(
@@ -446,7 +428,7 @@ class CapitalActivityController {
         type as 'capital' | 'distribution'
       );
       
-      return res.json(history);
+      return sendOk(res, history);
     } catch (error) {
       console.error('Error fetching notification history:', error);
       return sendActivityError(res, error, 'Failed to fetch notification history');
@@ -462,7 +444,7 @@ class CapitalActivityController {
       
       const validationResults = await this.allocationService.validateAllocations(allocations);
       
-      return res.json(validationResults);
+      return sendOk(res, validationResults);
     } catch (error) {
       console.error('Error validating allocations:', error);
       return sendActivityError(res, error, 'Failed to validate allocations');
@@ -478,7 +460,7 @@ class CapitalActivityController {
       const { paymentDate } = req.body;
 
       if (id === null) {
-        return res.status(404).json({ success: false, error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       await this.distributionService.processDistributionPayments(
@@ -486,7 +468,7 @@ class CapitalActivityController {
         paymentDate ? new Date(paymentDate) : new Date()
       );
 
-      return res.json({ message: 'Distribution payments processed successfully' });
+      return sendOk(res, null, { message: 'Distribution payments processed successfully' });
     } catch (error) {
       console.error('Error processing distribution payments:', error);
       return sendActivityError(res, error, 'Failed to process payments');
@@ -503,11 +485,11 @@ class CapitalActivityController {
 
       const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
-        return res.status(404).json({ error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       if (activity.status === 'completed') {
-        return res.status(400).json({ error: 'Cannot cancel completed activity' });
+        return sendError(res, 400, 'Cannot cancel completed activity');
       }
 
       await activity.update({
@@ -528,7 +510,7 @@ class CapitalActivityController {
         );
       }
 
-      return res.json({ message: 'Capital activity cancelled successfully' });
+      return sendOk(res, null, { message: 'Capital activity cancelled successfully' });
     } catch (error) {
       console.error('Error cancelling capital activity:', error);
       return sendActivityError(res, error, 'Failed to cancel activity');
@@ -545,25 +527,23 @@ class CapitalActivityController {
 
       const activity = parseId(id) === null ? null : await CapitalActivity.findByPk(parseId(id)!);
       if (!activity) {
-        return res.status(404).json({ error: 'Capital activity not found' });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       if (activity.status === 'completed') {
-        return res.status(400).json({ error: 'Cannot update completed activity' });
+        return sendError(res, 400, 'Cannot update completed activity');
       }
 
       // Status and approval fields only change through /approve, /cancel and payment processing,
       // so a generic edit cannot skip the maker-checker gate or forge a governance stamp.
       const protectedFields = Object.keys(updates || {}).filter((key) => PROTECTED_ACTIVITY_FIELDS.includes(key));
       if (protectedFields.length) {
-        return res.status(400).json({
-          error: `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`,
-        });
+        return sendError(res, 400, `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`);
       }
 
       await activity.update(updates);
 
-      return res.json(activity);
+      return sendOk(res, activity);
     } catch (error) {
       console.error('Error updating capital activity:', error);
       return sendActivityError(res, error, 'Failed to update activity');
@@ -583,10 +563,7 @@ class CapitalActivityController {
       });
 
       if (!fund) {
-        return res.status(404).json({
-          success: false,
-          message: 'Fund not found',
-        });
+        return sendError(res, 404, 'Fund not found');
       }
 
       // Generate template with fund-specific data
@@ -615,17 +592,10 @@ class CapitalActivityController {
         }
       };
 
-      return res.json({
-        success: true,
-        data: template,
-      });
+      return sendOk(res, template);
     } catch (error) {
       console.error('Error generating capital call template:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to generate capital call template',
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
+      return sendError(res, 500, 'Failed to generate capital call template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -642,10 +612,7 @@ class CapitalActivityController {
       });
 
       if (!fund) {
-        return res.status(404).json({
-          success: false,
-          message: 'Fund not found',
-        });
+        return sendError(res, 404, 'Fund not found');
       }
 
       // Generate distribution template with fund-specific waterfall data
@@ -702,17 +669,10 @@ class CapitalActivityController {
         ],
       };
 
-      return res.json({
-        success: true,
-        data: template,
-      });
+      return sendOk(res, template);
     } catch (error) {
       console.error('Error generating distribution template:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to generate distribution template',
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
+      return sendError(res, 500, 'Failed to generate distribution template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -753,10 +713,7 @@ class CapitalActivityController {
       });
 
       if (!activity) {
-        return res.status(404).json({
-          success: false,
-          message: 'Capital activity not found',
-        });
+        return sendError(res, 404, 'Capital activity not found');
       }
 
       // For now, return a mock result since the notification service method doesn't exist yet
@@ -768,21 +725,14 @@ class CapitalActivityController {
         status: 'sent'
       };
 
-      return res.json({
-        success: true,
-        data: {
-          notificationId: result.id,
-          sentCount: result.sentCount,
-          status: result.status,
-        },
+      return sendOk(res, {
+        notificationId: result.id,
+        sentCount: result.sentCount,
+        status: result.status,
       });
     } catch (error) {
       console.error('Error sending notifications:', error);
-      return res.status(500).json({
-        success: false,
-        message: 'Failed to send notifications',
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
+      return sendError(res, 500, 'Failed to send notifications', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -794,21 +744,21 @@ class CapitalActivityController {
     try {
       const activityId = parseId(req.params.id);
       if (!activityId) {
-        return res.status(400).json({ success: false, error: 'Valid capital activity ID is required' });
+        return sendError(res, 400, 'Valid capital activity ID is required');
       }
       const userId = Number((req as any).user?.id);
       if (!Number.isInteger(userId) || userId <= 0) {
-        return res.status(401).json({ success: false, error: 'Authentication required' });
+        return sendError(res, 401, 'Authentication required');
       }
 
       const force = req.body?.force;
       if (force !== undefined && typeof force !== 'boolean') {
-        return res.status(400).json({ success: false, error: 'force must be a boolean' });
+        return sendError(res, 400, 'force must be a boolean');
       }
 
       // Renders and stores the PDFs, then queues one email per investor; the worker sends them.
       const result = await this.notificationService.dispatchCapitalActivityNotices(activityId, userId, { force: force === true });
-      return res.status(202).json({ success: true, data: result });
+      return sendOk(res, result, { status: 202 });
     } catch (error) {
       return sendActivityError(res, error, 'Failed to dispatch capital activity notices');
     }

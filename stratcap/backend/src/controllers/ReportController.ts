@@ -15,6 +15,7 @@ import PerformanceAnalyticsService from '../services/PerformanceAnalyticsService
 import CashFlowAnalyticsService from '../services/CashFlowAnalyticsService';
 import ExportService from '../services/ExportService';
 import { notificationService } from '../services/NotificationService';
+import { sendOk } from '../utils/respond';
 
 export class ReportController {
   getFundPerformanceReport = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
@@ -102,10 +103,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report,
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -201,10 +199,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report,
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -335,10 +330,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report,
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -478,10 +470,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report,
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -608,10 +597,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: dashboard,
-      });
+      sendOk(res, dashboard);
     } catch (error) {
       next(error);
     }
@@ -852,10 +838,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -955,10 +938,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -1077,10 +1057,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -1174,10 +1151,7 @@ export class ReportController {
         generatedAt: new Date().toISOString()
       };
 
-      res.status(200).json({
-        success: true,
-        data: report
-      });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -1256,19 +1230,16 @@ export class ReportController {
           throw new AppError(`Unsupported report type: ${reportType}`, 400);
       }
 
-      res.status(200).json({
-        success: true,
-        data: {
-          reportType: normalizedReportType,
-          exportFormat: exportOptions.format,
-          parameters: {
-            fundId,
-            investorId,
-            startDate,
-            endDate
-          },
-          ...exportResult
-        }
+      sendOk(res, {
+        reportType: normalizedReportType,
+        exportFormat: exportOptions.format,
+        parameters: {
+          fundId,
+          investorId,
+          startDate,
+          endDate
+        },
+        ...exportResult
       });
     } catch (error) {
       next(error);
@@ -1295,7 +1266,7 @@ export class ReportController {
 
       // Renders and stores each K-1, then queues one email per investor; the worker sends them.
       const result = await notificationService.dispatchFundK1Packages(fundId, taxYear, userId, { force: force === true });
-      res.status(202).json({ success: true, data: result });
+      sendOk(res, result, { status: 202 });
     } catch (error) {
       next(error);
     }
@@ -1316,7 +1287,7 @@ export class ReportController {
         entityId: Number.isInteger(entityId) ? entityId : undefined,
         limit: Number.isFinite(limit) ? limit : 50,
       });
-      res.status(200).json({ success: true, data: history });
+      sendOk(res, history);
     } catch (error) {
       next(error);
     }

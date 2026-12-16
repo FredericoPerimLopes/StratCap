@@ -12,7 +12,6 @@ Every other entry in the sidebar is not mapped yet. Add a file here when you fir
 
 Each recipe states what it prints when the feature works. A recipe that prints something else has found a bug: report it, and do not record it here as expected.
 
-## List answers differ by endpoint
+## Every answer has one shape
 
-- `GET /api/funds`, `GET /api/fund-families` and `GET /api/capital-activities` put the list in `data`.
-- `GET /api/investors` puts it in `data.investors`, and `GET /api/commitments` in `data.commitments`, each next to `data.pagination`.
+A success is `{ success: true, data }`, with `message` and `pagination` beside `data` when there are any. A list endpoint puts the rows in `data` itself. A failure is `{ success: false, error }`, with `details` when there are any.

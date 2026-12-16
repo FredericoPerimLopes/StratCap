@@ -9,6 +9,7 @@ import { RedisStore } from 'rate-limit-redis';
 import { Request, Response } from 'express';
 import { getRedis, isRedisReady } from '../utils/redis';
 import logger from '../utils/logger';
+import { sendError } from '../utils/respond';
 
 export interface RateLimiterOptions {
   windowMs: number;
@@ -150,13 +151,7 @@ export function rateLimiter(options: RateLimiterOptions) {
     skipFailedRequests: options.skipFailedRequests ?? false,
     keyGenerator: clientKey,
     handler: (_req: Request, res: Response) => {
-      res.status(429).json({
-        success: false,
-        message: options.message,
-        retryAfter: Math.ceil(options.windowMs / 1000),
-        limit: options.max,
-        windowMs: options.windowMs,
-      });
+      sendError(res, 429, options.message || 'Too many requests', { retryAfter: Math.ceil(options.windowMs / 1000), limit: options.max, windowMs: options.windowMs });
     },
   });
 }
@@ -284,10 +279,7 @@ export function slidingWindowRateLimiter(
     passOnStoreError: true,
     handler: (req: Request, res: Response) => {
       logger.warn(`Rate limit exceeded for ${req.ip} on ${req.path}`);
-      res.status(429).json({
-        error: 'Too many requests from this IP, please try again later.',
-        retryAfter: Math.ceil(options.windowMs / 1000),
-      });
+      sendError(res, 429, 'Too many requests from this IP, please try again later.', { retryAfter: Math.ceil(options.windowMs / 1000) });
     },
   });
 }

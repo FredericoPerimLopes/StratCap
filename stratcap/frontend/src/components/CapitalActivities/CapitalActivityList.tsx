@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { capitalActivityAPI } from '../../services/api';
-import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, toNumber } from '../../utils/apiData';
 import { approvalPendingMessage } from '../../services/governanceApi';
 import {
   PlusIcon,
@@ -103,7 +103,7 @@ const CapitalActivityList: React.FC = () => {
     setError(null);
     try {
       const response = await capitalActivityAPI.getAll({ page: 1, limit: 100 });
-      setActivities(asList(response.data).map(toActivity));
+      setActivities(rowsOf(response.data).map(toActivity));
     } catch (err: any) {
       setError(apiErrorMessage(err, 'Failed to fetch capital activities'));
       setActivities([]);

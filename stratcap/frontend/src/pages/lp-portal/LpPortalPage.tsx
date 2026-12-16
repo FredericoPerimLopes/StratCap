@@ -31,13 +31,13 @@ import {
   Visibility as PreviewIcon,
 } from '@mui/icons-material';
 import { LpPortalCommitment, LpPortalOverview, lpPortalAPI } from '../../services/api';
-import { apiErrorMessage, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 import { pick } from '../../utils/strategy';
 import { KpiCard } from '../../components/MultiStrategy/StrategyWidgets';
 import { IlpaStatementDialog, K1PackageDialog } from './StatementDialogs';
 import { CapitalNoticesTab, HedgePositionsTab, InvestorDocumentsTab } from './LpPortalTabs';
 import { LP_PORTAL_EXTRA_TABS } from './lpPortalExtraTabs';
-import { fundCurrency, fundName, hasValue, recordFrom, text } from './lpPortalUtils';
+import { fundCurrency, fundName, hasValue, text } from './lpPortalUtils';
 
 const kpiGrid = {
   display: 'grid',
@@ -68,7 +68,7 @@ const LpPortalPage: React.FC = () => {
     setError(null);
     try {
       const res = await lpPortalAPI.getOverview(selectedInvestorId);
-      setOverview(recordFrom(res.data) as LpPortalOverview | null);
+      setOverview(dataOf<LpPortalOverview>(res.data));
     } catch (err) {
       setOverview(null);
       setError(apiErrorMessage(err, 'Failed to load the LP portal'));

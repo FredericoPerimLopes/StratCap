@@ -21,7 +21,7 @@ import { CurrencyExchange as FxIcon } from '@mui/icons-material';
 import { useSelector } from 'react-redux';
 import { fundAPI, fxAPI } from '../../services/api';
 import { RootState } from '../../store/store';
-import { apiErrorMessage, asList, asRecord, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney } from '../../utils/apiData';
 import FxFeedPanel from './FxFeedPanel';
 import FxRevaluationPanel from './FxRevaluationPanel';
 import TranslatedTrialBalanceCard from './TranslatedTrialBalanceCard';
@@ -62,8 +62,8 @@ const FXManagementPage: React.FC = () => {
         fxAPI.listRates(),
         fundAPI.getAll({ limit: 100 }),
       ]);
-      setRates(asList(ratesRes.data));
-      setFunds(asList(fundsRes.data));
+      setRates(rowsOf(ratesRes.data));
+      setFunds(rowsOf(fundsRes.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load FX rates'));
     }
@@ -91,7 +91,7 @@ const FXManagementPage: React.FC = () => {
     setError(null);
     try {
       const res = await fxAPI.convert(convertForm);
-      setConvertResult(asRecord(res.data));
+      setConvertResult(dataOf(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'FX conversion failed'));
     }

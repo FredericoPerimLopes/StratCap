@@ -380,9 +380,9 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.entities).toHaveLength(2);
-      expect(response.body.data.pagination).toHaveProperty('limit', 10);
-      expect(response.body.data.pagination).toHaveProperty('total', 2);
+      expect(response.body.data).toHaveLength(2);
+      expect(response.body.pagination).toHaveProperty('limit', 10);
+      expect(response.body.pagination).toHaveProperty('total', 2);
     });
 
     it('should search for funds', async () => {
@@ -396,7 +396,7 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.entities).toHaveLength(2);
+      expect(response.body.data).toHaveLength(2);
     });
 
     it('should search with text query', async () => {
@@ -410,8 +410,8 @@ describe('Global Entity Management API', () => {
         .expect(200);
 
       expect(response.body.success).toBe(true);
-      expect(response.body.data.entities).toHaveLength(1);
-      expect(response.body.data.entities[0].name).toContain('Pension');
+      expect(response.body.data).toHaveLength(1);
+      expect(response.body.data[0].name).toContain('Pension');
     });
   });
 

@@ -16,7 +16,7 @@ import {
   Typography,
 } from '@mui/material';
 import { fxAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatMoney } from '../../utils/apiData';
 
 interface Props {
   funds: { id: number; name: string; currency?: string }[];
@@ -38,7 +38,7 @@ const TranslatedTrialBalanceCard: React.FC<Props> = ({ funds }) => {
     setError(null);
     try {
       const res = await fxAPI.getTranslatedTrialBalance(Number(selectedFundId), { targetCurrency });
-      setTranslatedTb(asRecord(res.data));
+      setTranslatedTb(dataOf(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to translate trial balance'));
     }

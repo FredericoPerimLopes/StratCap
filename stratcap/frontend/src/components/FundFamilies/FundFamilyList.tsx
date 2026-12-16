@@ -21,7 +21,7 @@ import { fetchFundFamilies, deleteFundFamily, FundFamily } from '../../store/sli
 import { ListTemplate, TableColumn, ActionButton } from '../common/PageTemplate/ListTemplate';
 import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
 import { commitmentAPI, fundAPI } from '../../services/api';
-import { asList, toNumber } from '../../utils/apiData';
+import { rowsOf, toNumber } from '../../utils/apiData';
 
 
 const FundFamilyList: React.FC = () => {
@@ -41,8 +41,8 @@ const FundFamilyList: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      fundAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
-      commitmentAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
+      fundAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)).catch(() => []),
+      commitmentAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)).catch(() => []),
     ]).then(([f, c]) => {
       if (cancelled) return;
       setFunds(f);

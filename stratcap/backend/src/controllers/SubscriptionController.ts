@@ -13,6 +13,7 @@ import { eligibilityCatalogue } from '../services/subscriptions/eligibility';
 import { KYC_ITEMS, SCREENING_RESULTS } from '../services/subscriptions/kyc';
 import { DOCUMENT_TYPES, REPRESENTATIONS, SECTIONS, SectionValidationError, SOURCES_OF_FUNDS, TAX_CLASSIFICATIONS } from '../services/subscriptions/sections';
 import { TRANSITIONS } from '../services/subscriptions/stateMachine';
+import { sendError, sendOk } from '../utils/respond';
 
 type Handler = (req: Request, res: Response) => Promise<void>;
 
@@ -30,11 +31,11 @@ const wrap = (fn: Handler) => async (req: Request, res: Response, next: NextFunc
     await fn(req, res);
   } catch (err) {
     if (err instanceof SectionValidationError) {
-      res.status(400).json({ success: false, error: err.message, section: err.section, errors: err.errors });
+      sendError(res, 400, err.message, { section: err.section, errors: err.errors });
       return;
     }
     if (err instanceof SignatureRejectedError) {
-      res.status(err.statusCode).json({ success: false, error: err.message, code: err.code });
+      sendError(res, err.statusCode, err.message, { code: err.code });
       return;
     }
     next(err);
@@ -42,7 +43,7 @@ const wrap = (fn: Handler) => async (req: Request, res: Response, next: NextFunc
 };
 
 const ok = (res: Response, data: unknown, status = 200): void => {
-  res.status(status).json({ success: true, data });
+  sendOk(res, data, { status: status });
 };
 
 const sendPdf = (res: Response, bytes: Buffer, filename: string) => {
@@ -59,7 +60,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: max
 export const uploadMiddleware = (req: Request, res: Response, next: NextFunction) =>
   upload(req, res, (err: unknown) => {
     if (err instanceof multer.MulterError) {
-      res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ success: false, error: err.message });
+      sendError(res, err.code === 'LIMIT_FILE_SIZE' ? 413 : 400, err.message);
       return;
     }
     next(err);

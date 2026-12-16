@@ -32,7 +32,7 @@ import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFns';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
-import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf } from '../../utils/apiData';
 import { formatCurrency, formatDate } from '../../utils/formatters';
 import GeneralLedgerTabs from './GeneralLedgerTabs';
 
@@ -83,7 +83,7 @@ const TrialBalance: React.FC = () => {
   const fetchFunds = async () => {
     try {
       const response = await api.get('/funds', { params: { limit: 100 } });
-      setFunds(asList(response.data));
+      setFunds(rowsOf(response.data));
     } catch {
       // The fund filter is optional; the trial balance still loads for all funds.
       setFunds([]);
@@ -105,7 +105,7 @@ const TrialBalance: React.FC = () => {
       if (category) params.append('category', category);
 
       const response = await api.get(`/general-ledger/trial-balance?${params}`);
-      const data: any = asRecord(response.data) || {};
+      const data: any = dataOf(response.data) || {};
       setTrialBalanceData({
         asOfDate: data.asOfDate || asOfDate.toISOString(),
         accounts: Array.isArray(data.accounts) ? data.accounts : [],

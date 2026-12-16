@@ -3,6 +3,7 @@ import { resolveScopedInvestorId } from '../controllers/LpPortalController';
 import { AppError } from '../middleware/errorHandler';
 import { callerScoped } from '../middleware/routePolicy';
 import { getNoticePreferences, replaceNoticePreferences } from '../services/noticePreferences';
+import { sendOk } from '../utils/respond';
 
 /**
  * LP notice preferences, mounted at /api/lp-portal/notice-preferences behind `protect`. Scoping is
@@ -15,7 +16,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const scope = await resolveScopedInvestorId(req);
     if (scope.investorEntityId === null) throw new AppError('No investor entities exist', 404);
-    res.status(200).json({ success: true, data: await getNoticePreferences(scope.investorEntityId) });
+    sendOk(res, await getNoticePreferences(scope.investorEntityId));
   } catch (err) {
     next(err);
   }
@@ -32,7 +33,7 @@ router.put('/', ownInvestor, async (req: Request, res: Response, next: NextFunct
     if (scope.investorEntityId === null) throw new AppError('No investor entities exist', 404);
     const user = (req as any).user;
     const data = await replaceNoticePreferences(scope.investorEntityId, req.body, { id: Number(user.id), email: user.email });
-    res.status(200).json({ success: true, data });
+    sendOk(res, data);
   } catch (err) {
     next(err);
   }

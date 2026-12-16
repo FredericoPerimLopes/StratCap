@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import logger from '../utils/logger';
 import { sendAlert } from '../utils/alerting';
 import { getRoutePattern } from '../utils/metrics';
+import { sendError } from '../utils/respond';
 
 export class AppError extends Error {
   statusCode: number;
@@ -100,14 +101,9 @@ export const errorHandler = (
     logger.warn(entry);
   }
 
-  res.status(statusCode).json({
-    success: false,
-    // Unexpected failures keep their detail out of production responses.
-    error:
-      statusCode >= 500 && !(err instanceof AppError) && process.env.NODE_ENV === 'production'
-        ? 'Server Error'
-        : error.message || 'Server Error',
-  });
+  // Unexpected failures keep their detail out of production responses.
+  const hidden = statusCode >= 500 && !(err instanceof AppError) && process.env.NODE_ENV === 'production';
+  sendError(res, statusCode, hidden ? 'Server Error' : error.message || 'Server Error');
 };
 
 export const notFound = (req: Request, _res: Response, next: NextFunction): void => {

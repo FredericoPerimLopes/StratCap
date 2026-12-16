@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { investorAPI } from '../../services/api';
-import { InvestorEntity as Investor } from '../../types/api';
+import { InvestorEntity as Investor, Pagination } from '../../types/api';
+import { rowsOf } from '../../utils/apiData';
 
 export type { Investor };
 
@@ -9,12 +10,7 @@ interface InvestorState {
   currentInvestor: Investor | null;
   isLoading: boolean;
   error: string | null;
-  pagination: {
-    total: number;
-    page: number;
-    limit: number;
-    pages: number;
-  } | null;
+  pagination: Pagination | null;
 }
 
 const initialState: InvestorState = {
@@ -30,7 +26,7 @@ export const fetchInvestors = createAsyncThunk(
   'investor/fetchInvestors',
   async (params?: { page?: number; limit?: number; search?: string; type?: string }) => {
     const response = await investorAPI.getAll(params);
-    return response.data;
+    return { rows: rowsOf<Investor>(response.data), pagination: response.data.pagination ?? null };
   }
 );
 
@@ -86,10 +82,8 @@ const investorSlice = createSlice({
       })
       .addCase(fetchInvestors.fulfilled, (state, action) => {
         state.isLoading = false;
-        // GET /api/investors answers { success, data: { investors, pagination } }; accept a bare list too.
-        const payload = action.payload as any;
-        state.investors = Array.isArray(payload?.data) ? payload.data : payload?.data?.investors || [];
-        state.pagination = payload?.pagination || payload?.data?.pagination || null;
+        state.investors = action.payload.rows;
+        state.pagination = action.payload.pagination;
       })
       .addCase(fetchInvestors.rejected, (state, action) => {
         state.isLoading = false;

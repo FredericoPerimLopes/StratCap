@@ -1,54 +1,32 @@
+import type { ApiFailure, ApiSuccess } from '../types/api';
+
 /**
- * Helpers for reading StratCap API responses.
- *
- * Backend list endpoints are not uniform: some return `{ data: [...] }`,
- * others `{ data: { funds: [...], pagination } }` or `{ activities: [...] }`.
- * These helpers normalise them so pages render whatever the API returns.
+ * Readers for StratCap API responses. Every JSON answer is `{ success: true, data }` or
+ * `{ success: false, error }` (see backend/src/utils/respond.ts), so nothing here guesses.
  */
 
-const LIST_KEYS = [
-  'items',
-  'rows',
-  'results',
-  'funds',
-  'fundFamilies',
-  'investors',
-  'commitments',
-  'transactions',
-  'activities',
-  'calculations',
-  'facilities',
-  'creditFacilities',
-  'accounts',
-  'entries',
-  'journalEntries',
-  'investorClasses',
-  'classes',
-  'allocations',
-  'drawdowns',
-  'paydowns',
-];
-
-/** Extract an array from an axios response body (or any nested payload). */
-export const asList = <T = any>(payload: any): T[] => {
-  if (Array.isArray(payload)) return payload as T[];
-  if (!payload || typeof payload !== 'object') return [];
-  if (Array.isArray(payload.data)) return payload.data as T[];
-  for (const key of LIST_KEYS) {
-    if (Array.isArray(payload[key])) return payload[key] as T[];
-  }
-  if (payload.data && typeof payload.data === 'object') return asList<T>(payload.data);
-  return [];
+const describe = (value: unknown): string => {
+  if (Array.isArray(value)) return 'a list';
+  if (value === null || value === undefined) return String(value);
+  if (typeof value === 'object') return `an object with ${Object.keys(value).join(', ') || 'no fields'}`;
+  return `a ${typeof value}`;
 };
 
-/** Extract the single record from an axios response body. */
-export const asRecord = <T = any>(payload: any): T | null => {
-  if (!payload || typeof payload !== 'object') return null;
-  if ('success' in payload && 'data' in payload) return (payload.data ?? null) as T | null;
-  if ('data' in payload && payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)) {
-    return payload.data as T;
+/** The `data` of a successful response body (`response.data` in axios). */
+export const dataOf = <T = any>(body: unknown): T => {
+  if (!body || typeof body !== 'object' || (body as ApiSuccess<T>).success !== true || !('data' in body)) {
+    throw new Error(`Expected { success: true, data } from the server, got ${describe(body)}`);
   }
-  return payload as T;
+  return (body as ApiSuccess<T>).data;
+};
+
+/** The rows of a list response. A list endpoint puts its rows in `data` itself. */
+export const rowsOf = <T = any>(body: unknown): T[] => {
+  const data = dataOf<unknown>(body);
+  if (!Array.isArray(data)) {
+    throw new Error(`Expected a list in data, got ${describe(data)}. Read the field you need with dataOf.`);
+  }
+  return data as T[];
 };
 
 /** Parse a decimal string / number safely, returning 0 for blanks and NaN. */
@@ -121,21 +99,35 @@ export const formatDateShort = (value?: string | Date | null): string => {
 /** Today's date as YYYY-MM-DD. */
 export const todayISO = (): string => new Date().toISOString().split('T')[0];
 
-/** Pull a human-readable message out of an axios error. */
+/** The message of a failed request: the server's `error`, with its details when they are text. */
 export const apiErrorMessage = (error: any, fallback = 'Request failed'): string => {
-  const data = error?.response?.data;
-  if (data) {
-    if (typeof data === 'string') return data;
-    if (Array.isArray(data.errors) && data.errors.length) {
-      return data.errors.map((e: any) => e.msg || e.message || String(e)).join(', ');
+  const body: Partial<ApiFailure> | string | undefined = error?.response?.data;
+  if (typeof body === 'string' && body) return body;
+  if (body && typeof body === 'object' && typeof body.error === 'string') {
+    const { details } = body;
+    if (typeof details === 'string' && details) return `${body.error}: ${details}`;
+    // Field-by-field validation failures arrive as a list of { msg } or { message }.
+    if (Array.isArray(details) && details.length) {
+      return `${body.error}: ${details.map((d: any) => d?.msg || d?.message || String(d)).join(', ')}`;
     }
-    if (data.message) return data.details ? `${data.message}: ${data.details}` : data.message;
-    if (data.error) {
-      const err = typeof data.error === 'string' ? data.error : data.error.message;
-      return data.details ? `${err}: ${data.details}` : err;
-    }
+    return body.error;
   }
   return error?.message || fallback;
+};
+
+/** What a failed request says beyond its message (`details` in the body), when it says anything. */
+export const apiErrorDetails = <T = unknown>(error: unknown): T | undefined =>
+  (error as { response?: { data?: Partial<ApiFailure> } })?.response?.data?.details as T | undefined;
+
+/** The message of a failed download. Its body arrives as a Blob, because the request asked for one. */
+export const blobErrorMessage = async (error: unknown, fallback: string): Promise<string> => {
+  const body = (error as { response?: { data?: unknown } })?.response?.data;
+  if (!(body instanceof Blob)) return apiErrorMessage(error, fallback);
+  try {
+    return apiErrorMessage({ response: { data: JSON.parse(await body.text()) } }, fallback);
+  } catch {
+    return fallback;
+  }
 };
 
 /** Remove keys whose value is '', null or undefined (optional fields the API rejects when blank). */

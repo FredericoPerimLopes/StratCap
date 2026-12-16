@@ -22,7 +22,7 @@ import {
 import { investorAPI } from '../../services/api';
 import { Investor } from '../../store/slices/investorSlice';
 import { InvestorFormData } from '../../types/api';
-import { apiErrorMessage, asRecord, stripEmpty } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, stripEmpty } from '../../utils/apiData';
 
 interface InvestorFormProps {
   investor?: Investor;
@@ -98,7 +98,7 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
     investorAPI
       .getById(Number(routeId))
       .then((res) => {
-        const record = asRecord(res.data);
+        const record = dataOf(res.data);
         if (record) setFormData(toFormData(record));
       })
       .catch((err) => setErrors({ general: apiErrorMessage(err, 'Failed to load investor') }))
@@ -162,7 +162,7 @@ const InvestorForm: React.FC<InvestorFormProps> = ({ investor, onSubmit, onCance
       const res = isEdit && investorId
         ? await investorAPI.update(investorId, payload)
         : await investorAPI.create(payload);
-      const saved = asRecord<Investor>(res.data);
+      const saved = dataOf<Investor>(res.data);
       setSuccess(isEdit ? 'Investor updated.' : 'Investor created.');
       if (onSubmit && saved) {
         onSubmit(saved);

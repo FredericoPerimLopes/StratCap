@@ -30,7 +30,7 @@ import {
   Timeline as ProjectIcon,
 } from '@mui/icons-material';
 import { fundAPI, infrastructureAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney } from '../../utils/apiData';
 import { fundAssetClass, multiple, pct, prioritizeFunds } from '../../utils/strategy';
 import {
   FundSelector,
@@ -77,7 +77,7 @@ const InfrastructurePage: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const { sorted, defaultId } = prioritizeFunds(asList(res.data), isInfraFund);
+        const { sorted, defaultId } = prioritizeFunds(rowsOf(res.data), isInfraFund);
         setFunds(sorted);
         setFundId((curr) => curr ?? defaultId);
       })
@@ -93,9 +93,9 @@ const InfrastructurePage: React.FC = () => {
       infrastructureAPI.getAssets({ fundId }),
       infrastructureAPI.getFundSummary(fundId),
     ]);
-    if (assetsRes.status === 'fulfilled') setAssets(asList(assetsRes.value.data));
+    if (assetsRes.status === 'fulfilled') setAssets(rowsOf(assetsRes.value.data));
     else setError(apiErrorMessage(assetsRes.reason, 'Failed to load infrastructure assets'));
-    if (summaryRes.status === 'fulfilled') setSummary(asRecord(summaryRes.value.data));
+    if (summaryRes.status === 'fulfilled') setSummary(dataOf(summaryRes.value.data));
     else setSummary(null);
     setLoading(false);
   }, [fundId]);
@@ -129,7 +129,7 @@ const InfrastructurePage: React.FC = () => {
     setActionMsg(null);
     try {
       const res = await infrastructureAPI.recordCashFlow(cashFlowAsset.id, cfForm);
-      const data = asRecord<any>(res.data);
+      const data = dataOf<any>(res.data);
       setCashFlowAsset(null);
       setActionMsg(
         `Posted infrastructure distribution of ${formatMoney(data?.cashFlow?.amount || 0, currency)} (GL entry #${data?.journalEntryId ?? 'posted'}).`
@@ -149,7 +149,7 @@ const InfrastructurePage: React.FC = () => {
         discountRate: 0.08,
         terminalGrowthRate: 0.02,
       });
-      setProjection(asRecord(res.data));
+      setProjection(dataOf(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to run DCF projection'));
     }

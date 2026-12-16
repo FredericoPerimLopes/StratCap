@@ -5,6 +5,7 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { assertFundFamilyAccess, getAccessibleFundFamilyIds } from '../middleware/tenantScope';
 import { Op } from 'sequelize';
+import { pageInfo, sendOk } from '../utils/respond';
 
 export class FundFamilyController {
   async create(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
@@ -16,10 +17,7 @@ export class FundFamilyController {
         await (fundFamily as any).addUser(req.user.id);
       }
 
-      res.status(201).json({
-        success: true,
-        data: fundFamily,
-      });
+      sendOk(res, fundFamily, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -64,16 +62,7 @@ export class FundFamilyController {
         ],
       });
 
-      res.status(200).json({
-        success: true,
-        data: rows,
-        pagination: {
-          total: count,
-          page: Number(page),
-          limit: Number(limit),
-          pages: Math.ceil(count / Number(limit)),
-        },
-      });
+      sendOk(res, rows, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -104,10 +93,7 @@ export class FundFamilyController {
         throw new AppError('Fund family not found', 404);
       }
 
-      res.status(200).json({
-        success: true,
-        data: fundFamily,
-      });
+      sendOk(res, fundFamily);
     } catch (error) {
       next(error);
     }
@@ -125,10 +111,7 @@ export class FundFamilyController {
 
       await fundFamily.update(req.body);
 
-      res.status(200).json({
-        success: true,
-        data: fundFamily,
-      });
+      sendOk(res, fundFamily);
     } catch (error) {
       next(error);
     }
@@ -152,10 +135,7 @@ export class FundFamilyController {
 
       await fundFamily.destroy();
 
-      res.status(200).json({
-        success: true,
-        message: 'Fund family deleted successfully',
-      });
+      sendOk(res, null, { message: 'Fund family deleted successfully' });
     } catch (error) {
       next(error);
     }
@@ -179,10 +159,7 @@ export class FundFamilyController {
 
       await (fundFamily as any).addUser(userId);
 
-      res.status(200).json({
-        success: true,
-        message: 'User added to fund family successfully',
-      });
+      sendOk(res, null, { message: 'User added to fund family successfully' });
     } catch (error) {
       next(error);
     }
@@ -200,10 +177,7 @@ export class FundFamilyController {
 
       await (fundFamily as any).removeUser(userId);
 
-      res.status(200).json({
-        success: true,
-        message: 'User removed from fund family successfully',
-      });
+      sendOk(res, null, { message: 'User removed from fund family successfully' });
     } catch (error) {
       next(error);
     }
@@ -269,10 +243,7 @@ export class FundFamilyController {
         },
       };
 
-      res.status(200).json({
-        success: true,
-        data: summary,
-      });
+      sendOk(res, summary);
     } catch (error) {
       next(error);
     }

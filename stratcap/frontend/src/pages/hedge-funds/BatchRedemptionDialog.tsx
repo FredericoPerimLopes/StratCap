@@ -23,7 +23,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Delete as DeleteIcon } from '@mui/icons-material';
 import { RedemptionBatchPayload, RedemptionBatchResult, hedgeFundAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatMoney, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 import { pct } from '../../utils/strategy';
 
 interface NamedRecord {
@@ -106,7 +106,7 @@ const BatchRedemptionDialog: React.FC<Props> = ({ open, fundId, currency, shareC
     setError(null);
     try {
       const res = await hedgeFundAPI.processRedemptionBatch(fundId, payload);
-      onProcessed(asRecord<RedemptionBatchResult>(res.data) ?? {});
+      onProcessed(dataOf<RedemptionBatchResult>(res.data) ?? {});
     } catch (err) {
       setError(apiErrorMessage(err, 'Batch redemption was rejected'));
     } finally {

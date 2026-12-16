@@ -51,7 +51,7 @@ import {
   fundAPI,
   investorAPI,
 } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort } from '../../utils/apiData';
+import { apiErrorMessage, blobErrorMessage, formatDateShort, rowsOf } from '../../utils/apiData';
 
 const STATUS_COLOR: Record<string, 'default' | 'info' | 'success' | 'error' | 'warning'> = {
   pending: 'warning',
@@ -71,20 +71,6 @@ export const formatFileSize = (bytes: unknown): string => {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-/** Pull the server's error text out of a blob error response (downloads use responseType: 'blob'). */
-const blobErrorMessage = async (err: any, fallback: string): Promise<string> => {
-  const data = err?.response?.data;
-  if (data instanceof Blob) {
-    try {
-      const parsed = JSON.parse(await data.text());
-      return parsed.error || parsed.message || fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return apiErrorMessage(err, fallback);
-};
-
 const EMPTY_UPLOAD = {
   file: null as File | null,
   category: 'legal',
@@ -100,9 +86,9 @@ const useEntityOptions = () => {
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      fundAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
-      investorAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
-      commitmentAPI.getAll({ limit: 100 }).then((r) => asList(r.data)).catch(() => []),
+      fundAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)).catch(() => []),
+      investorAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)).catch(() => []),
+      commitmentAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)).catch(() => []),
     ]).then(([funds, investors, commitments]) => {
       if (cancelled) return;
       setOptions({
@@ -165,7 +151,7 @@ const DocumentsPage: React.FC = () => {
           ...(category ? { category } : {}),
           ...(entityType ? { entityType } : {}),
         });
-        const list = asList(res.data);
+        const list = rowsOf(res.data);
         setDocuments(list);
         setTotal(list.length);
       } else {
@@ -177,10 +163,9 @@ const DocumentsPage: React.FC = () => {
           ...(status ? { status } : {}),
           ...(search ? { textSearch: search } : {}),
         });
-        const body: any = res.data;
-        const list = asList(body?.data?.documents ?? body);
+        const list = rowsOf(res.data);
         setDocuments(list);
-        setTotal(Number(body?.data?.pagination?.total ?? body?.pagination?.total ?? list.length));
+        setTotal(res.data.pagination?.total ?? list.length);
       }
     } catch (err) {
       setDocuments([]);

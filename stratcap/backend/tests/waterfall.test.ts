@@ -303,6 +303,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(400);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Missing required fields: fundId, distributionAmount, distributionDate',
       });
     });
@@ -320,6 +321,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(404);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Fund with ID 999 not found',
       });
     });
@@ -335,6 +337,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(400);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Distribution amount must be greater than 0',
       });
     });
@@ -373,6 +376,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(404);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Waterfall calculation with ID 999 not found',
       });
     });
@@ -408,6 +412,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(400);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Missing required fields: fundId, scenarios (array)',
       });
     });
@@ -424,6 +429,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(400);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Each scenario must have distributionAmount and date',
       });
     });
@@ -463,6 +469,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(404);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Waterfall calculation with ID 999 not found',
       });
     });
@@ -482,6 +489,7 @@ describe('WaterfallController', () => {
 
       expect(mockStatus).toHaveBeenCalledWith(400);
       expect(mockJson).toHaveBeenCalledWith({
+        success: false,
         error: 'Only calculated waterfall calculations can be approved',
       });
     });

@@ -33,7 +33,7 @@ import {
 import { Edit as EditIcon, Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-material';
 import { useSnackbar } from 'notistack';
 import { configurationAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatDateShort } from '../../utils/apiData';
 
 type DataType = 'string' | 'number' | 'boolean' | 'json' | 'array';
 
@@ -68,29 +68,17 @@ const RISK_COLOR: Record<string, 'default' | 'info' | 'warning' | 'error'> = {
   critical: 'error',
 };
 
-/** Accept either a list of setting rows or a `{ key: value }` map, whichever the API returns. */
-export const normaliseSettings = (payload: any): SystemSetting[] => {
-  const list = asList<any>(payload?.data?.settings ?? payload?.settings ?? payload?.data?.configurations ?? payload);
-  if (list.length > 0) {
-    return list
-      .map((row) => ({
-        ...row,
-        key: row.key ?? row.configKey,
-        value: row.value ?? row.configValue,
-        category: row.category || 'general',
-        dataType: (row.dataType || 'string') as DataType,
-      }))
-      .filter((row) => row.key);
-  }
-  const map = payload?.data && typeof payload.data === 'object' && !Array.isArray(payload.data) ? payload.data : null;
-  if (!map) return [];
-  return Object.entries(map).map(([key, value]) => ({
-    key,
-    value,
-    category: 'general',
-    dataType: (typeof value === 'number' ? 'number' : typeof value === 'boolean' ? 'boolean' : typeof value === 'object' ? 'json' : 'string') as DataType,
-  }));
-};
+/** Setting rows as the table shows them. */
+export const normaliseSettings = (rows: any[]): SystemSetting[] =>
+  rows
+    .map((row) => ({
+      ...row,
+      key: row.key ?? row.configKey,
+      value: row.value ?? row.configValue,
+      category: row.category || 'general',
+      dataType: (row.dataType || 'string') as DataType,
+    }))
+    .filter((row) => row.key);
 
 const displayValue = (s: SystemSetting): string => {
   if (s.value === null || s.value === undefined) return '—';
@@ -149,7 +137,7 @@ const SettingsTab: React.FC = () => {
     setError(null);
     try {
       const res = await configurationAPI.getSystem();
-      setSettings(normaliseSettings(res.data));
+      setSettings(normaliseSettings(rowsOf(res.data)));
     } catch (err) {
       setSettings([]);
       setError(apiErrorMessage(err, 'Failed to load system settings'));
@@ -398,11 +386,9 @@ const AuditLogsTab: React.FC = () => {
         ...(action ? { action } : {}),
         ...(riskLevel ? { riskLevel } : {}),
       });
-      const body: any = res.data;
-      const list = asList(body?.data?.logs ?? body?.logs ?? body);
-      const pagination = body?.pagination ?? body?.data?.pagination;
+      const list = rowsOf(res.data);
       setLogs(list);
-      setTotal(Number(pagination?.total ?? list.length));
+      setTotal(list.length);
     } catch (err) {
       setLogs([]);
       setTotal(0);

@@ -17,7 +17,7 @@ import {
 } from '@mui/material';
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { fundAPI, reportAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 
 const ReportPreview: React.FC = () => {
   const navigate = useNavigate();
@@ -40,8 +40,8 @@ const ReportPreview: React.FC = () => {
       fundAPI.getById(Number(fundId)).catch(() => null),
     ])
       .then(([reportRes, fundRes]) => {
-        setReport(asRecord(reportRes.data));
-        const fund: any = fundRes ? asRecord(fundRes.data) : null;
+        setReport(dataOf(reportRes.data));
+        const fund: any = fundRes ? dataOf(fundRes.data) : null;
         if (fund?.currency) setCurrency(fund.currency);
       })
       .catch((err) => setError(apiErrorMessage(err, 'Failed to generate report')))

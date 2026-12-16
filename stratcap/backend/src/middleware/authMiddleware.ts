@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import User from '../models/User';
+import { sendError } from '../utils/respond';
 
 // Define an interface that extends the Express Request
 interface AuthenticatedRequest extends Request {
@@ -23,12 +24,12 @@ export const authenticate = (req: AuthenticatedRequest, _res: Response, next: Ne
 export const authorize = (roles: string[]) => {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
     if (!req.user) {
-      res.status(401).json({ success: false, message: 'Unauthorized' });
+      sendError(res, 401, 'Unauthorized');
       return;
     }
 
     if (!roles.includes(req.user.role)) {
-      res.status(403).json({ success: false, message: 'Forbidden' });
+      sendError(res, 403, 'Forbidden');
       return;
     }
 

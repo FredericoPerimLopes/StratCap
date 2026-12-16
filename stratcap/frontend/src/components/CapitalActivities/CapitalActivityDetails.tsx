@@ -26,7 +26,7 @@ import {
 } from '@mui/icons-material';
 import { capitalActivityAPI, reportAPI } from '../../services/api';
 import { approvalPendingMessage } from '../../services/governanceApi';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 import { RootState } from '../../store/store';
 import {
   DELIVERY_STATE_COLOR,
@@ -85,7 +85,7 @@ const CapitalActivityDetails: React.FC = () => {
     if (!activityId) return;
     try {
       const res = await reportAPI.getDispatchHistory({ entityType: 'capital_activity', entityId: activityId, limit: 200 });
-      setNotices(asList(res.data));
+      setNotices(rowsOf(res.data));
     } catch {
       setNotices([]);
     }
@@ -121,11 +121,9 @@ const CapitalActivityDetails: React.FC = () => {
     setError(null);
     try {
       const res = await capitalActivityAPI.getById(activityId);
-      // The endpoint answers { activity, allocations }; tolerate a { data } wrapper too.
-      const body: any = res.data;
-      const payload = body?.activity ? body : asRecord<any>(body) || {};
-      setActivity(payload.activity || payload);
-      setAllocations(Array.isArray(payload.allocations) ? payload.allocations : []);
+      const detail = dataOf<{ activity: any; allocations: any[] }>(res.data);
+      setActivity(detail.activity);
+      setAllocations(detail.allocations);
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load capital activity'));
     } finally {
@@ -158,7 +156,7 @@ const CapitalActivityDetails: React.FC = () => {
     setActionMessage(null);
     try {
       const res = await capitalActivityAPI.dispatchNotices(activityId);
-      const data = asRecord<any>(res.data);
+      const data = dataOf<any>(res.data);
       const already = data?.alreadyQueued ? `, ${data.alreadyQueued} already queued or sent` : '';
       setActionMessage(
         `Queued ${data?.queued ?? data?.dispatched ?? 0} PDF notice(s) for delivery${already} (${data?.skipped ?? 0} skipped, ${data?.failed ?? 0} failed). Emails are sent in the background.`

@@ -7,6 +7,7 @@ import { publicRoute } from '../middleware/routePolicy';
 import { registerHealthCheck, runHealthChecks } from '../utils/health';
 import { metricsRegistry } from '../utils/metrics';
 import { getRedis, isRedisConfigured } from '../utils/redis';
+import { sendError, sendOk } from '../utils/respond';
 
 /**
  * Operational endpoints, mounted at the root (not under /api, and not proxied by nginx):
@@ -56,21 +57,14 @@ for (const [stat, help] of [
 }
 
 router.get('/health', publicRoute('liveness probe'), (_req, res) => {
-  res.status(200).json({
-    success: true,
-    message: 'Server is running',
-    timestamp: new Date().toISOString(),
-  });
+  sendOk(res, { timestamp: new Date().toISOString() }, { message: 'Server is running' });
 });
 
 router.get('/ready', publicRoute('readiness probe'), async (_req, res) => {
   const report = await runHealthChecks();
-  res.status(report.ok ? 200 : 503).json({
-    success: report.ok,
-    status: report.ok ? 'ready' : 'not_ready',
-    checks: report.checks,
-    timestamp: new Date().toISOString(),
-  });
+  const body = { status: report.ok ? 'ready' : 'not_ready', checks: report.checks, timestamp: new Date().toISOString() };
+  if (report.ok) sendOk(res, body);
+  else sendError(res, 503, 'Not ready', body);
 });
 
 const isPrivateAddress = (raw: string | undefined): boolean => {
@@ -108,7 +102,7 @@ export const metricsAccessAllowed = (req: Request): boolean => {
 
 router.get('/metrics', publicRoute('no session; metricsAccessAllowed checks METRICS_TOKEN or a private address'), async (req: Request, res: Response) => {
   if (!metricsAccessAllowed(req)) {
-    res.status(process.env.METRICS_TOKEN ? 401 : 403).json({ success: false, error: 'Forbidden' });
+    sendError(res, process.env.METRICS_TOKEN ? 401 : 403, 'Forbidden');
     return;
   }
   res.set('Content-Type', metricsRegistry.contentType);

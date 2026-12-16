@@ -423,7 +423,7 @@ describe('P6 FX and automated postings go through the journal entry posting poli
     let res = makeRes();
     await fxController.postRevaluation(req, res, jest.fn());
     expect(res.status).toHaveBeenCalledWith(202);
-    expect(res.json.mock.calls[0][0]).toMatchObject({ approvalRequired: true, approvalRequestId: 31 });
+    expect(res.json.mock.calls[0][0].data).toMatchObject({ approvalRequired: true, approvalRequestId: 31 });
     expect((create.mock.calls[0] as any[])[0]).toMatchObject({ actionType: 'fx_revaluation_post', amount: '1250.00', payload: { fundId: 1, periodEndDate: '2026-11-30', netGainLoss: '-1250.00', autoReverse: false } });
     expect(post).not.toHaveBeenCalled();
 

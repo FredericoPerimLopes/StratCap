@@ -9,6 +9,7 @@ import { CreditFacilityFeeService } from '../services/CreditFacilityFeeService';
 import sequelize from '../db/database';
 import { CreditFacility } from '../models/CreditFacility';
 import { AppError } from '../middleware/errorHandler';
+import { sendError, sendOk } from '../utils/respond';
 
 /** HTTP status for a caught error: an AppError keeps its own, anything else gets the fallback. */
 const statusFor = (error: unknown, fallback: number): number =>
@@ -47,7 +48,7 @@ export class CreditFacilityController {
       if (req.query.fundId !== undefined && req.query.fundId !== '') {
         const fundId = parseFundId(req.query.fundId);
         if (fundId === null) {
-          res.status(400).json({ success: false, message: 'Invalid fundId' });
+          sendError(res, 400, 'Invalid fundId');
           return;
         }
         where.fundId = fundId;
@@ -61,15 +62,9 @@ export class CreditFacilityController {
         order: [['createdAt', 'DESC']],
       });
 
-      res.json({
-        success: true,
-        data: facilities,
-      });
+      sendOk(res, facilities);
     } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -83,7 +78,7 @@ export class CreditFacilityController {
       const parsedFundId = parseFundId(req.body.fundId);
       if (parsedFundId === null) {
         await transaction.rollback();
-        res.status(400).json({ success: false, message: 'A valid integer fundId is required' });
+        sendError(res, 400, 'A valid integer fundId is required');
         return;
       }
 
@@ -113,18 +108,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: facility,
-        message: 'Credit facility created successfully',
-      });
+      sendOk(res, facility, { status: 201, message: 'Credit facility created successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -142,18 +130,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: facility,
-        message: 'Credit facility updated successfully',
-      });
+      sendOk(res, facility, { message: 'Credit facility updated successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -165,15 +146,9 @@ export class CreditFacilityController {
       const facilityId = req.params.id;
       const facility = await this.creditFacilityService.getFacilityById(facilityId);
       
-      res.json({
-        success: true,
-        data: facility,
-      });
+      sendOk(res, facility);
     } catch (error) {
-      res.status(404).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 404, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -184,20 +159,14 @@ export class CreditFacilityController {
     try {
       const fundId = parseFundId(req.params.fundId);
       if (fundId === null) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
       const facilities = await this.creditFacilityService.getFacilitiesByFund(fundId as any);
       
-      res.json({
-        success: true,
-        data: facilities,
-      });
+      sendOk(res, facilities);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -209,15 +178,9 @@ export class CreditFacilityController {
       const facilityId = req.params.id;
       const utilization = await this.creditFacilityService.getFacilityUtilization(facilityId);
       
-      res.json({
-        success: true,
-        data: utilization,
-      });
+      sendOk(res, utilization);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -228,20 +191,14 @@ export class CreditFacilityController {
     try {
       const fundId = parseFundId(req.params.fundId);
       if (fundId === null) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
       const metrics = await this.creditFacilityService.getCreditMetrics(fundId as any);
       
-      res.json({
-        success: true,
-        data: metrics,
-      });
+      sendOk(res, metrics);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -264,18 +221,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: facility,
-        message: 'Credit facility terminated successfully',
-      });
+      sendOk(res, facility, { message: 'Credit facility terminated successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -305,18 +255,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: drawdown,
-        message: 'Drawdown request submitted successfully',
-      });
+      sendOk(res, drawdown, { status: 201, message: 'Drawdown request submitted successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -340,18 +283,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: drawdown,
-        message: 'Drawdown approved successfully',
-      });
+      sendOk(res, drawdown, { message: 'Drawdown approved successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -375,18 +311,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: drawdown,
-        message: 'Drawdown funded successfully',
-      });
+      sendOk(res, drawdown, { message: 'Drawdown funded successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -401,15 +330,9 @@ export class CreditFacilityController {
 
       const drawdowns = await this.drawdownService.getDrawdownsByFacility(facilityId, status, limit);
       
-      res.json({
-        success: true,
-        data: drawdowns,
-      });
+      sendOk(res, drawdowns);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -440,18 +363,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: paydown,
-        message: 'Paydown initiated successfully',
-      });
+      sendOk(res, paydown, { status: 201, message: 'Paydown initiated successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(statusFor(error, 400)).json({
-        success: false,
-        message,
-      });
+      sendError(res, statusFor(error, 400), message);
     }
   };
 
@@ -475,18 +391,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: paydown,
-        message: 'Paydown processed successfully',
-      });
+      sendOk(res, paydown, { message: 'Paydown processed successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(statusFor(error, 400)).json({
-        success: false,
-        message,
-      });
+      sendError(res, statusFor(error, 400), message);
     }
   };
 
@@ -503,17 +412,10 @@ export class CreditFacilityController {
 
       await transaction.commit();
 
-      res.json({
-        success: true,
-        data: paydown,
-        message: 'Paydown approved successfully',
-      });
+      sendOk(res, paydown, { message: 'Paydown approved successfully' });
     } catch (error) {
       await transaction.rollback();
-      res.status(statusFor(error, 400)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, statusFor(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -528,15 +430,9 @@ export class CreditFacilityController {
 
       const paydowns = await this.paydownService.getPaydownsByFacility(facilityId, status, limit);
       
-      res.json({
-        success: true,
-        data: paydowns,
-      });
+      sendOk(res, paydowns);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -566,18 +462,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.status(201).json({
-        success: true,
-        data: borrowingBase,
-        message: 'Borrowing base calculation created successfully',
-      });
+      sendOk(res, borrowingBase, { status: 201, message: 'Borrowing base calculation created successfully' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -597,18 +486,11 @@ export class CreditFacilityController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: borrowingBase,
-        message: 'Borrowing base submitted for approval',
-      });
+      sendOk(res, borrowingBase, { message: 'Borrowing base submitted for approval' });
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -620,15 +502,9 @@ export class CreditFacilityController {
       const borrowingBaseId = req.params.id;
       const summary = await this.borrowingBaseService.getBorrowingBaseSummary(borrowingBaseId);
       
-      res.json({
-        success: true,
-        data: summary,
-      });
+      sendOk(res, summary);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -645,15 +521,9 @@ export class CreditFacilityController {
 
       const feeCalculation = await this.feeService.calculatePeriodFees(facilityId, periodStart, periodEnd);
       
-      res.json({
-        success: true,
-        data: feeCalculation,
-      });
+      sendOk(res, feeCalculation);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -667,15 +537,9 @@ export class CreditFacilityController {
 
       const accruals = await this.feeService.calculateDailyAccruals(facilityId, accrualDate);
       
-      res.json({
-        success: true,
-        data: accruals,
-      });
+      sendOk(res, accruals);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -690,15 +554,9 @@ export class CreditFacilityController {
 
       const schedule = await this.feeService.generateFeeSchedule(facilityId, scheduleType, periodsAhead);
       
-      res.json({
-        success: true,
-        data: schedule,
-      });
+      sendOk(res, schedule);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -713,15 +571,9 @@ export class CreditFacilityController {
 
       const rates = await this.feeService.calculateEffectiveRate(facilityId, periodStart, periodEnd);
       
-      res.json({
-        success: true,
-        data: rates,
-      });
+      sendOk(res, rates);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -733,22 +585,16 @@ export class CreditFacilityController {
       const hasFundId = req.query.fundId !== undefined && req.query.fundId !== '';
       const fundId = parseFundId(req.query.fundId);
       if (hasFundId && fundId === null) {
-        res.status(400).json({ success: false, message: 'Invalid fundId' });
+        sendError(res, 400, 'Invalid fundId');
         return;
       }
       const attention = await this.creditFacilityService.getFacilitiesRequiringAttention(
         fundId === null ? undefined : (fundId as any)
       );
       
-      res.json({
-        success: true,
-        data: attention,
-      });
+      sendOk(res, attention);
     } catch (error) {
-      res.status(400).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'An error occurred',
-      });
+      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
     }
   };
 }

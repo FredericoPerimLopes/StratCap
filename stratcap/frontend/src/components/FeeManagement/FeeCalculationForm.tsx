@@ -11,7 +11,7 @@ import {
   InformationCircleIcon
 } from '@heroicons/react/24/outline';
 import { feeAPI, fundAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatMoney, toNumber } from '../../utils/apiData';
 
 /** Inclusive number of days in a period, used to prorate an annual fee rate. */
 const periodDays = (start: string, end: string): number => {
@@ -90,7 +90,7 @@ const FeeCalculationForm: React.FC = () => {
     const load = async () => {
       try {
         const res = await fundAPI.getAll({ limit: 100 });
-        const fundList: Fund[] = asList(res.data).map((f: any) => ({
+        const fundList: Fund[] = rowsOf(res.data).map((f: any) => ({
           id: String(f.id),
           name: f.name,
           currency: f.currency || 'USD',
@@ -102,7 +102,7 @@ const FeeCalculationForm: React.FC = () => {
         // Editing: there is no single-calculation endpoint, so find it among each fund's calculations.
         if (isEdit && id) {
           for (const fund of fundList) {
-            const calcs = asList(await feeAPI.getFeeCalculations(Number(fund.id)).then(r => r.data).catch(() => []));
+            const calcs = await feeAPI.getFeeCalculations(Number(fund.id)).then((r) => rowsOf(r.data)).catch(() => []);
             const calc: any = calcs.find((c: any) => String(c.id) === String(id));
             if (calc) {
               setFormData({

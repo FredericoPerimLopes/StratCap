@@ -12,8 +12,22 @@
     "@typescript-eslint/no-explicit-any": "warn",
     "@typescript-eslint/explicit-function-return-type": "off",
     "@typescript-eslint/no-unused-vars": ["error", { "argsIgnorePattern": "^_" }],
-    "no-console": ["warn", { "allow": ["warn", "error"] }]
+    "no-console": ["warn", { "allow": ["warn", "error"] }],
+    "no-restricted-syntax": [
+      "error",
+      {
+        "selector": "CallExpression[callee.property.name='json'][arguments.length>0]:not([callee.object.name='express'])",
+        "message": "Answer with sendOk or sendError from utils/respond, so that every response has the same shape."
+      },
+      {
+        "selector": "CallExpression[callee.property.name='send'][arguments.0.type='ObjectExpression']:matches([callee.object.name='res'], [callee.object.callee.property.name='status'])",
+        "message": "Answer with sendOk or sendError from utils/respond, so that every response has the same shape."
+      }
+    ]
   },
+  "overrides": [
+    { "files": ["src/utils/respond.ts"], "rules": { "no-restricted-syntax": "off" } }
+  ],
   "env": {
     "node": true,
     "es2022": true,

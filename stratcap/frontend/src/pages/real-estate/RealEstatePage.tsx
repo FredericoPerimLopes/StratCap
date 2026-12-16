@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, AlertTitle, Box, Button, Card, IconButton, Tab, Tabs, Tooltip, Typography } from '@mui/material';
 import { Payments as DistributionIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import { RealEstateDistributionResult, fundAPI, realEstateAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney } from '../../utils/apiData';
 import { fundAssetClass, multiple, pct, pick, prioritizeFunds } from '../../utils/strategy';
 import {
   FundSelector,
@@ -35,7 +35,7 @@ const RealEstatePage: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const { sorted, defaultId } = prioritizeFunds(asList(res.data), isRealEstate);
+        const { sorted, defaultId } = prioritizeFunds(rowsOf(res.data), isRealEstate);
         setFunds(sorted);
         setFundId((current) => current ?? defaultId);
       })
@@ -52,12 +52,12 @@ const RealEstatePage: React.FC = () => {
       realEstateAPI.getProperties(fundId),
       realEstateAPI.getFundSummary(fundId),
     ]);
-    if (propsRes.status === 'fulfilled') setProperties(asList(propsRes.value.data));
+    if (propsRes.status === 'fulfilled') setProperties(rowsOf(propsRes.value.data));
     else {
       setProperties([]);
       setError(apiErrorMessage(propsRes.reason, 'Failed to load properties'));
     }
-    if (summaryRes.status === 'fulfilled') setSummary(asRecord(summaryRes.value.data));
+    if (summaryRes.status === 'fulfilled') setSummary(dataOf(summaryRes.value.data));
     else {
       setSummary(null);
       setSummaryError(apiErrorMessage(summaryRes.reason, 'Failed to load the portfolio summary'));

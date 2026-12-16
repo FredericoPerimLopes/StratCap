@@ -15,7 +15,7 @@ import {
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import api, { creditFacilityAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatMoney, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatMoney, todayISO, toNumber } from '../../utils/apiData';
 
 type PaydownType = 'scheduled' | 'voluntary' | 'mandatory' | 'prepayment';
 type PaymentMethod = 'wire' | 'ach' | 'check' | 'internal_transfer';
@@ -49,7 +49,7 @@ const PaydownForm: React.FC = () => {
     }
     creditFacilityAPI
       .getById(targetId)
-      .then((res) => setFacility(asRecord(res.data)))
+      .then((res) => setFacility(dataOf(res.data)))
       .catch((err) => setLoadError(apiErrorMessage(err, 'Failed to load credit facility')));
   }, [targetId]);
 

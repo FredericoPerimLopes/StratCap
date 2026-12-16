@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Card, IconButton, MenuItem, Tab, Tabs, TextField, Tooltip, Typography } from '@mui/material';
 import { Refresh as RefreshIcon } from '@mui/icons-material';
 import { fundAPI, hedgeFundAPI, investorAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney, toNumber } from '../../utils/apiData';
 import { fundAssetClass, fundLiquidity, pct, prioritizeFunds } from '../../utils/strategy';
 import { FundSelector, KpiCard, StrategyChips } from '../../components/MultiStrategy/StrategyWidgets';
 import ShareClassesTab from './ShareClassesTab';
@@ -40,7 +40,7 @@ const HedgeFundPage: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const list = asList(res.data);
+        const list = rowsOf(res.data);
         const { sorted } = prioritizeFunds(list, isHedgeLike);
         const primaryDefault = sorted.find(isPrimaryHedge) ?? sorted.find(isHedgeLike) ?? sorted[0];
         setFunds(sorted);
@@ -50,7 +50,7 @@ const HedgeFundPage: React.FC = () => {
       .finally(() => setFundsLoading(false));
     investorAPI
       .getAll({ limit: 100 })
-      .then((res) => setInvestors(asList(res.data)))
+      .then((res) => setInvestors(rowsOf(res.data)))
       .catch(() => setInvestors([]));
   }, []);
 
@@ -69,17 +69,17 @@ const HedgeFundPage: React.FC = () => {
       hedgeFundAPI.getAnalytics(fundId, classId),
     ]);
     const problems: string[] = [];
-    if (classesRes.status === 'fulfilled') setShareClasses(asList(classesRes.value.data));
+    if (classesRes.status === 'fulfilled') setShareClasses(rowsOf(classesRes.value.data));
     else {
       setShareClasses([]);
       problems.push(apiErrorMessage(classesRes.reason, 'Failed to load share classes'));
     }
-    if (navRes.status === 'fulfilled') setValuations(asList(navRes.value.data));
+    if (navRes.status === 'fulfilled') setValuations(rowsOf(navRes.value.data));
     else {
       setValuations([]);
       problems.push(apiErrorMessage(navRes.reason, 'Failed to load NAV valuations'));
     }
-    if (analyticsRes.status === 'fulfilled') setAnalytics(asRecord(analyticsRes.value.data));
+    if (analyticsRes.status === 'fulfilled') setAnalytics(dataOf(analyticsRes.value.data));
     else {
       setAnalytics(null);
       problems.push(apiErrorMessage(analyticsRes.reason, 'Failed to load analytics'));

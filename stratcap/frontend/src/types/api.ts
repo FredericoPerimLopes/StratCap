@@ -1,16 +1,9 @@
 // Comprehensive type definitions aligned with backend schemas
 
-export interface APIResponse<T = any> {
-  success: boolean;
-  data: T;
-  message?: string;
-  pagination?: {
-    total: number;
-    page: number;
-    limit: number;
-    pages: number;
-  };
-}
+import type { ApiFailure, ApiSuccess, Pagination } from '../../../backend/src/types/apiEnvelope';
+
+export type { ApiFailure, ApiSuccess, Pagination };
+export type APIResponse<T = any> = ApiSuccess<T>;
 
 // Fund interfaces
 export interface Fund {

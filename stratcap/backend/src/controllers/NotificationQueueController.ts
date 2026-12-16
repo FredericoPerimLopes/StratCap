@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { AppError } from '../middleware/errorHandler';
 import { NotificationQueueStatus } from '../models/NotificationQueue';
 import { cancelItem, listQueue, queueStats, retryItem, serializeQueueItem } from '../services/notifications/outbox';
+import { pageInfo, sendOk } from '../utils/respond';
 
 const userId = (req: Request): number => Number((req as any).user?.id);
 
@@ -15,7 +16,9 @@ class NotificationQueueController {
         page: req.query.page !== undefined ? Number(req.query.page) : 1,
         pageSize: req.query.pageSize !== undefined ? Number(req.query.pageSize) : 25,
       });
-      res.json({ success: true, data: result });
+      sendOk(res, result.items, {
+        pagination: pageInfo(result.pagination.page, result.pagination.pageSize, result.pagination.total),
+      });
     } catch (error) {
       next(error);
     }
@@ -23,7 +26,7 @@ class NotificationQueueController {
 
   stats = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      res.json({ success: true, data: await queueStats() });
+      sendOk(res, await queueStats());
     } catch (error) {
       next(error);
     }
@@ -35,7 +38,7 @@ class NotificationQueueController {
       if (!row) {
         throw new AppError('Only failed or dead-lettered notifications can be retried', 409);
       }
-      res.json({ success: true, data: serializeQueueItem(row), message: 'Notification re-queued' });
+      sendOk(res, serializeQueueItem(row), { message: 'Notification re-queued' });
     } catch (error) {
       next(error);
     }
@@ -47,7 +50,7 @@ class NotificationQueueController {
       if (!row) {
         throw new AppError('Only pending or retrying notifications can be cancelled', 409);
       }
-      res.json({ success: true, data: serializeQueueItem(row), message: 'Notification cancelled' });
+      sendOk(res, serializeQueueItem(row), { message: 'Notification cancelled' });
     } catch (error) {
       next(error);
     }

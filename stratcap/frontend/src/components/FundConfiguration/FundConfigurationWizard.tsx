@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { fundAPI, fundFamilyAPI } from '../../services/api';
-import { SUPPORTED_CURRENCIES, apiErrorMessage, asList, asRecord, toNumber } from '../../utils/apiData';
+import { SUPPORTED_CURRENCIES, apiErrorMessage, rowsOf, dataOf, toNumber } from '../../utils/apiData';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -205,7 +205,7 @@ const FundConfigurationWizard: React.FC = () => {
     fundFamilyAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const families = asList(res.data);
+        const families = rowsOf(res.data);
         setFundFamilies(families);
         if (families.length === 1) {
           setFormData((prev) =>
@@ -227,7 +227,7 @@ const FundConfigurationWizard: React.FC = () => {
     setLoading(true);
     try {
       const response = await fundAPI.getById(Number(id));
-      const fund: any = asRecord(response.data) || {};
+      const fund: any = dataOf(response.data) || {};
       const settings = fund.settings && typeof fund.settings === 'object' ? fund.settings : {};
       const configuration = settings.configuration || {};
       setExistingSettings(settings);

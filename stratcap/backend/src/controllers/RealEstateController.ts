@@ -6,6 +6,7 @@ import Fund from '../models/Fund';
 import PropertyDebt from '../models/PropertyDebt';
 import RealEstateProperty from '../models/RealEstateProperty';
 import realEstateService from '../services/RealEstateService';
+import { sendOk } from '../utils/respond';
 
 const parseId = (value: unknown, field: string): number => {
   const n = Number(value);
@@ -45,7 +46,7 @@ export class RealEstateController {
         }
       }
       const properties = await realEstateService.listProperties(fundId, { fundIds });
-      res.status(200).json({ success: true, data: properties, count: properties.length });
+      sendOk(res, properties);
     } catch (error) {
       next(error);
     }
@@ -57,7 +58,7 @@ export class RealEstateController {
       const id = parseId(req.params.id, 'id');
       await assertPropertyAccess(req, id);
       const property = await realEstateService.getPropertyById(id);
-      res.status(200).json({ success: true, data: property });
+      sendOk(res, property);
     } catch (error) {
       next(error);
     }
@@ -69,7 +70,7 @@ export class RealEstateController {
       const fundId = parseId(req.body?.fundId, 'fundId');
       await assertFundAccess(req, fundId);
       const property = await realEstateService.createProperty(req.body);
-      res.status(201).json({ success: true, data: property });
+      sendOk(res, property, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -81,7 +82,7 @@ export class RealEstateController {
       const id = parseId(req.params.id, 'id');
       await assertPropertyAccess(req, id);
       const property = await realEstateService.updateProperty(id, req.body ?? {});
-      res.status(200).json({ success: true, data: property });
+      sendOk(res, property);
     } catch (error) {
       next(error);
     }
@@ -93,7 +94,7 @@ export class RealEstateController {
       const id = parseId(req.params.id, 'id');
       await assertPropertyAccess(req, id);
       const result = await realEstateService.deleteProperty(id);
-      res.status(200).json({ success: true, data: result, message: 'Property deleted successfully' });
+      sendOk(res, result, { message: 'Property deleted successfully' });
     } catch (error) {
       next(error);
     }
@@ -105,7 +106,7 @@ export class RealEstateController {
       const id = parseId(req.params.id, 'id');
       await assertPropertyAccess(req, id);
       const debts = await realEstateService.listDebtByProperty(id);
-      res.status(200).json({ success: true, data: debts, count: debts.length });
+      sendOk(res, debts);
     } catch (error) {
       next(error);
     }
@@ -117,7 +118,7 @@ export class RealEstateController {
       const id = parseId(req.params.id, 'id');
       await assertPropertyAccess(req, id);
       const result = await realEstateService.createPropertyDebt(id, req.body ?? {});
-      res.status(201).json({ success: true, data: result });
+      sendOk(res, result, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -131,7 +132,7 @@ export class RealEstateController {
       if (!debt) throw new AppError('Debt not found', 404);
       await assertFundAccess(req, debt.fundId);
       const result = await realEstateService.drawConstructionDebt(debtId, req.body ?? {}, { userId: req.user?.id });
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -147,7 +148,7 @@ export class RealEstateController {
         ...body,
         createdBy: body.createdBy ?? req.user?.id,
       });
-      res.status(201).json({ success: true, data: result });
+      sendOk(res, result, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -159,7 +160,7 @@ export class RealEstateController {
       const fundId = parseId(req.params.fundId, 'fundId');
       await assertFundAccess(req, fundId);
       const summary = await realEstateService.getFundRealEstateSummary(fundId);
-      res.status(200).json({ success: true, data: summary });
+      sendOk(res, summary);
     } catch (error) {
       next(error);
     }
@@ -176,7 +177,7 @@ export class RealEstateController {
         await assertFundAccess(req, parseId(body.fundId, 'fundId'));
       }
       const result = await realEstateService.calculateRealEstateFee(body);
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -190,7 +191,7 @@ export class RealEstateController {
         await assertFundAccess(req, parseId(body.fundId, 'fundId'));
       }
       const result = await realEstateService.calculatePromoteWaterfall(body);
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }

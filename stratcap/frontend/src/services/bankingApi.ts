@@ -208,7 +208,7 @@ export const bankingAPI = {
   previewBatch: (body: BatchRequest) => data<BatchPreview>(api.post('/banking/payment-batches/preview', body)),
   createBatch: (body: BatchRequest) => data<PaymentBatchView>(api.post('/banking/payment-batches', body)),
   submitBatch: (id: number) =>
-    api.post<{ approvalRequired?: boolean; approvalRequestId?: number; data: PaymentBatchView }>(`/banking/payment-batches/${id}/submit`).then((r) => r.data),
+    data<PaymentBatchView & { approvalRequired?: boolean }>(api.post(`/banking/payment-batches/${id}/submit`)),
   markSent: (id: number) => data<PaymentBatchView>(api.post(`/banking/payment-batches/${id}/mark-sent`)),
   cancelBatch: (id: number, reason: string) => data<PaymentBatchView>(api.post(`/banking/payment-batches/${id}/cancel`, { reason })),
   fileUrl: (id: number) =>

@@ -10,7 +10,7 @@ import {
   ShieldExclamationIcon,
 } from '@heroicons/react/24/outline';
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip, Legend } from 'recharts';
-import { apiErrorMessage, asList, asRecord, formatMoney, formatRate, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney, formatRate, toNumber, todayISO } from '../../utils/apiData';
 
 interface WaterfallResult {
   calculation: any;
@@ -127,11 +127,11 @@ const WaterfallCalculation: React.FC = () => {
           fundAPI.getAll({ limit: 100 }),
           investorAPI.getAll({ limit: 100 }).catch(() => null),
         ]);
-        const fundList = asList(fundsRes.data);
+        const fundList = rowsOf(fundsRes.data);
         setFunds(fundList);
         if (fundList.length > 0) setSelectedFundId(String(fundList[0].id));
         const names: Record<number, string> = {};
-        (investorsRes ? asList(investorsRes.data) : []).forEach((i: any) => {
+        (investorsRes ? rowsOf(investorsRes.data) : []).forEach((i: any) => {
           names[Number(i.id)] = i.name;
         });
         setInvestorNames(names);
@@ -148,7 +148,7 @@ const WaterfallCalculation: React.FC = () => {
     if (!fundId) return;
     try {
       const res = await waterfallAPI.getFundWaterfallCalculations(Number(fundId), { limit: 5 });
-      setRecent(asList(res.data));
+      setRecent(rowsOf(res.data));
     } catch {
       setRecent([]);
     }
@@ -198,7 +198,7 @@ const WaterfallCalculation: React.FC = () => {
         waterfallType: structure,
         preferredReturnCompounding: compounding,
       });
-      const data = asRecord<WaterfallResult>(res.data);
+      const data = dataOf<WaterfallResult>(res.data);
       if (!data || !data.summary) {
         throw new Error('The API returned no waterfall result.');
       }
@@ -222,7 +222,7 @@ const WaterfallCalculation: React.FC = () => {
         asOfDate,
         waterfallType: structure,
       });
-      setClawback(asRecord(res.data));
+      setClawback(dataOf(res.data));
     } catch (err) {
       setClawback(null);
       setClawbackError(apiErrorMessage(err, 'Clawback calculation failed'));

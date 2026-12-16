@@ -5,6 +5,7 @@ import User from '../models/User';
 import { appendAuditEntry, verifyAuditChain } from '../services/governance';
 import { AuditFilters, buildAuditWhere, streamAuditExport } from '../services/governance/auditQuery';
 import logger from '../utils/logger';
+import { sendError, sendOk } from '../utils/respond';
 
 const parseDate = (value: unknown, endOfDay = false): Date | undefined => {
   if (!value) return undefined;
@@ -47,21 +48,17 @@ class AuditController {
         offset: (page - 1) * limit,
         include: [{ model: User, as: 'user', attributes: ['id', 'email', 'firstName', 'lastName'] }],
       });
-      res.json({
-        success: true,
-        data: rows,
-        pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) },
-      });
+      sendOk(res, rows, { pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) } });
     } catch (error) {
-      res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Failed to list audit logs' });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to list audit logs');
     }
   };
 
   verify = async (_req: AuthRequest, res: Response): Promise<void> => {
     try {
-      res.json({ success: true, data: await verifyAuditChain() });
+      sendOk(res, await verifyAuditChain());
     } catch (error) {
-      res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Verification failed' });
+      sendError(res, 500, error instanceof Error ? error.message : 'Verification failed');
     }
   };
 

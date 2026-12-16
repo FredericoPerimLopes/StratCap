@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { feeAPI, fundAPI } from '../../services/api';
-import { apiErrorMessage, asList, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, toNumber } from '../../utils/apiData';
 
 const CURRENT_YEAR = new Date().getFullYear();
 const CURRENT_QUARTER = Math.floor(new Date().getMonth() / 3) + 1;
@@ -126,7 +126,7 @@ const FeeManagementDashboard: React.FC = () => {
       
       try {
         const fundsResponse = await fundAPI.getAll({ limit: 100 });
-        const fundsData = asList(fundsResponse.data);
+        const fundsData = rowsOf(fundsResponse.data);
         setFunds(fundsData);
 
         const allCalculations: FeeCalculation[] = [];
@@ -138,7 +138,7 @@ const FeeManagementDashboard: React.FC = () => {
           fundsData.map((fund: any) =>
             feeAPI
               .getFeeCalculations(fund.id)
-              .then((res) => ({ fund, calculations: asList(res.data).filter(inCurrentYear) }))
+              .then((res) => ({ fund, calculations: rowsOf(res.data).filter(inCurrentYear) }))
               .catch(() => ({ fund, calculations: [] as any[] }))
           )
         );

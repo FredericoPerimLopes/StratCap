@@ -1,4 +1,5 @@
 import api from './api';
+import type { ApiSuccess } from '../types/api';
 
 /** Outbox delivery state computed by the API for every notification row. */
 export type DeliveryState = 'queued' | 'sending' | 'retrying' | 'sent' | 'failed' | 'dead_letter' | 'cancelled';
@@ -31,21 +32,15 @@ export interface QueueStats {
   oldestUndeliveredAgeSeconds: number | null;
 }
 
-interface Envelope<T> {
-  success: boolean;
-  data: T;
-  message?: string;
-}
-
 export const notificationsAPI = {
   list: (params?: { status?: QueueStatus; entityType?: string; entityId?: number; page?: number; pageSize?: number }) =>
-    api.get<Envelope<{ items: NotificationQueueItem[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } }>>(
+    api.get<ApiSuccess<NotificationQueueItem[]>>(
       '/notifications/queue',
       { params },
     ),
-  stats: () => api.get<Envelope<QueueStats>>('/notifications/queue/stats'),
-  retry: (id: number) => api.post<Envelope<NotificationQueueItem>>(`/notifications/queue/${id}/retry`),
-  cancel: (id: number) => api.post<Envelope<NotificationQueueItem>>(`/notifications/queue/${id}/cancel`),
+  stats: () => api.get<ApiSuccess<QueueStats>>('/notifications/queue/stats'),
+  retry: (id: number) => api.post<ApiSuccess<NotificationQueueItem>>(`/notifications/queue/${id}/retry`),
+  cancel: (id: number) => api.post<ApiSuccess<NotificationQueueItem>>(`/notifications/queue/${id}/cancel`),
 };
 
 /** Rows that will still change on their own; the UI keeps polling while any is present. */

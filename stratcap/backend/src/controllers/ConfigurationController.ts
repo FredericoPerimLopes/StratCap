@@ -9,6 +9,7 @@ import {
   SystemSettingInput,
   UserPreferenceInput,
 } from '../services/ConfigurationService';
+import { sendOk } from '../utils/respond';
 
 const PREFERENCE_ENVELOPE_KEYS = new Set(['preferenceKey', 'preferenceValue', 'category', 'dataType', 'description']);
 
@@ -85,7 +86,7 @@ export class ConfigurationController {
       const userId = requireUserId(req);
       const category = typeof req.query.category === 'string' ? req.query.category : undefined;
       const settings = await configurationService.listSystemSettings(userId, category);
-      res.status(200).json({ success: true, data: settings });
+      sendOk(res, settings);
     } catch (error) {
       next(asClientError(error));
     }
@@ -97,7 +98,7 @@ export class ConfigurationController {
       const userId = requireUserId(req);
       const inputs = parseSystemSettings(req.body);
       const saved = await configurationService.upsertSystemSettings(inputs, userId);
-      res.status(200).json({ success: true, data: Array.isArray(req.body?.settings) ? saved : saved[0] });
+      sendOk(res, Array.isArray(req.body?.settings) ? saved : saved[0]);
     } catch (error) {
       next(asClientError(error));
     }
@@ -120,7 +121,7 @@ export class ConfigurationController {
         },
         userId
       );
-      res.status(200).json({ success: true, data: saved });
+      sendOk(res, saved);
     } catch (error) {
       next(asClientError(error));
     }
@@ -135,7 +136,7 @@ export class ConfigurationController {
       rows.forEach((row) => {
         values[row.preferenceKey] = row.getParsedValue();
       });
-      res.status(200).json({ success: true, data: rows, values });
+      sendOk(res, { preferences: rows, values });
     } catch (error) {
       next(asClientError(error));
     }
@@ -147,7 +148,7 @@ export class ConfigurationController {
       const userId = requireUserId(req);
       const inputs = parsePreferences(req.body);
       const saved = await configurationService.upsertUserPreferences(userId, inputs);
-      res.status(200).json({ success: true, data: saved });
+      sendOk(res, saved);
     } catch (error) {
       next(asClientError(error));
     }
@@ -162,7 +163,7 @@ export class ConfigurationController {
         fundId: parseOptionalInt(req.query.fundId, 'fundId'),
         isActive: isActive === undefined ? undefined : isActive === 'true',
       });
-      res.status(200).json({ success: true, data: workflows });
+      sendOk(res, workflows);
     } catch (error) {
       next(asClientError(error));
     }
@@ -188,7 +189,7 @@ export class ConfigurationController {
         },
         userId
       );
-      res.status(201).json({ success: true, data: workflow });
+      sendOk(res, workflow, { status: 201 });
     } catch (error) {
       next(asClientError(error));
     }
@@ -213,7 +214,7 @@ export class ConfigurationController {
         }
       }
       const workflow = await configurationService.updateWorkflowConfiguration(req.params.id, updates, userId);
-      res.status(200).json({ success: true, data: workflow });
+      sendOk(res, workflow);
     } catch (error) {
       next(asClientError(error));
     }
@@ -248,7 +249,7 @@ export class ConfigurationController {
         limit,
         include: [{ model: User, as: 'user', attributes: ['id', 'email', 'firstName', 'lastName'] }],
       });
-      res.status(200).json({ success: true, data: logs, count: logs.length });
+      sendOk(res, logs);
     } catch (error) {
       next(asClientError(error));
     }

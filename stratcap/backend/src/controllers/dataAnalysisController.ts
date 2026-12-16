@@ -1,6 +1,7 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { DataAnalysisService, PivotTableConfig, PivotFilter, ExportOptions } from '../services/DataAnalysisService';
+import { sendError, sendOk } from '../utils/respond';
 
 export class DataAnalysisController {
   private dataAnalysisService: DataAnalysisService;
@@ -29,17 +30,10 @@ export class DataAnalysisController {
 
       const pivotTable = await this.dataAnalysisService.createPivotTable(config);
 
-      res.status(201).json({
-        success: true,
-        data: pivotTable,
-        message: 'Pivot table configuration created successfully',
-      });
+      sendOk(res, pivotTable, { status: 201, message: 'Pivot table configuration created successfully' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -53,16 +47,10 @@ export class DataAnalysisController {
 
       const result = await this.dataAnalysisService.executePivotTable(configId, runtimeFilters);
 
-      res.json({
-        success: true,
-        data: result,
-      });
+      sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -74,16 +62,10 @@ export class DataAnalysisController {
       const dataSource = req.params.dataSource;
       const schema = await this.dataAnalysisService.getDataSourceSchema(dataSource);
 
-      res.json({
-        success: true,
-        data: schema,
-      });
+      sendOk(res, schema);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -105,17 +87,10 @@ export class DataAnalysisController {
 
       const customReport = await this.dataAnalysisService.createCustomReport(report);
 
-      res.status(201).json({
-        success: true,
-        data: customReport,
-        message: 'Custom report created successfully',
-      });
+      sendOk(res, customReport, { status: 201, message: 'Custom report created successfully' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -129,16 +104,10 @@ export class DataAnalysisController {
 
       const result = await this.dataAnalysisService.executeCustomReport(reportId, parameters);
 
-      res.json({
-        success: true,
-        data: result,
-      });
+      sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -172,10 +141,7 @@ export class DataAnalysisController {
       res.send(exportResult.data);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -199,16 +165,10 @@ export class DataAnalysisController {
         templates = templates.filter(template => template.type === type);
       }
 
-      res.json({
-        success: true,
-        data: templates,
-      });
+      sendOk(res, templates);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -255,16 +215,10 @@ export class DataAnalysisController {
         },
       ];
 
-      res.json({
-        success: true,
-        data: dataSources,
-      });
+      sendOk(res, dataSources);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -292,20 +246,14 @@ export class DataAnalysisController {
       const data = JSON.parse(previewData.data.toString());
       const limitedData = data.slice(0, limit);
 
-      res.json({
-        success: true,
-        data: {
-          preview: limitedData,
-          totalRecords: data.length,
-          previewLimit: limit,
-        },
+      sendOk(res, {
+        preview: limitedData,
+        totalRecords: data.length,
+        previewLimit: limit,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -320,16 +268,10 @@ export class DataAnalysisController {
       // Get the template and execute it as a pivot table
       const result = await this.dataAnalysisService.executePivotTable(templateId, runtimeFilters);
 
-      res.json({
-        success: true,
-        data: result,
-      });
+      sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -368,20 +310,14 @@ export class DataAnalysisController {
 
       const isValid = errors.length === 0;
 
-      res.json({
-        success: true,
-        data: {
-          isValid,
-          errors,
-          warnings: [], // Could add warnings for best practices
-        },
+      sendOk(res, {
+        isValid,
+        errors,
+        warnings: [], // Could add warnings for best practices
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 
@@ -435,16 +371,10 @@ export class DataAnalysisController {
         },
       ];
 
-      res.json({
-        success: true,
-        data: functions,
-      });
+      sendOk(res, functions);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      res.status(400).json({
-        success: false,
-        message,
-      });
+      sendError(res, 400, message);
     }
   };
 }

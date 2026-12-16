@@ -18,7 +18,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Delete as DeleteIcon, Download as DownloadIcon, UploadFile as UploadIcon } from '@mui/icons-material';
-import { apiErrorMessage } from '../../utils/apiData';
+import { apiErrorDetails, apiErrorMessage } from '../../utils/apiData';
 import {
   SubscriptionCatalogue,
   SubscriptionDetail,
@@ -134,8 +134,7 @@ const ApplicationDetail: React.FC<{ id: number; catalogue: SubscriptionCatalogue
       update(await fn());
       setNotice(done);
     } catch (err) {
-      const body = (err as { response?: { data?: { errors?: string[] } } })?.response?.data;
-      setError([apiErrorMessage(err, 'Action failed'), ...(body?.errors ?? [])].join(' · '));
+      setError([apiErrorMessage(err, 'Action failed'), ...(apiErrorDetails<{ errors?: string[] }>(err)?.errors ?? [])].join(' · '));
     } finally {
       setBusy(false);
     }

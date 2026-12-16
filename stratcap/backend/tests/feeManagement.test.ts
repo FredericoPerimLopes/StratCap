@@ -101,7 +101,7 @@ describe('FeeController', () => {
       const res = makeRes();
       await controller.calculateManagementFee(makeReq({ params: { fundId: '1' }, body }), res);
       expect(statusOf(res)).toBe(400);
-      expect(bodyOf(res)).toEqual({ success: false, message });
+      expect(bodyOf(res)).toEqual({ success: false, error: message });
       expect(calculateManagementFee).not.toHaveBeenCalled();
     });
 
@@ -110,7 +110,7 @@ describe('FeeController', () => {
       const res = makeRes();
       await controller.calculateManagementFee(makeReq({ params: { fundId: '999' }, body: validBody }), res);
       expect(statusOf(res)).toBe(404);
-      expect(bodyOf(res).message).toBe('Fund with ID 999 not found');
+      expect(bodyOf(res).error).toBe('Fund with ID 999 not found');
     });
 
     it('returns 500 for unexpected errors', async () => {
@@ -199,7 +199,7 @@ describe('FeeController', () => {
       const res = makeRes();
       await controller.createFeeOffset(makeReq({ params: { calculationId: '42' }, body: { offsetType: 'bogus' } }), res);
       expect(statusOf(res)).toBe(400);
-      expect(bodyOf(res).message).toBe('Invalid offset type');
+      expect(bodyOf(res).error).toBe('Invalid offset type');
     });
   });
 });

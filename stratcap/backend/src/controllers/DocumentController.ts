@@ -4,6 +4,7 @@ import DocumentService from '../services/DocumentService';
 import { contentDisposition, InvalidStorageKeyError, StorageObjectNotFoundError } from '../services/storage';
 import { maxUploadBytes, UploadValidationError } from '../services/storage/uploadValidation';
 import logger from '../utils/logger';
+import { pageInfo, sendError, sendOk } from '../utils/respond';
 
 const docErrorStatus = (error: unknown, fallback = 400): number => {
   if (error instanceof UploadValidationError) return error.statusCode;
@@ -56,7 +57,7 @@ class DocumentController {
           const message = err.code === 'LIMIT_FILE_SIZE'
             ? `File size exceeds maximum allowed size of ${Math.round(maxUploadBytes() / 1024 / 1024)}MB`
             : err.message;
-          res.status(status).json({ success: false, error: message });
+          sendError(res, status, message);
           return;
         }
         next(err);
@@ -68,18 +69,18 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       const file = req.file;
       if (!file) {
-        res.status(400).json({ success: false, error: 'No file uploaded' });
+        sendError(res, 400, 'No file uploaded');
         return;
       }
 
       const { category, entityType, entityId, accessLevel, requiresApproval, tags, notes, metadata } = req.body;
       if (!category || !entityType || !entityId) {
-        res.status(400).json({ success: false, error: 'Category, entityType, and entityId are required' });
+        sendError(res, 400, 'Category, entityType, and entityId are required');
         return;
       }
 
@@ -97,10 +98,10 @@ class DocumentController {
         metadata: parseJsonField(metadata, 'metadata'),
       });
 
-      res.status(201).json({ success: true, data: document, message: 'Document uploaded successfully' });
+      sendOk(res, document, { status: 201, message: 'Document uploaded successfully' });
     } catch (error) {
       logger.warn(`Document upload rejected: ${errorMessage(error, 'unknown error')}`);
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to upload document') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to upload document'));
     }
   };
 
@@ -108,12 +109,12 @@ class DocumentController {
     try {
       const document = await this.documentService.getDocument(req.params.documentId, userIdOf(req));
       if (!document) {
-        res.status(404).json({ success: false, error: 'Document not found' });
+        sendError(res, 404, 'Document not found');
         return;
       }
-      res.json({ success: true, data: document });
+      sendOk(res, document);
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to get document') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to get document'));
     }
   };
 
@@ -122,7 +123,7 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       const { stream, document } = await this.documentService.openDocumentStream(req.params.documentId, userId);
@@ -137,7 +138,7 @@ class DocumentController {
       });
       stream.pipe(res);
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to download document') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to download document'));
     }
   };
 
@@ -146,14 +147,14 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       const link = await this.documentService.getDownloadLink(req.params.documentId, userId);
       res.setHeader('Cache-Control', 'private, no-store');
-      res.json({ success: true, data: link });
+      sendOk(res, link);
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to create download link') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to create download link'));
     }
   };
 
@@ -161,15 +162,15 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       if (!req.file) {
-        res.status(400).json({ success: false, error: 'No file uploaded' });
+        sendError(res, 400, 'No file uploaded');
         return;
       }
       if (!req.body.changes) {
-        res.status(400).json({ success: false, error: 'Changes description is required' });
+        sendError(res, 400, 'Changes description is required');
         return;
       }
       const updatedDocument = await this.documentService.updateDocumentVersion(
@@ -178,9 +179,9 @@ class DocumentController {
         userId,
         req.body.changes
       );
-      res.json({ success: true, data: updatedDocument, message: 'Document version updated successfully' });
+      sendOk(res, updatedDocument, { message: 'Document version updated successfully' });
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to update document version') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to update document version'));
     }
   };
 
@@ -189,11 +190,11 @@ class DocumentController {
       const userId = userIdOf(req);
       const { decision, comments } = req.body;
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       if (!decision || !['approve', 'reject'].includes(decision)) {
-        res.status(400).json({ success: false, error: 'Decision must be either "approve" or "reject"' });
+        sendError(res, 400, 'Decision must be either "approve" or "reject"');
         return;
       }
       const document = await this.documentService.approveDocument({
@@ -202,9 +203,9 @@ class DocumentController {
         decision,
         comments,
       });
-      res.json({ success: true, data: document, message: `Document ${decision}d successfully` });
+      sendOk(res, document, { message: `Document ${decision}d successfully` });
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, `Failed to ${req.body.decision} document`) });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, `Failed to ${req.body.decision} document`));
     }
   };
 
@@ -227,15 +228,9 @@ class DocumentController {
       const offset = (pageNum - 1) * pageSize;
       const result = await this.documentService.searchDocuments(filters, pageSize, offset, userIdOf(req));
 
-      res.json({
-        success: true,
-        data: {
-          documents: result.documents,
-          pagination: { page: pageNum, limit: pageSize, total: result.total, totalPages: Math.ceil(result.total / pageSize) },
-        },
-      });
+      sendOk(res, result.documents, { pagination: pageInfo(pageNum, pageSize, result.total) });
     } catch (error) {
-      res.status(400).json({ success: false, error: errorMessage(error, 'Failed to search documents') });
+      sendError(res, 400, errorMessage(error, 'Failed to search documents'));
     }
   };
 
@@ -243,13 +238,13 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       await this.documentService.deleteDocument(req.params.documentId, userId, req.body.reason);
-      res.json({ success: true, message: 'Document deleted successfully' });
+      sendOk(res, null, { message: 'Document deleted successfully' });
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to delete document') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to delete document'));
     }
   };
 
@@ -258,9 +253,9 @@ class DocumentController {
       // Versions reveal the document; require the same read access.
       await this.documentService.getDocument(req.params.documentId, userIdOf(req));
       const versions = await this.documentService.getDocumentVersions(req.params.documentId);
-      res.json({ success: true, data: versions });
+      sendOk(res, versions);
     } catch (error) {
-      res.status(docErrorStatus(error, 400)).json({ success: false, error: errorMessage(error, 'Failed to get document versions') });
+      sendError(res, docErrorStatus(error, 400), errorMessage(error, 'Failed to get document versions'));
     }
   };
 
@@ -272,9 +267,9 @@ class DocumentController {
       if (category) filters.category = category as string;
       if (status) filters.status = status as string;
       const result = await this.documentService.searchDocuments(filters, 50, 0, userIdOf(req));
-      res.json({ success: true, data: result.documents });
+      sendOk(res, result.documents);
     } catch (error) {
-      res.status(400).json({ success: false, error: errorMessage(error, 'Failed to get documents by entity') });
+      sendError(res, 400, errorMessage(error, 'Failed to get documents by entity'));
     }
   };
 
@@ -282,7 +277,7 @@ class DocumentController {
     try {
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       const { category, entityType } = req.query;
@@ -290,9 +285,9 @@ class DocumentController {
       if (category) filters.category = category as string;
       if (entityType) filters.entityType = entityType as string;
       const result = await this.documentService.searchDocuments(filters, 50, 0, userId);
-      res.json({ success: true, data: result.documents.filter(doc => doc.requiresApproval && doc.status === 'pending') });
+      sendOk(res, result.documents.filter(doc => doc.requiresApproval && doc.status === 'pending'));
     } catch (error) {
-      res.status(400).json({ success: false, error: errorMessage(error, 'Failed to get pending approvals') });
+      sendError(res, 400, errorMessage(error, 'Failed to get pending approvals'));
     }
   };
 
@@ -301,15 +296,15 @@ class DocumentController {
       const { documentIds, decision, comments } = req.body;
       const userId = userIdOf(req);
       if (!userId) {
-        res.status(401).json({ error: 'User not authenticated' });
+        sendError(res, 401, 'User not authenticated');
         return;
       }
       if (!Array.isArray(documentIds) || documentIds.length === 0) {
-        res.status(400).json({ success: false, error: 'Document IDs array is required' });
+        sendError(res, 400, 'Document IDs array is required');
         return;
       }
       if (!decision || !['approve', 'reject'].includes(decision)) {
-        res.status(400).json({ success: false, error: 'Decision must be either "approve" or "reject"' });
+        sendError(res, 400, 'Decision must be either "approve" or "reject"');
         return;
       }
 
@@ -325,13 +320,9 @@ class DocumentController {
       const successCount = results.filter(r => r.success).length;
       const failureCount = results.length - successCount;
 
-      res.json({
-        success: true,
-        message: `Bulk ${decision} completed: ${successCount} processed, ${failureCount} failed`,
-        data: { results, summary: { total: documentIds.length, processed: successCount, failed: failureCount } },
-      });
+      sendOk(res, { results, summary: { total: documentIds.length, processed: successCount, failed: failureCount } }, { message: `Bulk ${decision} completed: ${successCount} processed, ${failureCount} failed` });
     } catch (error) {
-      res.status(400).json({ success: false, error: errorMessage(error, 'Failed to bulk process documents') });
+      sendError(res, 400, errorMessage(error, 'Failed to bulk process documents'));
     }
   };
 
@@ -367,9 +358,9 @@ class DocumentController {
       });
       stats.averageSize = result.total > 0 ? stats.totalSize / result.total : 0;
 
-      res.json({ success: true, data: stats });
+      sendOk(res, stats);
     } catch (error) {
-      res.status(400).json({ success: false, error: errorMessage(error, 'Failed to get document statistics') });
+      sendError(res, 400, errorMessage(error, 'Failed to get document statistics'));
     }
   };
 }

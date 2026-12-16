@@ -6,6 +6,7 @@ import { BankingError } from '../services/banking/paymentBatchService';
 import { WIRE_CHANGE_STATUSES } from '../models/WireChangeRequest';
 import { BANK_ACCOUNT_STATUSES } from '../models/InvestorBankAccount';
 import { Actor, lpInvestorScope } from '../services/banking/wireChangeRules';
+import { sendError, sendOk } from '../utils/respond';
 
 export const parseId = (raw: unknown, label = 'id'): number => {
   const n = Number(raw);
@@ -42,7 +43,7 @@ export const wrap = (fn: Handler) => async (req: AuthRequest, res: Response, nex
     await fn(req, res);
   } catch (error) {
     if (error instanceof BankingError) {
-      res.status(error.statusCode).json({ success: false, error: error.message, ...error.details });
+      sendError(res, error.statusCode, error.message, error.details);
       return;
     }
     next(error);
@@ -57,11 +58,11 @@ export const BankingController = {
       status: optionalEnum(req.query.status, BANK_ACCOUNT_STATUSES, 'status'),
       currency: typeof req.query.currency === 'string' && /^[A-Z]{3}$/.test(req.query.currency) ? req.query.currency : undefined,
     });
-    res.json({ success: true, data });
+    sendOk(res, data);
   }),
 
   getAccount: wrap(async (req, res) => {
-    res.json({ success: true, data: await wireChanges.getAccount(parseId(req.params.id)) });
+    sendOk(res, await wireChanges.getAccount(parseId(req.params.id)));
   }),
 
   // ---------- GP: wire changes ----------
@@ -70,12 +71,12 @@ export const BankingController = {
       investorEntityId: optionalId(req.query.investorEntityId, 'investorEntityId'),
       status: optionalEnum(req.query.status, WIRE_CHANGE_STATUSES, 'status'),
     });
-    res.json({ success: true, data });
+    sendOk(res, data);
   }),
 
   getWireChange: wrap(async (req, res) => {
     const { view } = await wireChanges.getWireChange(parseId(req.params.id));
-    res.json({ success: true, data: view });
+    sendOk(res, view);
   }),
 
   createWireChange: wrap(async (req, res) => {
@@ -86,7 +87,7 @@ export const BankingController = {
       details: bankDetailsFrom(body),
       reason: body.reason,
     });
-    res.status(201).json({ success: true, data: result.request, warnings: result.warnings });
+    sendOk(res, { ...result.request, warnings: result.warnings }, { status: 201 });
   }),
 
   recordCallback: wrap(async (req, res) => {
@@ -100,36 +101,36 @@ export const BankingController = {
       outcome: body.outcome,
       notes: body.notes,
     });
-    res.json({ success: true, data: view });
+    sendOk(res, view);
   }),
 
   resubmitWireChange: wrap(async (req, res) => {
     const { view } = await wireChanges.resubmitForApproval(actorOf(req), parseId(req.params.id));
-    res.json({ success: true, data: view });
+    sendOk(res, view);
   }),
 
   rejectWireChange: wrap(async (req, res) => {
     const { view } = await wireChanges.rejectWireChange(actorOf(req), parseId(req.params.id), req.body?.reason);
-    res.json({ success: true, data: view });
+    sendOk(res, view);
   }),
 
   // ---------- LP self-service (role viewer, own investor only) ----------
   lpAccounts: wrap(async (req, res) => {
     const investorEntityId = lpInvestorScope(actorOf(req), req.query.investorEntityId);
     const data = await wireChanges.listAccounts({ investorEntityId });
-    res.json({ success: true, data: data.filter((a) => a.status === 'active' || a.status === 'pending_verification').map(({ verification: _v, ...rest }) => rest) });
+    sendOk(res, data.filter((a) => a.status === 'active' || a.status === 'pending_verification').map(({ verification: _v, ...rest }) => rest));
   }),
 
   lpWireChanges: wrap(async (req, res) => {
     const investorEntityId = lpInvestorScope(actorOf(req), req.query.investorEntityId);
-    res.json({ success: true, data: await wireChanges.listWireChanges({ investorEntityId }, true) });
+    sendOk(res, await wireChanges.listWireChanges({ investorEntityId }, true));
   }),
 
   lpGetWireChange: wrap(async (req, res) => {
     const investorEntityId = lpInvestorScope(actorOf(req));
     const { request, view } = await wireChanges.getWireChange(parseId(req.params.id), { forLp: true });
     if (request.investorEntityId !== investorEntityId) throw new AppError('Wire change request not found', 404);
-    res.json({ success: true, data: view });
+    sendOk(res, view);
   }),
 
   lpCreateWireChange: wrap(async (req, res) => {
@@ -137,26 +138,22 @@ export const BankingController = {
     const actor = actorOf(req);
     const investorEntityId = lpInvestorScope(actor, body.investorEntityId);
     const result = await wireChanges.createWireChangeRequest({ actor, investorEntityId, details: bankDetailsFrom(body), reason: body.reason });
-    res.status(201).json({
-      success: true,
-      data: result.request,
-      message: 'Request received. We will call you on a phone number we already hold before anything changes.',
-    });
+    sendOk(res, result.request, { status: 201, message: 'Request received. We will call you on a phone number we already hold before anything changes.' });
   }),
 
   // ---------- fund bank profiles ----------
   listProfiles: wrap(async (_req, res) => {
-    res.json({ success: true, data: await fundBankProfiles.listProfiles() });
+    sendOk(res, await fundBankProfiles.listProfiles());
   }),
 
   getProfile: wrap(async (req, res) => {
     const profile = await fundBankProfiles.getProfile(parseId(req.params.fundId, 'fundId'));
-    res.json({ success: true, data: profile ? fundBankProfiles.serializeProfile(profile) : null });
+    sendOk(res, profile ? fundBankProfiles.serializeProfile(profile) : null);
   }),
 
   upsertProfile: wrap(async (req, res) => {
     const data = await fundBankProfiles.upsertProfile(parseId(req.params.fundId, 'fundId'), (req.body ?? {}) as Record<string, unknown>, actorOf(req).id);
-    res.json({ success: true, data });
+    sendOk(res, data);
   }),
 };
 

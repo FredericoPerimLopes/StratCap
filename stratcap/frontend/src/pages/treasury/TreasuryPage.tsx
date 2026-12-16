@@ -3,7 +3,7 @@ import { useSelector } from 'react-redux';
 import { Alert, Box, FormControl, InputLabel, MenuItem, Paper, Select, Tab, Tabs, Typography } from '@mui/material';
 import { RootState } from '../../store/store';
 import { fundAPI } from '../../services/api';
-import { asList } from '../../utils/apiData';
+import { rowsOf } from '../../utils/apiData';
 import ReconciliationTab from './ReconciliationTab';
 import AccountingExportTab from './AccountingExportTab';
 
@@ -27,7 +27,7 @@ const TreasuryPage: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const list = asList<FundOption>(res.data);
+        const list = rowsOf<FundOption>(res.data);
         setFunds(list);
         if (list.length) setFundId(list[0].id);
       })
