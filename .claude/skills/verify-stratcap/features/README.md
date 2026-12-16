@@ -7,6 +7,12 @@
 | Investors | [investors.md](investors.md) |
 | Fund families | [fund-families.md](fund-families.md) |
 | Capital activities | [capital-activities.md](capital-activities.md) |
+| Waterfall and distributions | [waterfall-and-distributions.md](waterfall-and-distributions.md) |
+| Banking and payments | [banking-and-payments.md](banking-and-payments.md) |
+| Governance and approvals | [governance-and-approvals.md](governance-and-approvals.md) |
+| General ledger | [general-ledger.md](general-ledger.md) |
+| FX | [fx.md](fx.md) |
+| Investor portal | [investor-portal.md](investor-portal.md) |
 
 Every other entry in the sidebar is not mapped yet. Add a file here when you first drive one.
 
