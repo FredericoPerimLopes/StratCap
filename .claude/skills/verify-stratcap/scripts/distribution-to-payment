@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+'use strict';
+// Proves, through the API, that a distribution goes from calculation to a payment file with the right amount per investor.
+//   distribution-to-payment "$RUN" [--amount 100.00]
+// Seeds, sets up three equal investors in AGF2 with verified bank accounts, then:
+// the manager creates the distribution (the app calculates the waterfall per investor) and asks for approval,
+// tries to approve it and is refused, the admin approves it; the manager builds and submits a NACHA payment batch,
+// tries to release it and is refused, the admin releases it; the manager downloads the file.
+// Evidence goes to "$RUN/journey-<n>/". Exit 0 when every step answered as expected and the parts equal the total
+// to the cent, everywhere; exit 1 naming the first step that failed, or the check that did not add up.
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const L = require('./lib');
+const { Decimal } = require(path.join(L.WORK, 'node_modules', 'decimal.js'));
+
+const argv = process.argv.slice(2);
+const runDir = L.runDir(argv.shift());
+const amountAt = argv.indexOf('--amount');
+const AMOUNT = amountAt === -1 ? '100.00' : argv[amountAt + 1];
+if (!/^\d+\.\d{2}$/.test(AMOUNT || '')) L.die('--amount needs an amount with two decimals, such as 100.00');
+
+const FUND_CODE = 'AGF2';
+const INVESTORS = ['Helios Endowment', 'Maple Family Office', 'Lindqvist Holdings AB'];
+const COMMITMENT = '1000000.00'; // equal commitments, so each investor's share is exactly one third
+const ROUTING = '021000021'; // a valid ABA routing number (check digit), used for test accounts only
+const today = new Date().toISOString().slice(0, 10);
+
+const state = L.readState(runDir);
+let n = 1;
+while (fs.existsSync(path.join(runDir, `journey-${n}`))) n++;
+const out = path.join(runDir, `journey-${n}`);
+fs.mkdirSync(out);
+const stepsFile = path.join(out, 'steps.txt');
+const lines = [];
+const say = (line) => { console.log(line); lines.push(line); fs.appendFileSync(stepsFile, `${line}\n`); };
+const write = (name, data) => fs.writeFileSync(path.join(out, name), typeof data === 'string' ? data : `${JSON.stringify(data, null, 2)}\n`);
+const failedChecks = [];
+let step = 0;
+
+function stop(message) {
+  say(`FAILED at step ${step}: ${message}`);
+  L.log(runDir, `distribution-to-payment --amount ${AMOUNT}`, lines.join('\n'), 1);
+  console.log(`evidence: ${out}`);
+  process.exit(1);
+}
+
+// One API call as a role. `expect` is the status that counts as success; anything else stops the journey.
+async function call(name, role, method, apiPath, body, expect) {
+  step++;
+  const r = await L.apiCall(runDir, state, method, apiPath, body, role);
+  const ok = expect ? r.status === expect : r.status >= 200 && r.status < 300;
+  const parsed = L.json(r.body);
+  say(`step ${String(step).padStart(2)}  ${ok ? 'ok  ' : 'FAIL'}  HTTP ${r.status}  ${role.padEnd(7)}  ${method} ${apiPath}  ${name}`);
+  L.log(runDir, `distribution-to-payment step ${step}: ${role} ${method} ${apiPath}${body ? ` ${JSON.stringify(body)}` : ''}`, L.show(r, 1500), ok ? 0 : 1);
+  if (!ok) {
+    const details = parsed && parsed.details && Object.keys(parsed.details).length ? ` ${JSON.stringify(parsed.details).slice(0, 600)}` : '';
+    const why = typeof parsed === 'object' && parsed ? `${parsed.error || parsed.message}${details}` : String(r.body).slice(0, 300);
+    stop(`${name}: expected HTTP ${expect || '2xx'}, got HTTP ${r.status}: ${why}\n  request: ${role} ${method} ${apiPath} ${body ? JSON.stringify(body) : ''}`);
+  }
+  return { status: r.status, headers: r.headers, raw: r.body, data: parsed && parsed.data };
+}
+
+// A second user's approval answers 200 even when the approved action then fails, so the request must say `executed`.
+async function approve(name, approvalId, comment) {
+  const r = await call(name, 'admin', 'POST', `/api/governance/approvals/${approvalId}/approve`, { comment });
+  if (r.data.status !== 'executed') stop(`${name}: approval ${approvalId} is ${r.data.status}, not executed: ${r.data.executionError || ''}`);
+  return r;
+}
+
+const list = (res) => (Array.isArray(res.data) ? res.data : []);
+const money = (v) => new Decimal(v).toFixed(2);
+
+(async () => {
+  if (state.coolingOffHours !== 0) {
+    L.die('this run was launched with a bank-account cooling-off period, so new accounts cannot be paid today. Launch again without --cooling-off-hours.');
+  }
+  say(`distribution-to-payment  amount ${AMOUNT}  evidence ${out}`);
+
+  // ---- baseline and setup -------------------------------------------------
+  step++;
+  const seeded = spawnSync(process.execPath, [path.join(__dirname, 'seed'), runDir], { encoding: 'utf8' });
+  say(`step ${String(step).padStart(2)}  ${seeded.status === 0 ? 'ok  ' : 'FAIL'}  seed  exit ${seeded.status}`);
+  if (seeded.status !== 0) stop(`seed: ${(seeded.stdout + seeded.stderr).trim()}`);
+
+  const fund = list(await call('find the fund', 'admin', 'GET', '/api/funds')).find((f) => f.code === FUND_CODE);
+  if (!fund) stop(`fund ${FUND_CODE} is not there after seed`);
+  const all = list(await call('find the investors', 'admin', 'GET', '/api/investors'));
+  const investors = INVESTORS.map((name) => all.find((i) => i.legalName === name) || stop(`investor ${name} is not there after seed`));
+
+  await call('turn on maker-checker for distributions', 'admin', 'PUT', '/api/governance/policies/distribution_approval', { enabled: true });
+
+  const commitments = list(await call('list commitments', 'admin', 'GET', '/api/commitments'));
+  const classes = list(await call('find the default investor class', 'admin', 'GET', `/api/funds/${fund.id}/investor-classes`));
+  const investorClass = classes.find((c) => c.isDefault) || classes[0];
+  for (const inv of investors) {
+    if (commitments.some((c) => c.fundId === fund.id && c.investorEntityId === inv.id)) continue;
+    await call(`commit ${COMMITMENT} for ${inv.legalName}`, 'admin', 'POST', '/api/commitments',
+      { fundId: fund.id, investorEntityId: inv.id, investorClassId: investorClass && investorClass.id, commitmentAmount: COMMITMENT, commitmentDate: `${new Date().getFullYear()}-01-15` });
+  }
+
+  // A bank account becomes payable only after a wire change is requested, verified by callback, and approved by someone else.
+  const accounts = list(await call('list active bank accounts', 'admin', 'GET', '/api/banking/accounts?status=active'));
+  for (const [k, inv] of investors.entries()) {
+    if (accounts.some((a) => a.investorEntityId === inv.id && a.currency === 'USD')) continue;
+    if (!inv.primaryPhone) await call(`phone on file for ${inv.legalName}`, 'admin', 'PATCH', `/api/investors/${inv.id}`, { primaryPhone: `+1 212 555 01${10 + k}` });
+    const change = await call(`request a bank account for ${inv.legalName}`, 'analyst', 'POST', '/api/banking/wire-changes', {
+      investorEntityId: inv.id, currency: 'USD', paymentRail: 'ach', accountHolderName: inv.legalName, bankName: 'First Test Bank',
+      bankCountry: 'US', routingNumber: ROUTING, accountNumber: `40000${inv.id}`.padStart(9, '0'), accountType: 'checking', reason: 'Account for distributions',
+    });
+    const verified = await call(`verify ${inv.legalName} by callback`, 'manager', 'POST', `/api/banking/wire-changes/${change.data.id}/callback`,
+      { contactId: 'investor:phone', contactName: `${inv.legalName} treasurer`, outcome: 'confirmed' });
+    await approve(`approve the account of ${inv.legalName}`, verified.data.approvalRequestId, 'Callback verified');
+  }
+  await call('fund bank profile for NACHA', 'admin', 'PUT', `/api/banking/fund-profiles/${fund.id}`, {
+    companyName: 'AURORA GF II', originatorName: fund.name, odfiBankName: 'First Test Bank',
+    companyIdentification: '1234567890', immediateOrigin: ROUTING, odfiRoutingNumber: ROUTING, odfiAccountNumber: '99887766',
+  });
+
+  // ---- the journey ----------------------------------------------------------
+  const existing = list(await call('list distributions', 'admin', 'GET', `/api/funds/${fund.id}/capital-activities?eventType=distribution`));
+  const eventNumber = `DIST-${today.slice(0, 4)}-${String(existing.length + 1).padStart(3, '0')}`;
+  const created = await call(`create distribution ${eventNumber} of ${AMOUNT} (calculates the waterfall)`, 'manager', 'POST', '/api/capital-activities/distributions', {
+    fundId: fund.id, eventNumber, eventDate: today, description: 'Journey: distribution to payment', totalDistributionAmount: AMOUNT,
+    distributionBreakdown: { returnOfCapital: '0.00', gain: AMOUNT, carriedInterest: '0.00', managementFees: '0.00', otherFees: '0.00', expenses: '0.00' },
+    excludeInvestors: all.filter((i) => !investors.includes(i)).map((i) => i.id),
+  }, 201);
+  const activity = created.data.capitalActivity;
+  const allocations = created.data.allocations.map((a) => ({
+    investorEntityId: a.investorEntityId,
+    investor: investors.find((i) => i.id === a.investorEntityId)?.legalName,
+    waterfallShare: created.data.waterfallCalculations.find((w) => w.commitmentId === a.commitmentId)?.totalDistribution,
+    stored: money(a.netDistribution),
+  }));
+  const parts = allocations.reduce((s, a) => s.plus(a.stored), new Decimal(0));
+  const equal = parts.eq(new Decimal(activity.totalAmount));
+  const partsLine = `parts ${allocations.map((a) => a.stored).join(' + ')} = ${parts.toFixed(2)}; total ${money(activity.totalAmount)}; equal to the cent: ${equal ? 'yes' : 'NO'}`;
+  write('allocation.json', { distribution: { id: activity.id, eventNumber, totalAmount: money(activity.totalAmount) }, allocations, check: partsLine });
+  say(`          allocation: ${partsLine}`);
+  if (!equal) failedChecks.push(`step ${step} (create distribution): ${partsLine}`);
+
+  const asked = await call('the maker asks for approval', 'manager', 'POST', `/api/capital-activities/${activity.id}/approve`, undefined, 202);
+  const approvalId = asked.data.approvalRequestId;
+  const refused = await call('the maker approves their own distribution: refused', 'manager', 'POST', `/api/governance/approvals/${approvalId}/approve`, { comment: 'self' }, 403);
+  if (!/own request/.test(refused.raw)) stop(`the self-approval was refused for another reason: ${refused.raw}`);
+  write('self-approval-refused.txt', `manager POST /api/governance/approvals/${approvalId}/approve\nHTTP ${refused.status}\n${refused.raw}\n`);
+  await approve('a second user approves it', approvalId, 'Checked');
+  const summary = await call('the distribution is approved', 'admin', 'GET', `/api/capital-activities/${activity.id}/distribution-summary`);
+  if (summary.data.capitalActivity.status !== 'approved') stop(`the distribution is ${summary.data.capitalActivity.status} after approval, not approved`);
+
+  const batch = await call('build the NACHA payment batch', 'manager', 'POST', '/api/banking/payment-batches',
+    { sourceType: 'capital_activity', sourceId: activity.id, format: 'nacha', requestedExecutionDate: today }, 201);
+  if ((batch.data.exceptions || []).length) stop(`the batch left investors out: ${JSON.stringify(batch.data.exceptions)}`);
+  const submitted = await call('submit it for release', 'manager', 'POST', `/api/banking/payment-batches/${batch.data.id}/submit`, undefined, 202);
+  const releaseId = submitted.data.approvalRequestId;
+  const refusedRelease = await call('the maker releases their own batch: refused', 'manager', 'POST', `/api/governance/approvals/${releaseId}/approve`, { comment: 'self' }, 403);
+  if (!/own request/.test(refusedRelease.raw)) stop(`the self-release was refused for another reason: ${refusedRelease.raw}`);
+  fs.appendFileSync(path.join(out, 'self-approval-refused.txt'), `\nmanager POST /api/governance/approvals/${releaseId}/approve\nHTTP ${refusedRelease.status}\n${refusedRelease.raw}\n`);
+  await approve('a second user releases it', releaseId, 'Released');
+  const released = await call('the batch is released', 'manager', 'GET', `/api/banking/payment-batches/${batch.data.id}`);
+  if (released.data.status !== 'released') stop(`the batch is ${released.data.status} after release: ${released.data.lastApprovalError || ''}`);
+
+  const file = await call('export the payment file', 'manager', 'GET', `/api/banking/payment-batches/${batch.data.id}/file`);
+  const fileName = released.data.fileName || `batch-${batch.data.id}.ach`;
+  write(fileName, file.raw);
+
+  // NACHA entry detail records: '6', amount in cents at columns 30-39, receiver id INV<investor id> at columns 40-54.
+  const paid = file.raw.split(/\r?\n/).filter((r) => r.startsWith('6') && r.slice(39, 54).trim().startsWith('INV'))
+    .map((r) => ({ investorEntityId: Number(r.slice(42, 54).trim()), amount: new Decimal(r.slice(29, 39)).div(100).toFixed(2) }));
+  const fileTotal = paid.reduce((s, p) => s.plus(p.amount), new Decimal(0));
+  const perInvestor = allocations.map((a) => {
+    const inFile = paid.find((p) => p.investorEntityId === a.investorEntityId);
+    return `${a.investor} allocated ${a.stored}, paid ${inFile ? inFile.amount : 'nothing'}${inFile && inFile.amount === a.stored ? '' : '  <- differs'}`;
+  });
+  perInvestor.forEach((l) => say(`          file: ${l}`));
+  const fileLine = `file pays ${paid.length} investors ${fileTotal.toFixed(2)}; distribution total ${money(activity.totalAmount)}; equal to the cent: ${fileTotal.eq(new Decimal(activity.totalAmount)) ? 'yes' : 'NO'}`;
+  say(`          file: ${fileLine}`);
+  if (perInvestor.some((l) => l.endsWith('<- differs')) || paid.length !== allocations.length) failedChecks.push(`step ${step} (export the payment file): the file does not pay each investor their allocation`);
+  if (!fileTotal.eq(new Decimal(activity.totalAmount))) failedChecks.push(`step ${step} (export the payment file): ${fileLine}`);
+
+  const result = failedChecks.length ? 1 : 0;
+  say(result ? `FAILED checks:\n  ${failedChecks.join('\n  ')}` : 'PASSED: every step answered as expected and the parts equal the total to the cent');
+  L.log(runDir, `distribution-to-payment --amount ${AMOUNT}`, lines.join('\n'), result);
+  console.log(`evidence: ${out}`);
+  process.exit(result);
+})().catch((e) => stop(`${e.message}`));

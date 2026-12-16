@@ -32,6 +32,10 @@ function start(command, args, options, logPath) {
     problems.push('Docker is not running. Start it, or pass --pg-url postgresql://user:password@host:5432/postgres to use a Postgres server you already have.');
   }
   if (problems.length) L.die(problems.join('\n'));
+  // A new bank account is kept out of payment batches for this many hours (the app's default is 48).
+  // A private instance uses 0, so a journey can pay an account it has just verified.
+  const coolingOffHours = args['cooling-off-hours'] === undefined ? '0' : String(args['cooling-off-hours']);
+  if (!/^\d+$/.test(coolingOffHours)) L.die('--cooling-off-hours needs a whole number of hours');
 
   const id = `${slug(args.name || 'run')}-${stamp()}-${random(2)}`;
   const root = process.env.STRATCAP_VERIFY_ROOT || path.join(os.tmpdir(), 'stratcap-verify');
@@ -39,7 +43,7 @@ function start(command, args, options, logPath) {
   fs.mkdirSync(path.join(runDir, 'instance', 'logs', 'uploads'), { recursive: true });
   fs.mkdirSync(path.join(runDir, 'shots'), { recursive: true });
 
-  const state = { app: 'stratcap', id, createdAt: new Date().toISOString(), pg: {}, api: {}, ui: {}, pids: {} };
+  const state = { app: 'stratcap', id, createdAt: new Date().toISOString(), coolingOffHours: Number(coolingOffHours), pg: {}, api: {}, ui: {}, pids: {} };
   const fail = async (message) => {
     L.writeState(runDir, state);
     console.error(message);
@@ -82,7 +86,7 @@ function start(command, args, options, logPath) {
     NODE_ENV: 'development', PORT: String(apiPort),
     DB_HOST: state.pg.host, DB_PORT: String(state.pg.port), DB_NAME: state.pg.database, DB_USER: state.pg.user, DB_PASSWORD: state.pg.password,
     MASTER_ENCRYPTION_KEY: random(32), JWT_SECRET: `verify-${random(16)}`, JWT_REFRESH_SECRET: `verify-${random(16)}`, SESSION_SECRET: `verify-${random(16)}`,
-    FRONTEND_URL: state.ui.url, RATE_LIMIT_MAX_REQUESTS: '5000',
+    FRONTEND_URL: state.ui.url, RATE_LIMIT_MAX_REQUESTS: '5000', WIRE_CHANGE_COOLING_OFF_HOURS: coolingOffHours,
     LOG_DIR: instance('logs'), UPLOAD_DIR: instance('uploads'), TS_NODE_TRANSPILE_ONLY: '1',
   };
   state.pids.backend = start(process.execPath, ['-r', path.join(__dirname, 'bind-loopback.cjs'), '-r', 'ts-node/register', 'src/index.ts'],

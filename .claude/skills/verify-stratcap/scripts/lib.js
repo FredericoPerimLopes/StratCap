@@ -40,7 +40,7 @@ function die(message, code = 2) {
 
 function parseArgs(argv) {
   const out = { _: [] };
-  const valued = new Set(['--name', '--pg-url', '--pg-image', '--chrome']);
+  const valued = new Set(['--name', '--pg-url', '--pg-image', '--chrome', '--cooling-off-hours']);
   for (let i = 0; i < argv.length; i++) {
     const t = argv[i];
     if (valued.has(t)) out[t.slice(2)] = argv[++i];
