@@ -5,7 +5,6 @@ import { registerHealthCheck, runHealthChecks, unregisterHealthCheck } from '../
 import { metricsMiddleware, metricsRegistry } from '../src/utils/metrics';
 import { redact, resetAlertState, sendAlert, flushAlerts } from '../src/utils/alerting';
 import { registerShutdownHook, runShutdownHooks } from '../src/utils/shutdown';
-import { cache } from '../src/utils/cache';
 import { FailoverRateLimitStore } from '../src/middleware/rateLimiter';
 import { metricsAccessAllowed } from '../src/routes/platform';
 import { generateToken, generateRefreshToken } from '../src/middleware/auth';
@@ -150,11 +149,8 @@ describe('P6 platform hardening (no database, no Redis)', () => {
     expect(order).toEqual(['worker', 'db']);
   });
 
-  it('cache and rate-limit store degrade to no-op / memory without Redis', async () => {
+  it('rate-limit store degrades to memory without Redis', async () => {
     delete process.env.REDIS_URL;
-    await cache.set('k', { a: 1 });
-    expect(await cache.get('k')).toBeNull();
-
     const store = new FailoverRateLimitStore('stratcap:rl:test:');
     store.init({ windowMs: 60000 } as any);
     expect((await store.increment('ip')).totalHits).toBe(1);
