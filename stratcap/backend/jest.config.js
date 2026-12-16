@@ -11,6 +11,7 @@ const DB_SUITES = [
   'src/tests/generalLedger.test.ts',
   'src/tests/globalEntity.test.ts',
   'tests/lifecycleEnforcement.test.ts',
+  'tests/paymentLifecycle.property.test.ts',
 ];
 const runDbSuites = process.env.RUN_DB_TESTS === 'true';
 const asPathPattern = (file) => `<rootDir>/${file.replace(/\./g, '\\.')}$`;

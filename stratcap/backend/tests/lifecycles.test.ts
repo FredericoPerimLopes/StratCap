@@ -1,7 +1,8 @@
 import fs from 'fs';
+import path from 'path';
 import { LIFECYCLES } from '../src/models/lifecycles';
 import { sequelize } from '../src/models';
-import { ANY, defineMachine, enforceLifecycles, IllegalTransitionError, Machine } from '../src/utils/stateMachine';
+import { ANY, checkedStatusChange, defineMachine, enforceLifecycles, IllegalTransitionError, Machine } from '../src/utils/stateMachine';
 import { renderStatecharts, STATECHARTS_FILE } from '../src/utils/statecharts';
 
 type Invoice = 'draft' | 'sent' | 'paid' | 'void';
@@ -105,5 +106,70 @@ describe('the lifecycle tables', () => {
     if (drawn !== renderStatecharts(LIFECYCLES)) {
       throw new Error('docs/status-lifecycles.md does not match models/lifecycles.ts. Run: npm run statecharts -w backend');
     }
+  });
+});
+
+describe('the declared rules, on the real models', () => {
+  // One wrong write per model with a rule. The hook refuses it before any SQL is sent, so no
+  // database is needed; the legal changes are exercised against Postgres by the services' suites.
+  const planted: Array<[model: string, from: string, to: string, why: string]> = [
+    ['ApprovalRequest', 'rejected', 'executed', 'a rejected request cannot be executed'],
+    ['BorrowingBase', 'draft', 'approved', 'a borrowing base is submitted before it is approved'],
+    ['Closing', 'completed', 'draft', 'a completed closing cannot be reopened'],
+    ['CreditDrawdown', 'pending', 'funded', 'a drawdown is approved before it is funded'],
+    ['CreditPaydown', 'cancelled', 'completed', 'a cancelled paydown cannot be completed'],
+    ['DistributionAllocation', 'pending', 'paid', 'an allocation is approved before it is paid'],
+    ['InvestorBankAccount', 'rejected', 'active', 'a rejected account cannot be activated'],
+    ['NotificationQueue', 'sent', 'pending', 'a sent email is not queued again'],
+    ['PaymentBatch', 'settled', 'draft', 'a settled batch cannot be reopened'],
+    ['PaymentInstruction', 'returned', 'settled', 'a returned payment cannot settle'],
+    ['WireChangeRequest', 'rejected', 'activated', 'a rejected wire change cannot take effect'],
+  ];
+
+  it('plant one wrong change for every model that has a rule', () => {
+    const withRules = Object.entries(LIFECYCLES as Record<string, Machine>).filter(([, m]) => m.open.length === 0).map(([name]) => name);
+    const preexisting = ['BankLineApplication', 'FXRevaluationRun', 'FeeCalculation', 'JournalEntry', 'SubscriptionApplication', 'SubscriptionSignature', 'WaterfallCalculation'];
+    expect(withRules.filter((name) => !preexisting.includes(name)).sort()).toEqual(planted.map(([name]) => name).sort());
+  });
+
+  it.each(planted)('%s: %s to %s is refused (%s)', async (name, from, to) => {
+    const model = sequelize.models[name];
+    const record = model.build({ id: 1, status: from }, { isNewRecord: false });
+    await expect(record.update({ status: to })).rejects.toMatchObject({ name: 'IllegalTransitionError', statusCode: 409, from, to });
+  });
+});
+
+describe('a raw SQL status change', () => {
+  it('is checked against the table before it runs', () => {
+    expect(checkedStatusChange(invoice, ['draft', 'sent'], 'void')).toEqual({ fromStatuses: ['draft', 'sent'], toStatus: 'void' });
+    expect(checkedStatusChange(invoice, ['sent'], 'sent')).toEqual({ fromStatuses: ['sent'], toStatus: 'sent' });
+    expect(() => checkedStatusChange(invoice, ['sent', 'paid'], 'void')).toThrow('Cannot move an invoice from paid to void. paid is final.');
+  });
+
+  // The model hooks do not see sequelize.query, so every raw UPDATE that sets a status must take
+  // its statuses from checkedStatusChange: `SET status = :toStatus` and `status IN (:fromStatuses)`.
+  it('is written only with the checked statuses, everywhere in src', () => {
+    const src = path.join(__dirname, '../src');
+    const files = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) return full.endsWith(path.join('db', 'migrations')) ? [] : files(full);
+      return /\.(ts|js)$/.test(entry.name) ? [full] : [];
+    });
+    const offenders: string[] = [];
+    let checked = 0;
+    for (const file of files(src)) {
+      const text = fs.readFileSync(file, 'utf8');
+      for (const [sql] of text.matchAll(/`[^`]*`/g)) {
+        const set = /\bUPDATE\b[\s\S]*?\bSET\b([\s\S]*?)(?:\bWHERE\b|\bFROM\b|\bRETURNING\b|`$)/i.exec(sql);
+        if (!set || !/(?:^|[\s,."])status"?\s*=/i.test(set[1])) continue;
+        checked += 1;
+        const guarded = /(?:^|[\s,."])status"?\s*=\s*:toStatus\b/i.test(set[1])
+          && /\bstatus\s+IN\s*\(:fromStatuses\)/i.test(sql)
+          && text.includes('checkedStatusChange');
+        if (!guarded) offenders.push(`${path.relative(src, file)}: ${sql.replace(/\s+/g, ' ').slice(0, 100)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    expect(checked).toBeGreaterThan(0);
   });
 });
