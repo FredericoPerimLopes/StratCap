@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import { body, param, query } from 'express-validator';
 import CapitalActivityController from '../controllers/CapitalActivityController';
 import { protect, authorize } from '../middleware/auth';
+import { checkRequest, field } from '../middleware/requestRules';
 // Mounted at /api: a router-level protect would also catch /api/auth/*, so each
 // route lists protect itself.
 const router = Router();
@@ -10,49 +10,54 @@ const capitalActivityController = new CapitalActivityController();
 const gpWrite = authorize('admin', 'manager', 'analyst');
 
 // Validation schemas
-const createCapitalCallValidation = [
-  body('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('eventNumber').isString().notEmpty().withMessage('Event number is required'),
-  body('eventDate').isISO8601().withMessage('Valid event date is required'),
-  body('dueDate').optional().isISO8601().withMessage('Valid due date is required'),
-  body('description').isString().notEmpty().withMessage('Description is required'),
-  body('totalAmount').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid total amount is required'),
-  body('baseAmount').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid base amount is required'),
-  body('feeAmount').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid fee amount is required'),
-  body('expenseAmount').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid expense amount is required'),
-  body('purpose').optional().isString(),
-  body('allocationMethod').isIn(['pro_rata', 'custom', 'class_based']).withMessage('Valid allocation method is required'),
-  body('customAllocations').optional().isArray(),
-  body('customAllocations.*.commitmentId').optional().isInt({ min: 1 }),
-  body('customAllocations.*.amount').optional().isDecimal({ decimal_digits: '0,2' }),
-  body('includeClasses').optional().isArray(),
-  body('excludeInvestors').optional().isArray(),
-];
+const amount = () => field().decimal(2);
 
-const createDistributionValidation = [
-  body('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('eventNumber').isString().notEmpty().withMessage('Event number is required'),
-  body('eventDate').isISO8601().withMessage('Valid event date is required'),
-  body('description').isString().notEmpty().withMessage('Description is required'),
-  body('totalDistributionAmount').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid total distribution amount is required'),
-  body('distributionBreakdown').isObject().withMessage('Distribution breakdown is required'),
-  body('distributionBreakdown.returnOfCapital').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid return of capital is required'),
-  body('distributionBreakdown.gain').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid gain is required'),
-  body('distributionBreakdown.carriedInterest').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid carried interest is required'),
-  body('distributionBreakdown.managementFees').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid management fees is required'),
-  body('distributionBreakdown.otherFees').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid other fees is required'),
-  body('distributionBreakdown.expenses').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid expenses is required'),
-  body('waterfallTier').optional().isInt({ min: 1 }),
-  body('includeClasses').optional().isArray(),
-  body('excludeInvestors').optional().isArray(),
-];
+const createCapitalCallValidation = checkRequest(
+  {
+    body: {
+      fundId: field().int({ min: 1 }).message('Valid fund ID is required'),
+      eventNumber: field().string().notEmpty().message('Event number is required'),
+      eventDate: field().iso8601().message('Valid event date is required'),
+      dueDate: field().skip().iso8601().message('Valid due date is required'),
+      description: field().string().notEmpty().message('Description is required'),
+      totalAmount: amount().message('Valid total amount is required'),
+      baseAmount: field().skip().decimal(2).message('Valid base amount is required'),
+      feeAmount: field().skip().decimal(2).message('Valid fee amount is required'),
+      expenseAmount: field().skip().decimal(2).message('Valid expense amount is required'),
+      purpose: field().skip().string(),
+      allocationMethod: field().oneOf(['pro_rata', 'custom', 'class_based']).message('Valid allocation method is required'),
+      customAllocations: field().skip().array(),
+      'customAllocations.*.commitmentId': field().skip().int({ min: 1 }),
+      'customAllocations.*.amount': field().skip().decimal(2),
+      includeClasses: field().skip().array(),
+      excludeInvestors: field().skip().array(),
+    },
+  },
+  'details'
+);
 
-const updatePaymentValidation = [
-  body('paidAmount').optional().isDecimal({ decimal_digits: '0,2' }).withMessage('Valid paid amount is required'),
-  body('paymentDate').optional().isISO8601().withMessage('Valid payment date is required'),
-  body('paidDate').optional().isISO8601().withMessage('Valid paid date is required'),
-  body('notes').optional().isString(),
-];
+const createDistributionValidation = checkRequest(
+  {
+    body: {
+      fundId: field().int({ min: 1 }).message('Valid fund ID is required'),
+      eventNumber: field().string().notEmpty().message('Event number is required'),
+      eventDate: field().iso8601().message('Valid event date is required'),
+      description: field().string().notEmpty().message('Description is required'),
+      totalDistributionAmount: amount().message('Valid total distribution amount is required'),
+      distributionBreakdown: field().object().message('Distribution breakdown is required'),
+      'distributionBreakdown.returnOfCapital': amount().message('Valid return of capital is required'),
+      'distributionBreakdown.gain': amount().message('Valid gain is required'),
+      'distributionBreakdown.carriedInterest': amount().message('Valid carried interest is required'),
+      'distributionBreakdown.managementFees': amount().message('Valid management fees is required'),
+      'distributionBreakdown.otherFees': amount().message('Valid other fees is required'),
+      'distributionBreakdown.expenses': amount().message('Valid expenses is required'),
+      waterfallTier: field().skip().int({ min: 1 }),
+      includeClasses: field().skip().array(),
+      excludeInvestors: field().skip().array(),
+    },
+  },
+  'details'
+);
 
 // Routes
 
@@ -64,13 +69,6 @@ const updatePaymentValidation = [
 router.get(
   '/funds/:fundId/capital-activities',
   protect,
-  [
-    param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-    query('eventType').optional().isIn(['capital_call', 'distribution', 'equalization', 'reallocation']),
-    query('status').optional().isIn(['draft', 'pending', 'approved', 'completed', 'cancelled']),
-    query('page').optional().isInt({ min: 1 }),
-    query('limit').optional().isInt({ min: 1, max: 100 }),
-  ],
   capitalActivityController.getCapitalActivities.bind(capitalActivityController)
 );
 
@@ -82,12 +80,6 @@ router.get(
 router.get(
   '/capital-activities',
   protect,
-  [
-    query('page').optional().isInt({ min: 1 }).withMessage('Page must be a positive integer'),
-    query('limit').optional().isInt({ min: 1, max: 100 }).withMessage('Limit must be between 1 and 100'),
-    query('eventType').optional().isIn(['capital_call', 'distribution', 'equalization', 'reallocation']),
-    query('status').optional().isIn(['draft', 'pending', 'approved', 'completed', 'cancelled']),
-  ],
   capitalActivityController.getCapitalActivities.bind(capitalActivityController)
 );
 
@@ -99,7 +91,6 @@ router.get(
 router.get(
   '/capital-activities/:id',
   protect,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getCapitalActivity.bind(capitalActivityController)
 );
 
@@ -138,7 +129,6 @@ router.put(
   '/capital-activities/:id/approve',
   protect,
   gpWrite,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
 
@@ -151,10 +141,6 @@ router.put(
   '/capital-activities/:id/cancel',
   protect,
   gpWrite,
-  [
-    param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
-    body('reason').optional().isString(),
-  ],
   capitalActivityController.cancelCapitalActivity.bind(capitalActivityController)
 );
 
@@ -167,7 +153,6 @@ router.put(
   '/capital-activities/:id',
   protect,
   gpWrite,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.updateCapitalActivity.bind(capitalActivityController)
 );
 
@@ -180,10 +165,6 @@ router.put(
   '/capital-allocations/:allocationId/payment',
   protect,
   gpWrite,
-  [
-    param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
-    ...updatePaymentValidation,
-  ],
   capitalActivityController.updateCapitalAllocationPayment.bind(capitalActivityController)
 );
 
@@ -196,10 +177,6 @@ router.put(
   '/distribution-allocations/:allocationId/payment',
   protect,
   gpWrite,
-  [
-    param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
-    ...updatePaymentValidation,
-  ],
   capitalActivityController.updateDistributionAllocationPayment.bind(capitalActivityController)
 );
 
@@ -211,7 +188,6 @@ router.put(
 router.get(
   '/capital-activities/:id/capital-call-summary',
   protect,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getCapitalCallSummary.bind(capitalActivityController)
 );
 
@@ -223,7 +199,6 @@ router.get(
 router.get(
   '/capital-activities/:id/distribution-summary',
   protect,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.getDistributionSummary.bind(capitalActivityController)
 );
 
@@ -236,10 +211,6 @@ router.post(
   '/capital-activities/:id/process-distribution-payments',
   protect,
   gpWrite,
-  [
-    param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
-    body('paymentDate').isISO8601().withMessage('Valid payment date is required'),
-  ],
   capitalActivityController.processDistributionPayments.bind(capitalActivityController)
 );
 
@@ -251,10 +222,6 @@ router.post(
 router.get(
   '/investors/:investorId/allocation-history',
   protect,
-  [
-    param('investorId').isInt({ min: 1 }).withMessage('Valid investor ID is required'),
-    query('fundId').optional().isInt({ min: 1 }),
-  ],
   capitalActivityController.getInvestorAllocationHistory.bind(capitalActivityController)
 );
 
@@ -266,7 +233,6 @@ router.get(
 router.get(
   '/funds/:fundId/allocation-metrics',
   protect,
-  [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getFundAllocationMetrics.bind(capitalActivityController)
 );
 
@@ -279,7 +245,6 @@ router.post(
   '/capital-allocations/:allocationId/send-reminder',
   protect,
   gpWrite,
-  [param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required')],
   capitalActivityController.sendCapitalCallReminder.bind(capitalActivityController)
 );
 
@@ -291,10 +256,6 @@ router.post(
 router.get(
   '/allocations/:allocationId/notifications/:type',
   protect,
-  [
-    param('allocationId').isInt({ min: 1 }).withMessage('Valid allocation ID is required'),
-    param('type').isIn(['capital', 'distribution']).withMessage('Valid allocation type is required'),
-  ],
   capitalActivityController.getNotificationHistory.bind(capitalActivityController)
 );
 
@@ -307,11 +268,6 @@ router.post(
   '/allocations/validate',
   protect,
   gpWrite,
-  [
-    body('allocations').isArray().withMessage('Allocations array is required'),
-    body('allocations.*.commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
-    body('allocations.*.amount').isDecimal({ decimal_digits: '0,2' }).withMessage('Valid amount is required'),
-  ],
   capitalActivityController.validateAllocations.bind(capitalActivityController)
 );
 
@@ -323,7 +279,6 @@ router.post(
 router.get(
   '/capital-activities/capital-calls/template/:fundId',
   protect,
-  [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getCapitalCallTemplate.bind(capitalActivityController)
 );
 
@@ -335,7 +290,6 @@ router.get(
 router.get(
   '/capital-activities/distributions/template/:fundId',
   protect,
-  [param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required')],
   capitalActivityController.getDistributionTemplate.bind(capitalActivityController)
 );
 
@@ -348,12 +302,6 @@ router.post(
   '/capital-activities/:id/notifications',
   protect,
   gpWrite,
-  [
-    param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required'),
-    body('recipients').isArray().withMessage('Recipients array is required'),
-    body('template').isString().notEmpty().withMessage('Template is required'),
-    body('customMessage').optional().isString(),
-  ],
   capitalActivityController.sendNotifications.bind(capitalActivityController)
 );
 
@@ -366,7 +314,6 @@ router.post(
   '/capital-activities/:id/complete',
   protect,
   gpWrite,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
 
@@ -379,7 +326,6 @@ router.post(
   '/capital-activities/:id/approve',
   protect,
   gpWrite,
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.approveCapitalActivity.bind(capitalActivityController)
 );
 
@@ -393,7 +339,6 @@ router.post(
   protect,
   gpWrite,
   authorize('admin', 'manager'),
-  [param('id').isInt({ min: 1 }).withMessage('Valid capital activity ID is required')],
   capitalActivityController.dispatchNotices.bind(capitalActivityController)
 );
 

@@ -1,8 +1,7 @@
 import express from 'express';
 import DocumentController from '../controllers/DocumentController';
 import { auth, authorize } from '../middleware/auth';
-import { handleExpressValidator } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { checkRequest, field } from '../middleware/requestRules';
 
 const router = express.Router();
 const documentController = new DocumentController();
@@ -10,69 +9,49 @@ const staff = authorize('admin', 'manager', 'analyst');
 const managers = authorize('admin', 'manager');
 
 // Validation rules
-const uploadDocumentValidation = [
-  body('category')
-    .isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'])
-    .withMessage('Invalid document category'),
-  body('entityType')
-    .isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'])
-    .withMessage('Invalid entity type'),
-  body('entityId')
-    .isInt({ min: 1 })
-    .withMessage('Valid entity ID is required'),
-  body('accessLevel')
-    .optional()
-    .isIn(['public', 'internal', 'confidential', 'restricted'])
-    .withMessage('Invalid access level'),
-  body('requiresApproval')
-    .optional()
-    .isBoolean()
-    .withMessage('Requires approval must be boolean'),
-];
+const CATEGORIES = ['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other'];
+const ENTITY_TYPES = ['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction'];
+const STATUSES = ['pending', 'processing', 'approved', 'rejected', 'archived'];
 
-const approveDocumentValidation = [
-  param('documentId').isUUID().withMessage('Valid document ID is required'),
-  body('decision')
-    .isIn(['approve', 'reject'])
-    .withMessage('Decision must be approve or reject'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
+const uploadDocumentValidation = checkRequest({
+  body: {
+    category: field().oneOf(CATEGORIES).message('Invalid document category'),
+    entityType: field().oneOf(ENTITY_TYPES).message('Invalid entity type'),
+    entityId: field().int({ min: 1 }).message('Valid entity ID is required'),
+    accessLevel: field().skip().oneOf(['public', 'internal', 'confidential', 'restricted']).message('Invalid access level'),
+    requiresApproval: field().skip().boolean().message('Requires approval must be boolean'),
+  },
+});
 
-const searchValidation = [
-  query('category')
-    .optional()
-    .isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-  query('entityType')
-    .optional()
-    .isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-  query('entityId')
-    .optional()
-    .isInt({ min: 1 }),
-  query('status')
-    .optional()
-    .isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
-  query('page').optional().isInt({ min: 1 }),
-  query('limit').optional().isInt({ min: 1, max: 100 }),
-];
+const approveDocumentValidation = checkRequest({
+  params: { documentId: field().uuid().message('Valid document ID is required') },
+  body: {
+    decision: field().oneOf(['approve', 'reject']).message('Decision must be approve or reject'),
+    comments: field().skip().length({ max: 1000 }).message('Comments must be less than 1000 characters'),
+  },
+});
 
-const bulkApprovalValidation = [
-  body('documentIds')
-    .isArray({ min: 1 })
-    .withMessage('Document IDs array is required'),
-  body('documentIds.*')
-    .isUUID()
-    .withMessage('All document IDs must be valid UUIDs'),
-  body('decision')
-    .isIn(['approve', 'reject'])
-    .withMessage('Decision must be approve or reject'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
+const searchValidation = checkRequest({
+  query: {
+    category: field().skip().oneOf(CATEGORIES),
+    entityType: field().skip().oneOf(ENTITY_TYPES),
+    entityId: field().skip().int({ min: 1 }),
+    status: field().skip().oneOf(STATUSES),
+    page: field().skip().int({ min: 1 }),
+    limit: field().skip().int({ min: 1, max: 100 }),
+  },
+});
+
+const bulkApprovalValidation = checkRequest({
+  body: {
+    documentIds: field().array({ min: 1 }).message('Document IDs array is required'),
+    'documentIds.*': field().uuid().message('All document IDs must be valid UUIDs'),
+    decision: field().oneOf(['approve', 'reject']).message('Decision must be approve or reject'),
+    comments: field().skip().length({ max: 1000 }).message('Comments must be less than 1000 characters'),
+  },
+});
+
+const documentIdValidation = checkRequest({ params: { documentId: field().uuid() } });
 
 // Routes
 // Static paths come before '/:documentId' so they are not captured as an ID.
@@ -86,7 +65,6 @@ router.get(
   '/',
   auth,
   searchValidation,
-  handleExpressValidator,
   documentController.searchDocuments
 );
 
@@ -101,7 +79,6 @@ router.post(
   staff,
   documentController.getUploadMiddleware(),
   uploadDocumentValidation,
-  handleExpressValidator,
   documentController.uploadDocument
 );
 
@@ -114,7 +91,6 @@ router.get(
   '/search',
   auth,
   searchValidation,
-  handleExpressValidator,
   documentController.searchDocuments
 );
 
@@ -126,13 +102,14 @@ router.get(
 router.get(
   '/statistics',
   auth,
-  [
-    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-    query('entityId').optional().isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    query: {
+      entityType: field().skip().oneOf(ENTITY_TYPES),
+      entityId: field().skip().int({ min: 1 }),
+      dateFrom: field().skip().iso8601(),
+      dateTo: field().skip().iso8601(),
+    },
+  }),
   documentController.getDocumentStatistics
 );
 
@@ -144,11 +121,7 @@ router.get(
 router.get(
   '/approvals/pending',
   auth,
-  [
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('entityType').optional().isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-  ],
-  handleExpressValidator,
+  checkRequest({ query: { category: field().skip().oneOf(CATEGORIES), entityType: field().skip().oneOf(ENTITY_TYPES) } }),
   documentController.getPendingApprovals
 );
 
@@ -162,7 +135,6 @@ router.post(
   auth,
   managers,
   bulkApprovalValidation,
-  handleExpressValidator,
   documentController.bulkApproveDocuments
 );
 
@@ -174,13 +146,10 @@ router.post(
 router.get(
   '/entity/:entityType/:entityId',
   auth,
-  [
-    param('entityType').isIn(['fund', 'investor', 'commitment', 'closing', 'transfer', 'transaction']),
-    param('entityId').isInt({ min: 1 }),
-    query('category').optional().isIn(['kyc', 'aml', 'legal', 'closing', 'transfer', 'compliance', 'financial', 'other']),
-    query('status').optional().isIn(['pending', 'processing', 'approved', 'rejected', 'archived']),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { entityType: field().oneOf(ENTITY_TYPES), entityId: field().int({ min: 1 }) },
+    query: { category: field().skip().oneOf(CATEGORIES), status: field().skip().oneOf(STATUSES) },
+  }),
   documentController.getDocumentsByEntity
 );
 
@@ -192,8 +161,7 @@ router.get(
 router.get(
   '/:documentId',
   auth,
-  [param('documentId').isUUID()],
-  handleExpressValidator,
+  documentIdValidation,
   documentController.getDocument
 );
 
@@ -205,8 +173,7 @@ router.get(
 router.get(
   '/:documentId/download',
   auth,
-  [param('documentId').isUUID()],
-  handleExpressValidator,
+  documentIdValidation,
   documentController.downloadDocument
 );
 
@@ -218,8 +185,7 @@ router.get(
 router.get(
   '/:documentId/download-url',
   auth,
-  [param('documentId').isUUID()],
-  handleExpressValidator,
+  documentIdValidation,
   documentController.getDownloadUrl
 );
 
@@ -233,11 +199,10 @@ router.put(
   auth,
   staff,
   documentController.getUploadMiddleware(),
-  [
-    param('documentId').isUUID(),
-    body('changes').isLength({ min: 1, max: 500 }).withMessage('Changes description is required'),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { documentId: field().uuid() },
+    body: { changes: field().length({ min: 1, max: 500 }).message('Changes description is required') },
+  }),
   documentController.updateDocumentVersion
 );
 
@@ -251,7 +216,6 @@ router.post(
   auth,
   managers,
   approveDocumentValidation,
-  handleExpressValidator,
   documentController.approveDocument
 );
 
@@ -264,11 +228,7 @@ router.delete(
   '/:documentId',
   auth,
   staff, // DocumentService narrows this to the uploader, an admin or a manager
-  [
-    param('documentId').isUUID(),
-    body('reason').optional().isLength({ max: 500 }),
-  ],
-  handleExpressValidator,
+  checkRequest({ params: { documentId: field().uuid() }, body: { reason: field().skip().length({ max: 500 }) } }),
   documentController.deleteDocument
 );
 
@@ -280,8 +240,7 @@ router.delete(
 router.get(
   '/:documentId/versions',
   auth,
-  [param('documentId').isUUID()],
-  handleExpressValidator,
+  documentIdValidation,
   documentController.getDocumentVersions
 );
 

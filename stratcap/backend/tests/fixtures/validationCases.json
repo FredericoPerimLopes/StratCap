@@ -1,0 +1,2059 @@
+[
+  {
+    "method": "get",
+    "path": "/api/funds/:fundId/capital-activities",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "eventType",
+        "good": "capital_call"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "eventType",
+        "good": "capital_call"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities/:id",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/capital-calls",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "body",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "eventNumber",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "eventDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "dueDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "description",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "totalAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "baseAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "feeAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "expenseAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "purpose",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "allocationMethod",
+        "good": "pro_rata"
+      },
+      {
+        "location": "body",
+        "path": "customAllocations",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "customAllocations.*.commitmentId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "customAllocations.*.amount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "includeClasses",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "excludeInvestors",
+        "good": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/distributions",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "body",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "eventNumber",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "eventDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "description",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "totalDistributionAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown",
+        "good": {
+          "a": "1"
+        }
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.returnOfCapital",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.gain",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.carriedInterest",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.managementFees",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.otherFees",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "distributionBreakdown.expenses",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "waterfallTier",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "includeClasses",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "excludeInvestors",
+        "good": [
+          1
+        ]
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/capital-activities/:id/approve",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/capital-activities/:id/cancel",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "reason",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/capital-activities/:id",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/capital-allocations/:allocationId/payment",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "allocationId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "paidAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "paymentDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "paidDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "notes",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/distribution-allocations/:allocationId/payment",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "allocationId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "paidAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "paymentDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "paidDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "notes",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities/:id/capital-call-summary",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities/:id/distribution-summary",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/:id/process-distribution-payments",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "paymentDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investors/:investorId/allocation-history",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "investorId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/funds/:fundId/allocation-metrics",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-allocations/:allocationId/send-reminder",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "allocationId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/allocations/:allocationId/notifications/:type",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "allocationId",
+        "good": "1"
+      },
+      {
+        "location": "params",
+        "path": "type",
+        "good": "capital"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/allocations/validate",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "body",
+        "path": "allocations",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "allocations.*.commitmentId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "allocations.*.amount",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities/capital-calls/template/:fundId",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/capital-activities/distributions/template/:fundId",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/:id/notifications",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "recipients",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "template",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "customMessage",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/:id/complete",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/:id/approve",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/capital-activities/:id/dispatch-notices",
+    "router": "capitalActivity",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/closings/fund/:fundId/initialize",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "closingType",
+        "good": "initial"
+      },
+      {
+        "location": "body",
+        "path": "closingDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/closings/:closingId/steps",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "closingId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/closings/:closingId/steps/:stepNumber",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "closingId",
+        "good": "1"
+      },
+      {
+        "location": "params",
+        "path": "stepNumber",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/closings/:closingId/summary",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "closingId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/closings/:closingId/validate",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "closingId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/closings/:closingId/clone",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "closingId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/closings/fund/:fundId",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      },
+      {
+        "location": "query",
+        "path": "closingType",
+        "good": "initial"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/closings/fund/:fundId/equalization/calculate",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "endDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "interestRate",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/closings/fund/:fundId/equalization/apply",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "equalizationSummary",
+        "good": {
+          "a": "1"
+        }
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/closings/equalization/interest-rate/recommended",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "query",
+        "path": "effectiveDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/closings/equalization/interest/calculate",
+    "router": "closing",
+    "fields": [
+      {
+        "location": "body",
+        "path": "principal",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "interestRate",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "endDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      },
+      {
+        "location": "query",
+        "path": "transferType",
+        "good": "full"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/investor-transfers/",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "body",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "commitmentId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transferorId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transfereeId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transferType",
+        "good": "full"
+      },
+      {
+        "location": "body",
+        "path": "transferAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transferPercentage",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transferDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "effectiveDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "transferReason",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "pricePerUnit",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "totalConsideration",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "notes",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/investor-transfers/commitment/:commitmentId/transferor/:transferorId/initialize",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "commitmentId",
+        "good": "1"
+      },
+      {
+        "location": "params",
+        "path": "transferorId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "transferType",
+        "good": "full"
+      },
+      {
+        "location": "body",
+        "path": "transferDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "effectiveDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "transferReason",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/fund/:fundId",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      },
+      {
+        "location": "query",
+        "path": "transferType",
+        "good": "full"
+      },
+      {
+        "location": "query",
+        "path": "transferorId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "transfereeId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/investor/:investorId",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "investorId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "draft"
+      },
+      {
+        "location": "query",
+        "path": "transferType",
+        "good": "full"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/fund/:fundId/statistics",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/approvals/pending",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/investor-transfers/approvals/bulk",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "body",
+        "path": "transferIds",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "transferIds.*",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "comments",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/investor-transfers/:transferId/steps/:stepNumber",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      },
+      {
+        "location": "params",
+        "path": "stepNumber",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/:transferId/summary",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/:transferId",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/investor-transfers/:transferId/submit",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/investor-transfers/:transferId/cancel",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "reason",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/investor-transfers/:transferId/validate",
+    "router": "investorTransfer",
+    "fields": [
+      {
+        "location": "params",
+        "path": "transferId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/funds/:fundId/management-fees/calculate",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "periodStartDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "periodEndDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "basisType",
+        "good": "nav"
+      },
+      {
+        "location": "body",
+        "path": "customBasisAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "isAccrual",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "useTimeWeighted",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/calculations/:calculationId/true-up",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "calculationId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "actualBasisAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "reason",
+        "good": "2024-01-15"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/funds/:fundId/carried-interest/calculate",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "asOfDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "distributionAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "useAccrualMethod",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "onDistribution",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/fees/funds/:fundId/calculations",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "endDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "feeType",
+        "good": "management"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/calculations/:calculationId/post",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "calculationId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/calculations/:calculationId/reverse",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "calculationId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "reason",
+        "good": "2024-01-15"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/calculations/:calculationId/offsets",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "calculationId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "offsetType",
+        "good": "transaction_fee"
+      },
+      {
+        "location": "body",
+        "path": "offsetAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "description",
+        "good": "2024-01-15"
+      },
+      {
+        "location": "body",
+        "path": "sourceReference",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "offsetDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/offsets/:offsetId/approve",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "offsetId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "userId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/fees/offsets/pending",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/fees/funds/:fundId/offsets/summary",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "year",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/fees/funds/:fundId/basis/snapshot",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "asOfDate",
+        "good": "2024"
+      },
+      {
+        "location": "body",
+        "path": "basisData",
+        "good": {
+          "a": "1"
+        }
+      },
+      {
+        "location": "body",
+        "path": "currency",
+        "good": "USD"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/fees/funds/:fundId/basis/history",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "basisType",
+        "good": "nav"
+      },
+      {
+        "location": "query",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "endDate",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/fees/funds/:fundId/summary",
+    "router": "fees",
+    "fields": [
+      {
+        "location": "params",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "year",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/",
+    "router": "document",
+    "fields": [
+      {
+        "location": "query",
+        "path": "category",
+        "good": "kyc"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "fund"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "pending"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/documents/upload",
+    "router": "document",
+    "fields": [
+      {
+        "location": "body",
+        "path": "category",
+        "good": "kyc"
+      },
+      {
+        "location": "body",
+        "path": "entityType",
+        "good": "fund"
+      },
+      {
+        "location": "body",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "accessLevel",
+        "good": "public"
+      },
+      {
+        "location": "body",
+        "path": "requiresApproval",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/search",
+    "router": "document",
+    "fields": [
+      {
+        "location": "query",
+        "path": "category",
+        "good": "kyc"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "fund"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "pending"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/statistics",
+    "router": "document",
+    "fields": [
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "fund"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "dateFrom",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "dateTo",
+        "good": "2024"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/approvals/pending",
+    "router": "document",
+    "fields": [
+      {
+        "location": "query",
+        "path": "category",
+        "good": "kyc"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "fund"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/documents/approvals/bulk",
+    "router": "document",
+    "fields": [
+      {
+        "location": "body",
+        "path": "documentIds",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "documentIds.*",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      },
+      {
+        "location": "body",
+        "path": "decision",
+        "good": "approve"
+      },
+      {
+        "location": "body",
+        "path": "comments",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/entity/:entityType/:entityId",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "entityType",
+        "good": "fund"
+      },
+      {
+        "location": "params",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "category",
+        "good": "kyc"
+      },
+      {
+        "location": "query",
+        "path": "status",
+        "good": "pending"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/:documentId",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/:documentId/download",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/:documentId/download-url",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/documents/:documentId/version",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      },
+      {
+        "location": "body",
+        "path": "changes",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/documents/:documentId/approve",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      },
+      {
+        "location": "body",
+        "path": "decision",
+        "good": "approve"
+      },
+      {
+        "location": "body",
+        "path": "comments",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "delete",
+    "path": "/api/documents/:documentId",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      },
+      {
+        "location": "body",
+        "path": "reason",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/documents/:documentId/versions",
+    "router": "document",
+    "fields": [
+      {
+        "location": "params",
+        "path": "documentId",
+        "good": "123e4567-e89b-42d3-a456-426614174000"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/audit/logs",
+    "router": "audit",
+    "fields": [
+      {
+        "location": "query",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "endDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "userId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "action",
+        "good": "create"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/audit/export",
+    "router": "audit",
+    "fields": [
+      {
+        "location": "query",
+        "path": "startDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "endDate",
+        "good": "2024"
+      },
+      {
+        "location": "query",
+        "path": "userId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "action",
+        "good": "create"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "fundId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "format",
+        "good": "csv"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/governance/approvals/mine",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "query",
+        "path": "status",
+        "good": "pending"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "limit",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/governance/approvals/:id",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/governance/approvals/:id/approve",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "comment",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/governance/approvals/:id/reject",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "comment",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/governance/approvals/:id/cancel",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "comment",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "put",
+    "path": "/api/governance/policies/:actionType",
+    "router": "governance",
+    "fields": [
+      {
+        "location": "params",
+        "path": "actionType",
+        "good": "true"
+      },
+      {
+        "location": "body",
+        "path": "enabled",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "thresholdAmount",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "approverRoles",
+        "good": [
+          1
+        ]
+      },
+      {
+        "location": "body",
+        "path": "approverRoles.*",
+        "good": "admin"
+      },
+      {
+        "location": "body",
+        "path": "requiredApprovals",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "expiryHours",
+        "good": "1"
+      },
+      {
+        "location": "body",
+        "path": "description",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/notifications/queue",
+    "router": "notifications",
+    "fields": [
+      {
+        "location": "query",
+        "path": "status",
+        "good": "pending"
+      },
+      {
+        "location": "query",
+        "path": "entityType",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "entityId",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "page",
+        "good": "1"
+      },
+      {
+        "location": "query",
+        "path": "pageSize",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/notifications/queue/:id/retry",
+    "router": "notifications",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "post",
+    "path": "/api/notifications/queue/:id/cancel",
+    "router": "notifications",
+    "fields": [
+      {
+        "location": "params",
+        "path": "id",
+        "good": "1"
+      }
+    ]
+  },
+  {
+    "method": "get",
+    "path": "/api/storage/download/:token",
+    "router": "storage",
+    "fields": [
+      {
+        "location": "params",
+        "path": "token",
+        "good": "abcdefgh12.ijklmnop34"
+      }
+    ]
+  }
+]

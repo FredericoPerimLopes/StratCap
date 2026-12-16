@@ -1,5 +1,4 @@
 import { Request, Response } from 'express';
-import { validationResult } from 'express-validator';
 import CapitalActivity from '../models/CapitalActivity';
 import { writableFields } from '../middleware/writableFields';
 import CapitalAllocation from '../models/CapitalAllocation';
@@ -186,11 +185,6 @@ class CapitalActivityController {
    */
   async createCapitalCall(req: Request, res: Response) {
     try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return sendError(res, 400, 'Validation failed', errors.array());
-      }
-
       const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
@@ -215,11 +209,6 @@ class CapitalActivityController {
    */
   async createDistribution(req: Request, res: Response) {
     try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return sendError(res, 400, 'Validation failed', errors.array());
-      }
-
       const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');

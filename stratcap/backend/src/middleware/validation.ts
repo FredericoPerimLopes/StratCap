@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
 import Joi from 'joi';
-import { validationResult } from 'express-validator';
 import { AppError } from './errorHandler';
 
 const formatJoiError = (error: Joi.ValidationError): string =>
@@ -65,19 +64,6 @@ export const validateQuery = (schema: Joi.ObjectSchema) => {
     replaceQuery(req, value);
     next();
   };
-};
-
-// Finishes an express-validator chain: turns collected errors into a 400.
-export const handleExpressValidator = (req: Request, _res: Response, next: NextFunction): void => {
-  const result = validationResult(req);
-  if (!result.isEmpty()) {
-    const message = result
-      .array()
-      .map((e: any) => e.msg)
-      .join(', ');
-    return next(new AppError(message, 400));
-  }
-  next();
 };
 
 // ---- Field helpers -------------------------------------------------------

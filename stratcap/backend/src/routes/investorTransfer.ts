@@ -1,8 +1,7 @@
 import express from 'express';
 import InvestorTransferController from '../controllers/InvestorTransferController';
 import { authorize, protect } from '../middleware/auth';
-import { handleExpressValidator } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { checkRequest, field } from '../middleware/requestRules';
 
 const router = express.Router();
 const investorTransferController = new InvestorTransferController();
@@ -13,60 +12,55 @@ const staff = authorize('admin', 'manager', 'analyst');
 const managers = authorize('admin', 'manager');
 
 // Validation rules
-const initializeTransferValidation = [
-  param('commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
-  param('transferorId').isInt({ min: 1 }).withMessage('Valid transferor ID is required'),
-  body('transferType')
-    .isIn(['full', 'partial'])
-    .withMessage('Transfer type must be full or partial'),
-  body('transferDate')
-    .isISO8601()
-    .withMessage('Valid transfer date is required'),
-  body('effectiveDate')
-    .isISO8601()
-    .withMessage('Valid effective date is required'),
-  body('transferReason')
-    .isLength({ min: 1, max: 500 })
-    .withMessage('Transfer reason is required and must be less than 500 characters'),
-];
-
-const updateStepValidation = [
-  param('transferId').isInt({ min: 1 }).withMessage('Valid transfer ID is required'),
-  param('stepNumber').isInt({ min: 1, max: 5 }).withMessage('Step number must be between 1 and 5'),
-];
-
-const bulkApprovalValidation = [
-  body('transferIds')
-    .isArray({ min: 1 })
-    .withMessage('Transfer IDs array is required'),
-  body('transferIds.*')
-    .isInt({ min: 1 })
-    .withMessage('All transfer IDs must be valid integers'),
-  body('comments')
-    .optional()
-    .isLength({ max: 1000 })
-    .withMessage('Comments must be less than 1000 characters'),
-];
-
 const TRANSFER_STATUSES = ['draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'];
 
-const createTransferValidation = [
-  body('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('commitmentId').isInt({ min: 1 }).withMessage('Valid commitment ID is required'),
-  body('transferorId').isInt({ min: 1 }).withMessage('Valid transferor ID is required'),
-  body('transfereeId').optional({ values: 'falsy' }).isInt({ min: 1 }).withMessage('Transferee ID must be a valid ID'),
-  body('transferType').isIn(['full', 'partial']).withMessage('Transfer type must be full or partial'),
-  body('transferAmount').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Transfer amount must be a non-negative number'),
-  body('transferPercentage').optional({ values: 'falsy' }).isFloat({ min: 0, max: 100 }).withMessage('Transfer percentage must be between 0 and 100'),
-  body('transferDate').isISO8601().withMessage('Valid transfer date is required'),
-  body('effectiveDate').isISO8601().withMessage('Valid effective date is required'),
-  body('transferReason')
-    .isLength({ min: 1, max: 500 })
-    .withMessage('Transfer reason is required and must be less than 500 characters'),
-  body('pricePerUnit').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Price per unit must be a non-negative number'),
-  body('totalConsideration').optional({ values: 'falsy' }).isFloat({ min: 0 }).withMessage('Total consideration must be a non-negative number'),
-  body('notes').optional({ values: 'falsy' }).isString().isLength({ max: 5000 }),
-];
+const initializeTransferValidation = checkRequest({
+  params: {
+    commitmentId: field().int({ min: 1 }).message('Valid commitment ID is required'),
+    transferorId: field().int({ min: 1 }).message('Valid transferor ID is required'),
+  },
+  body: {
+    transferType: field().oneOf(['full', 'partial']).message('Transfer type must be full or partial'),
+    transferDate: field().iso8601().message('Valid transfer date is required'),
+    effectiveDate: field().iso8601().message('Valid effective date is required'),
+    transferReason: field().length({ min: 1, max: 500 }).message('Transfer reason is required and must be less than 500 characters'),
+  },
+});
+
+const updateStepValidation = checkRequest({
+  params: {
+    transferId: field().int({ min: 1 }).message('Valid transfer ID is required'),
+    stepNumber: field().int({ min: 1, max: 5 }).message('Step number must be between 1 and 5'),
+  },
+});
+
+const bulkApprovalValidation = checkRequest({
+  body: {
+    transferIds: field().array({ min: 1 }).message('Transfer IDs array is required'),
+    'transferIds.*': field().int({ min: 1 }).message('All transfer IDs must be valid integers'),
+    comments: field().skip().length({ max: 1000 }).message('Comments must be less than 1000 characters'),
+  },
+});
+
+const createTransferValidation = checkRequest({
+  body: {
+    fundId: field().int({ min: 1 }).message('Valid fund ID is required'),
+    commitmentId: field().int({ min: 1 }).message('Valid commitment ID is required'),
+    transferorId: field().int({ min: 1 }).message('Valid transferor ID is required'),
+    transfereeId: field().skip('falsy').int({ min: 1 }).message('Transferee ID must be a valid ID'),
+    transferType: field().oneOf(['full', 'partial']).message('Transfer type must be full or partial'),
+    transferAmount: field().skip('falsy').float({ min: 0 }).message('Transfer amount must be a non-negative number'),
+    transferPercentage: field().skip('falsy').float({ min: 0, max: 100 }).message('Transfer percentage must be between 0 and 100'),
+    transferDate: field().iso8601().message('Valid transfer date is required'),
+    effectiveDate: field().iso8601().message('Valid effective date is required'),
+    transferReason: field().length({ min: 1, max: 500 }).message('Transfer reason is required and must be less than 500 characters'),
+    pricePerUnit: field().skip('falsy').float({ min: 0 }).message('Price per unit must be a non-negative number'),
+    totalConsideration: field().skip('falsy').float({ min: 0 }).message('Total consideration must be a non-negative number'),
+    notes: field().skip('falsy').string().length({ max: 5000 }),
+  },
+});
+
+const transferIdValidation = checkRequest({ params: { transferId: field().int({ min: 1 }) } });
 
 // Routes
 // Static paths come before '/:transferId' so they are not captured as an ID.
@@ -78,14 +72,15 @@ const createTransferValidation = [
  */
 router.get(
   '/',
-  [
-    query('fundId').optional().isInt({ min: 1 }),
-    query('status').optional().isIn(TRANSFER_STATUSES),
-    query('transferType').optional().isIn(['full', 'partial']),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    query: {
+      fundId: field().skip().int({ min: 1 }),
+      status: field().skip().oneOf(TRANSFER_STATUSES),
+      transferType: field().skip().oneOf(['full', 'partial']),
+      dateFrom: field().skip().iso8601(),
+      dateTo: field().skip().iso8601(),
+    },
+  }),
   investorTransferController.listTransfers
 );
 
@@ -98,7 +93,6 @@ router.post(
   '/',
   staff,
   createTransferValidation,
-  handleExpressValidator,
   investorTransferController.createTransfer
 );
 
@@ -111,7 +105,6 @@ router.post(
   '/commitment/:commitmentId/transferor/:transferorId/initialize',
   staff,
   initializeTransferValidation,
-  handleExpressValidator,
   investorTransferController.initializeTransfer
 );
 
@@ -122,20 +115,19 @@ router.post(
  */
 router.get(
   '/fund/:fundId',
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('status').optional().isIn([
-      'draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'
-    ]),
-    query('transferType').optional().isIn(['full', 'partial']),
-    query('transferorId').optional().isInt({ min: 1 }),
-    query('transfereeId').optional().isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-    query('page').optional().isInt({ min: 1 }),
-    query('limit').optional().isInt({ min: 1, max: 100 }),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { fundId: field().int({ min: 1 }) },
+    query: {
+      status: field().skip().oneOf(TRANSFER_STATUSES),
+      transferType: field().skip().oneOf(['full', 'partial']),
+      transferorId: field().skip().int({ min: 1 }),
+      transfereeId: field().skip().int({ min: 1 }),
+      dateFrom: field().skip().iso8601(),
+      dateTo: field().skip().iso8601(),
+      page: field().skip().int({ min: 1 }),
+      limit: field().skip().int({ min: 1, max: 100 }),
+    },
+  }),
   investorTransferController.getTransfersForFund
 );
 
@@ -146,16 +138,15 @@ router.get(
  */
 router.get(
   '/investor/:investorId',
-  [
-    param('investorId').isInt({ min: 1 }),
-    query('status').optional().isIn([
-      'draft', 'submitted', 'under_review', 'approved', 'completed', 'rejected', 'cancelled'
-    ]),
-    query('transferType').optional().isIn(['full', 'partial']),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { investorId: field().int({ min: 1 }) },
+    query: {
+      status: field().skip().oneOf(TRANSFER_STATUSES),
+      transferType: field().skip().oneOf(['full', 'partial']),
+      dateFrom: field().skip().iso8601(),
+      dateTo: field().skip().iso8601(),
+    },
+  }),
   investorTransferController.getTransfersByInvestor
 );
 
@@ -166,12 +157,10 @@ router.get(
  */
 router.get(
   '/fund/:fundId/statistics',
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { fundId: field().int({ min: 1 }) },
+    query: { dateFrom: field().skip().iso8601(), dateTo: field().skip().iso8601() },
+  }),
   investorTransferController.getTransferStatistics
 );
 
@@ -182,8 +171,7 @@ router.get(
  */
 router.get(
   '/approvals/pending',
-  [query('fundId').optional().isInt({ min: 1 })],
-  handleExpressValidator,
+  checkRequest({ query: { fundId: field().skip().int({ min: 1 }) } }),
   investorTransferController.getPendingApprovals
 );
 
@@ -196,7 +184,6 @@ router.post(
   '/approvals/bulk',
   managers,
   bulkApprovalValidation,
-  handleExpressValidator,
   investorTransferController.bulkApproveTransfers
 );
 
@@ -209,7 +196,6 @@ router.put(
   '/:transferId/steps/:stepNumber',
   staff,
   updateStepValidation,
-  handleExpressValidator,
   investorTransferController.updateTransferStep
 );
 
@@ -220,8 +206,7 @@ router.put(
  */
 router.get(
   '/:transferId/summary',
-  [param('transferId').isInt({ min: 1 })],
-  handleExpressValidator,
+  transferIdValidation,
   investorTransferController.getTransferSummary
 );
 
@@ -232,8 +217,7 @@ router.get(
  */
 router.get(
   '/:transferId',
-  [param('transferId').isInt({ min: 1 })],
-  handleExpressValidator,
+  transferIdValidation,
   investorTransferController.getTransfer
 );
 
@@ -245,8 +229,7 @@ router.get(
 router.post(
   '/:transferId/submit',
   staff,
-  [param('transferId').isInt({ min: 1 })],
-  handleExpressValidator,
+  transferIdValidation,
   investorTransferController.submitTransfer
 );
 
@@ -258,11 +241,10 @@ router.post(
 router.post(
   '/:transferId/cancel',
   staff,
-  [
-    param('transferId').isInt({ min: 1 }),
-    body('reason').isLength({ min: 1, max: 500 }).withMessage('Cancellation reason is required'),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { transferId: field().int({ min: 1 }) },
+    body: { reason: field().length({ min: 1, max: 500 }).message('Cancellation reason is required') },
+  }),
   investorTransferController.cancelTransfer
 );
 
@@ -273,8 +255,7 @@ router.post(
  */
 router.get(
   '/:transferId/validate',
-  [param('transferId').isInt({ min: 1 })],
-  handleExpressValidator,
+  transferIdValidation,
   investorTransferController.validateTransfer
 );
 
