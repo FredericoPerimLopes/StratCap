@@ -9,7 +9,7 @@ import Investment from '../models/Investment';
 import { InvestorClass } from '../models/InvestorClass';
 import GlobalEntity from '../models/GlobalEntity';
 import { sequelize } from '../models';
-import { generateTestToken } from '../utils/testHelpers';
+import { generateTestToken } from './helpers';
 
 describe('Global Entity Management API', () => {
   let authToken: string;

@@ -8,7 +8,7 @@ import User from '../models/User';
 import Fund from '../models/Fund';
 import FundFamily from '../models/FundFamily';
 import { sequelize } from '../models';
-import { generateTestToken } from '../utils/testHelpers';
+import { generateTestToken } from './helpers';
 
 describe('Credit Facility Management API', () => {
   let authToken: string;
