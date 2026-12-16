@@ -10,6 +10,8 @@ COPY frontend/package.json ./frontend/package.json
 RUN npm ci --workspace=frontend --include-workspace-root
 
 COPY frontend ./frontend
+# The response types the frontend shares with the backend.
+COPY backend/src/types/apiEnvelope.ts ./backend/src/types/apiEnvelope.ts
 
 ARG VITE_API_URL=/api
 ENV VITE_API_URL=$VITE_API_URL

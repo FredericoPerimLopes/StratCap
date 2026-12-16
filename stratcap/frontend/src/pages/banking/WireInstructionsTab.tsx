@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import { investorAPI } from '../../services/api';
-import { apiErrorMessage, asList } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf } from '../../utils/apiData';
 import bankingAPI, { BankDetailsInput, MaskedBankAccount, WireChangeStatus, WireChangeView } from '../../services/bankingApi';
 import BankDetailsFields, { bankDetailsPayload, emptyBankDetails, RAIL_LABELS } from './BankDetailsFields';
 
@@ -51,7 +51,7 @@ const WireInstructionsTab: React.FC<Props> = ({ canDecide }) => {
     setError(null);
     try {
       const [inv, accts, reqs] = await Promise.all([
-        investorAPI.getAll({ limit: 100 }).then((r) => asList(r.data)),
+        investorAPI.getAll({ limit: 100 }).then((r) => rowsOf(r.data)),
         bankingAPI.listAccounts(),
         bankingAPI.listWireChanges(),
       ]);

@@ -25,7 +25,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon } from '@mui/icons-material';
 import { commitmentAPI, fundAPI, investorAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatDateShort, formatMoney, rowsOf, todayISO, toNumber } from '../../utils/apiData';
 
 type CommitmentStatus = 'pending' | 'active' | 'suspended' | 'terminated';
 
@@ -66,9 +66,9 @@ const CommitmentsPage: React.FC = () => {
         fundAPI.getAll({ limit: 100 }),
         investorAPI.getAll({ limit: 100 }),
       ]);
-      setCommitments(asList(commitRes.data));
-      setFunds(asList(fundRes.data));
-      setInvestors(asList(investorRes.data));
+      setCommitments(rowsOf(commitRes.data));
+      setFunds(rowsOf(fundRes.data));
+      setInvestors(rowsOf(investorRes.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load commitments'));
     } finally {
@@ -90,10 +90,10 @@ const CommitmentsPage: React.FC = () => {
     setClassesLoading(true);
     fundAPI
       .getInvestorClasses(Number(form.fundId))
-      .then((res) => asList(res.data))
+      .then((res) => rowsOf(res.data))
       .catch(async () => {
         const res = await fundAPI.getById(Number(form.fundId));
-        return asList((res.data as any)?.data?.investorClasses);
+        return dataOf<any>(res.data).investorClasses ?? [];
       })
       .then((list) => {
         if (cancelled) return;

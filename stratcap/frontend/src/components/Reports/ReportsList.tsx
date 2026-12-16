@@ -22,7 +22,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, MailOutline as DispatchIcon, Assessment as ReportIcon } from '@mui/icons-material';
 import { fundAPI, reportAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 import { RootState } from '../../store/store';
 import {
   DELIVERY_STATE_COLOR,
@@ -51,7 +51,7 @@ const ReportsList: React.FC = () => {
   const loadHistory = useCallback(async () => {
     try {
       const historyRes = await reportAPI.getDispatchHistory({ limit: 25 });
-      setDispatchHistory(asList(historyRes.data));
+      setDispatchHistory(rowsOf(historyRes.data));
     } catch {
       setDispatchHistory([]);
     }
@@ -60,8 +60,8 @@ const ReportsList: React.FC = () => {
   const loadReports = async () => {
     try {
       const [dashRes, fundRes] = await Promise.all([reportAPI.getDashboard(), fundAPI.getAll({ limit: 100 })]);
-      setDashboard(asRecord(dashRes.data) || {});
-      setFunds(asList(fundRes.data));
+      setDashboard(dataOf(dashRes.data) || {});
+      setFunds(rowsOf(fundRes.data));
       await loadHistory();
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load reporting data'));
@@ -101,7 +101,7 @@ const ReportsList: React.FC = () => {
     setDispatchStatus(null);
     try {
       const res = await reportAPI.dispatchFundK1(fund.id, taxYear);
-      const data = asRecord<any>(res.data);
+      const data = dataOf<any>(res.data);
       const alreadyQueued = data?.alreadyQueued ? `, ${data.alreadyQueued} already queued or sent` : '';
       setDispatchStatus(
         `${fund.code} K-1 (${taxYear}): queued ${data?.queued ?? data?.dispatched ?? 0} for delivery${alreadyQueued}, skipped ${data?.skipped ?? 0}, failed ${data?.failed ?? 0}. Emails are sent in the background; see Dispatch History.`
@@ -124,8 +124,8 @@ const ReportsList: React.FC = () => {
 
   const fundMetrics = dashboard?.fundMetrics || {};
   const investorMetrics = dashboard?.investorMetrics || {};
-  const transactions: any[] = asList(dashboard?.recentActivity?.transactions);
-  const upcoming: any[] = asList(dashboard?.upcomingActivities?.capitalActivities);
+  const transactions: any[] = dashboard?.recentActivity?.transactions ?? [];
+  const upcoming: any[] = dashboard?.upcomingActivities?.capitalActivities ?? [];
   const byStatus: Record<string, number> = fundMetrics.byStatus || {};
 
   const tiles = [

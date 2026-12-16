@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '../../store';
 import { fetchFundFamilyById, fetchFundFamilySummary } from '../../store/slices/fundFamilySlice';
 import { commitmentAPI, fundAPI } from '../../services/api';
-import { asList, formatFiscalYearEnd, toNumber } from '../../utils/apiData';
+import { rowsOf, formatFiscalYearEnd, toNumber } from '../../utils/apiData';
 import {
   Box,
   Typography,
@@ -91,10 +91,10 @@ const FundFamilyDetails: React.FC = () => {
           fundAPI.getAll({ limit: 100 }),
           commitmentAPI.getAll({ limit: 100 }).catch(() => null),
         ]);
-        const familyFunds = asList(fundsRes.data).filter(
+        const familyFunds = rowsOf(fundsRes.data).filter(
           (fund: any) => Number(fund.fundFamilyId) === Number(currentFundFamily.id)
         );
-        const commitments = commitmentsRes ? asList(commitmentsRes.data) : [];
+        const commitments = commitmentsRes ? rowsOf(commitmentsRes.data) : [];
 
         const transformedFunds: FundData[] = familyFunds.map((fund: any) => {
           const fundCommitments = commitments.filter(

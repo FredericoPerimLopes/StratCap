@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { Op } from 'sequelize';
 import GlobalEntity from '../models/GlobalEntity';
 import { Fund, FundFamily, InvestorEntity, Commitment } from '../models';
+import { pageInfo, sendError, sendOk } from '../utils/respond';
 
 /**
  * Parse a list of integer ids from a query value: "1,2,3", ["1","2"], or a single number.
@@ -224,17 +225,10 @@ export class GlobalEntityController {
         (!sourceFilter || e.sourceType === sourceFilter)
       );
 
-      res.json({
-        success: true,
-        data: filtered,
-        total: filtered.length,
-      });
+      sendOk(res, filtered);
     } catch (error) {
       console.error('Error getting entity directory:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get entity directory'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get entity directory');
     }
   };
 
@@ -387,22 +381,16 @@ export class GlobalEntityController {
       metrics.topPerformers.sort((a, b) => b.score - a.score);
       metrics.topPerformers = metrics.topPerformers.slice(0, 10);
 
-      res.json({
-        success: true,
-        data: {
-          metrics,
-          period,
-          generatedAt: new Date(),
-          entitiesAnalyzed: entities.length
-        }
+      sendOk(res, {
+        metrics,
+        period,
+        generatedAt: new Date(),
+        entitiesAnalyzed: entities.length
       });
 
     } catch (error) {
       console.error('Error getting global metrics:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get global metrics'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get global metrics');
     }
   };
 
@@ -422,7 +410,7 @@ export class GlobalEntityController {
       if (fundIds !== undefined) {
         const ids = parseIdList(fundIds);
         if (ids.length === 0) {
-          res.status(400).json({ success: false, error: 'fundIds must be a comma-separated list of integer IDs' });
+          sendError(res, 400, 'fundIds must be a comma-separated list of integer IDs');
           return;
         }
         fundFilter.entityId = { [Op.in]: ids };
@@ -554,17 +542,11 @@ export class GlobalEntityController {
         }
       }
 
-      res.json({
-        success: true,
-        data: analytics
-      });
+      sendOk(res, analytics);
 
     } catch (error) {
       console.error('Error getting cross-fund analytics:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get cross-fund analytics'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get cross-fund analytics');
     }
   };
 
@@ -576,10 +558,7 @@ export class GlobalEntityController {
       const { entityType, entityId, depth = '2' } = req.query;
 
       if (!entityType || !entityId) {
-        res.status(400).json({
-          success: false,
-          error: 'entityType and entityId are required'
-        });
+        sendError(res, 400, 'entityType and entityId are required');
         return;
       }
 
@@ -590,24 +569,15 @@ export class GlobalEntityController {
       );
 
       if (!relationshipMap) {
-        res.status(404).json({
-          success: false,
-          error: 'Entity not found'
-        });
+        sendError(res, 404, 'Entity not found');
         return;
       }
 
-      res.json({
-        success: true,
-        data: relationshipMap
-      });
+      sendOk(res, relationshipMap);
 
     } catch (error) {
       console.error('Error getting relationship map:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get relationship map'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get relationship map');
     }
   };
 
@@ -642,15 +612,15 @@ export class GlobalEntityController {
       const rawLimit = req.query.limit;
       const rawOffset = req.query.offset;
       if (rawPage !== undefined && (!/^\d+$/.test(String(rawPage)) || Number(rawPage) < 1)) {
-        res.status(400).json({ success: false, error: 'Invalid page parameter' });
+        sendError(res, 400, 'Invalid page parameter');
         return;
       }
       if (rawLimit !== undefined && (!/^\d+$/.test(String(rawLimit)) || Number(rawLimit) < 1)) {
-        res.status(400).json({ success: false, error: 'Invalid limit parameter' });
+        sendError(res, 400, 'Invalid limit parameter');
         return;
       }
       if (rawOffset !== undefined && !/^\d+$/.test(String(rawOffset))) {
-        res.status(400).json({ success: false, error: 'Invalid offset parameter' });
+        sendError(res, 400, 'Invalid offset parameter');
         return;
       }
       const pageNum = parseInt(page as string, 10);
@@ -660,25 +630,11 @@ export class GlobalEntityController {
 
       const paginatedEntities = entities.slice(startIndex, endIndex);
 
-      res.json({
-        success: true,
-        data: {
-          entities: paginatedEntities,
-          pagination: {
-            page: pageNum,
-            limit: pageSize,
-            total: entities.length,
-            totalPages: Math.ceil(entities.length / pageSize)
-          }
-        }
-      });
+      sendOk(res, paginatedEntities, { pagination: pageInfo(pageNum, pageSize, entities.length) });
 
     } catch (error) {
       console.error('Error searching entities:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to search entities'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to search entities');
     }
   };
 
@@ -690,19 +646,13 @@ export class GlobalEntityController {
       const { entityIds, metric = 'performance', period = '1y' } = req.query;
 
       if (!entityIds) {
-        res.status(400).json({
-          success: false,
-          error: 'entityIds parameter is required'
-        });
+        sendError(res, 400, 'entityIds parameter is required');
         return;
       }
 
       const ids = parseIdList(entityIds);
       if (ids.length === 0) {
-        res.status(400).json({
-          success: false,
-          error: 'entityIds must be a comma-separated list of integer IDs'
-        });
+        sendError(res, 400, 'entityIds must be a comma-separated list of integer IDs');
         return;
       }
       
@@ -782,17 +732,11 @@ export class GlobalEntityController {
           percentile: ((comparison.entities.length - index) / comparison.entities.length) * 100
         }));
 
-      res.json({
-        success: true,
-        data: comparison
-      });
+      sendOk(res, comparison);
 
     } catch (error) {
       console.error('Error getting performance comparison:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get performance comparison'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get performance comparison');
     }
   };
 
@@ -803,20 +747,14 @@ export class GlobalEntityController {
     try {
       const investorIdNum = parsePositiveIntParam(req.params.investorId);
       if (investorIdNum === null) {
-        res.status(404).json({
-          success: false,
-          error: 'Investor entity not found'
-        });
+        sendError(res, 404, 'Investor entity not found');
         return;
       }
 
       const investorEntity = await GlobalEntity.findByEntityReference('investor', investorIdNum);
       
       if (!investorEntity) {
-        res.status(404).json({
-          success: false,
-          error: 'Investor entity not found'
-        });
+        sendError(res, 404, 'Investor entity not found');
         return;
       }
 
@@ -894,17 +832,11 @@ export class GlobalEntityController {
         }
       }
 
-      res.json({
-        success: true,
-        data: summary
-      });
+      sendOk(res, summary);
 
     } catch (error) {
       console.error('Error getting investor summary:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get investor summary'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investor summary');
     }
   };
 
@@ -916,20 +848,14 @@ export class GlobalEntityController {
       const investorIdNum = parsePositiveIntParam(req.params.investorId);
       const { includeMetrics = 'true' } = req.query;
       if (investorIdNum === null) {
-        res.status(404).json({
-          success: false,
-          error: 'Investor entity not found'
-        });
+        sendError(res, 404, 'Investor entity not found');
         return;
       }
 
       const investorEntity = await GlobalEntity.findByEntityReference('investor', investorIdNum);
       
       if (!investorEntity) {
-        res.status(404).json({
-          success: false,
-          error: 'Investor entity not found'
-        });
+        sendError(res, 404, 'Investor entity not found');
         return;
       }
 
@@ -1006,17 +932,11 @@ export class GlobalEntityController {
         }
       }
 
-      res.json({
-        success: true,
-        data: portfolio
-      });
+      sendOk(res, portfolio);
 
     } catch (error) {
       console.error('Error getting investor portfolio:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get investor portfolio'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investor portfolio');
     }
   };
 
@@ -1027,36 +947,24 @@ export class GlobalEntityController {
     try {
       const fundIdNum = parsePositiveIntParam(req.params.fundId);
       if (fundIdNum === null) {
-        res.status(404).json({
-          success: false,
-          error: 'Fund entity not found'
-        });
+        sendError(res, 404, 'Fund entity not found');
         return;
       }
 
       const fundEntity = await GlobalEntity.findByEntityReference('fund', fundIdNum);
       
       if (!fundEntity) {
-        res.status(404).json({
-          success: false,
-          error: 'Fund entity not found'
-        });
+        sendError(res, 404, 'Fund entity not found');
         return;
       }
 
       const summary = await this.buildFundSummary(fundEntity);
 
-      res.json({
-        success: true,
-        data: summary
-      });
+      sendOk(res, summary);
 
     } catch (error) {
       console.error('Error getting fund summary:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get fund summary'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get fund summary');
     }
   };
 
@@ -1067,20 +975,14 @@ export class GlobalEntityController {
     try {
       const fundIdNum = parsePositiveIntParam(req.params.fundId);
       if (fundIdNum === null) {
-        res.status(404).json({
-          success: false,
-          error: 'Fund entity not found'
-        });
+        sendError(res, 404, 'Fund entity not found');
         return;
       }
 
       const fundEntity = await GlobalEntity.findByEntityReference('fund', fundIdNum);
       
       if (!fundEntity) {
-        res.status(404).json({
-          success: false,
-          error: 'Fund entity not found'
-        });
+        sendError(res, 404, 'Fund entity not found');
         return;
       }
 
@@ -1138,17 +1040,11 @@ export class GlobalEntityController {
       // Sort investors by commitment size
       investorBase.investors.sort((a, b) => (b.commitment || 0) - (a.commitment || 0));
 
-      res.json({
-        success: true,
-        data: investorBase
-      });
+      sendOk(res, investorBase);
 
     } catch (error) {
       console.error('Error getting fund investor base:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get fund investor base'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get fund investor base');
     }
   };
 
@@ -1159,20 +1055,14 @@ export class GlobalEntityController {
     try {
       const investmentIdNum = parsePositiveIntParam(req.params.investmentId);
       if (investmentIdNum === null) {
-        res.status(404).json({
-          success: false,
-          error: 'Investment entity not found'
-        });
+        sendError(res, 404, 'Investment entity not found');
         return;
       }
 
       const investmentEntity = await GlobalEntity.findByEntityReference('investment', investmentIdNum);
       
       if (!investmentEntity) {
-        res.status(404).json({
-          success: false,
-          error: 'Investment entity not found'
-        });
+        sendError(res, 404, 'Investment entity not found');
         return;
       }
 
@@ -1197,17 +1087,11 @@ export class GlobalEntityController {
         performanceHistory: investmentEntity.performanceData
       };
 
-      res.json({
-        success: true,
-        data: summary
-      });
+      sendOk(res, summary);
 
     } catch (error) {
       console.error('Error getting investment summary:', error);
-      res.status(500).json({
-        success: false,
-        error: error instanceof Error ? error.message : 'Failed to get investment summary'
-      });
+      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investment summary');
     }
   };
 

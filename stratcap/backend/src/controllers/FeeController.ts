@@ -10,6 +10,7 @@ import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import FeeBasis from '../models/FeeBasis';
 import { AppError } from '../middleware/errorHandler';
+import { sendError, sendOk } from '../utils/respond';
 
 const BASIS_TYPES = ['nav', 'commitments', 'invested_capital'] as const;
 type BasisType = typeof BASIS_TYPES[number];
@@ -45,32 +46,23 @@ class FeeController {
       } = req.body;
 
       if (!periodStartDate || !periodEndDate) {
-        res.status(400).json({
-          success: false,
-          message: 'Period start date and end date are required',
-        });
+        sendError(res, 400, 'Period start date and end date are required');
         return;
       }
 
       // basisType is optional: omitted lets ManagementFeeService resolve the post-investment-period
       // step-down (invested capital at the post-investment rate) instead of defaulting to NAV.
       if (basisType !== undefined && basisType !== null && !(BASIS_TYPES as readonly string[]).includes(basisType)) {
-        res.status(400).json({
-          success: false,
-          message: `basisType must be one of: ${BASIS_TYPES.join(', ')}`,
-        });
+        sendError(res, 400, `basisType must be one of: ${BASIS_TYPES.join(', ')}`);
         return;
       }
       if (useStepDown !== undefined && useStepDown !== null && typeof useStepDown !== 'boolean') {
-        res.status(400).json({
-          success: false,
-          message: 'useStepDown must be a boolean',
-        });
+        sendError(res, 400, 'useStepDown must be a boolean');
         return;
       }
 
       if (isNaN(new Date(periodStartDate).getTime()) || isNaN(new Date(periodEndDate).getTime())) {
-        res.status(400).json({ success: false, message: 'Period start date and end date must be valid dates' });
+        sendError(res, 400, 'Period start date and end date must be valid dates');
         return;
       }
 
@@ -88,23 +80,17 @@ class FeeController {
         ? await this.managementFeeService.calculateTimeWeightedManagementFee(params)
         : await this.managementFeeService.calculateManagementFee(params);
 
-      res.json({
-        success: true,
-        data: {
-          calculationId: result.calculation.id,
-          basisAmount: result.basisAmount.toString(),
-          grossFeeAmount: result.grossFeeAmount.toString(),
-          netFeeAmount: result.netFeeAmount.toString(),
-          appliedOffsets: result.appliedOffsets.toString(),
-          appliedWaivers: result.appliedWaivers.toString(),
-          calculation: result.calculation,
-        },
+      sendOk(res, {
+        calculationId: result.calculation.id,
+        basisAmount: result.basisAmount.toString(),
+        grossFeeAmount: result.grossFeeAmount.toString(),
+        netFeeAmount: result.netFeeAmount.toString(),
+        appliedOffsets: result.appliedOffsets.toString(),
+        appliedWaivers: result.appliedWaivers.toString(),
+        calculation: result.calculation,
       });
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -122,10 +108,7 @@ class FeeController {
       } = req.body;
 
       if (!asOfDate) {
-        res.status(400).json({
-          success: false,
-          message: 'As of date is required',
-        });
+        sendError(res, 400, 'As of date is required');
         return;
       }
 
@@ -142,23 +125,17 @@ class FeeController {
             useAccrualMethod,
           });
 
-      res.json({
-        success: true,
-        data: {
-          calculationId: result.calculation.id,
-          totalReturns: result.totalReturns.toString(),
-          preferredReturn: result.preferredReturn.toString(),
-          excessReturns: result.excessReturns.toString(),
-          carriedInterestAmount: result.carriedInterestAmount.toString(),
-          carriedInterestRate: result.carriedInterestRate.toString(),
-          calculation: result.calculation,
-        },
+      sendOk(res, {
+        calculationId: result.calculation.id,
+        totalReturns: result.totalReturns.toString(),
+        preferredReturn: result.preferredReturn.toString(),
+        excessReturns: result.excessReturns.toString(),
+        carriedInterestAmount: result.carriedInterestAmount.toString(),
+        carriedInterestRate: result.carriedInterestRate.toString(),
+        calculation: result.calculation,
       });
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -171,10 +148,7 @@ class FeeController {
       const { actualBasisAmount, reason } = req.body;
 
       if (!actualBasisAmount || !reason) {
-        res.status(400).json({
-          success: false,
-          message: 'Actual basis amount and reason are required',
-        });
+        sendError(res, 400, 'Actual basis amount and reason are required');
         return;
       }
 
@@ -184,15 +158,9 @@ class FeeController {
         reason
       );
 
-      res.json({
-        success: true,
-        data: trueUpCalculation,
-      });
+      sendOk(res, trueUpCalculation);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -228,15 +196,9 @@ class FeeController {
         order: [['period_start_date', 'DESC']],
       });
 
-      res.json({
-        success: true,
-        data: calculations,
-      });
+      sendOk(res, calculations);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -251,15 +213,9 @@ class FeeController {
         parseInt(calculationId)
       );
 
-      res.json({
-        success: true,
-        data: calculation,
-      });
+      sendOk(res, calculation);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -272,10 +228,7 @@ class FeeController {
       const { reason } = req.body;
 
       if (!reason) {
-        res.status(400).json({
-          success: false,
-          message: 'Reversal reason is required',
-        });
+        sendError(res, 400, 'Reversal reason is required');
         return;
       }
 
@@ -284,15 +237,9 @@ class FeeController {
         reason
       );
 
-      res.json({
-        success: true,
-        data: calculation,
-      });
+      sendOk(res, calculation);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -309,15 +256,9 @@ class FeeController {
 
       const offset = await this.offsetService.createOffset(offsetData);
 
-      res.status(201).json({
-        success: true,
-        data: offset,
-      });
+      sendOk(res, offset, { status: 201 });
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -334,15 +275,9 @@ class FeeController {
         userId || 1 // Default user ID for demo
       );
 
-      res.json({
-        success: true,
-        data: offset,
-      });
+      sendOk(res, offset);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -357,15 +292,9 @@ class FeeController {
         fundId ? parseInt(fundId as string) : undefined
       );
 
-      res.json({
-        success: true,
-        data: offsets,
-      });
+      sendOk(res, offsets);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -394,15 +323,9 @@ class FeeController {
         offsetCount: summary.offsetCount,
       };
 
-      res.json({
-        success: true,
-        data: serializedSummary,
-      });
+      sendOk(res, serializedSummary);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -415,10 +338,7 @@ class FeeController {
       const { asOfDate, basisData, currency = 'USD' } = req.body;
 
       if (!asOfDate || !basisData) {
-        res.status(400).json({
-          success: false,
-          message: 'As of date and basis data are required',
-        });
+        sendError(res, 400, 'As of date and basis data are required');
         return;
       }
 
@@ -429,15 +349,9 @@ class FeeController {
         currency
       );
 
-      res.status(201).json({
-        success: true,
-        data: snapshots,
-      });
+      sendOk(res, snapshots, { status: 201 });
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -468,15 +382,9 @@ class FeeController {
         order: [['as_of_date', 'DESC']],
       });
 
-      res.json({
-        success: true,
-        data: basisHistory,
-      });
+      sendOk(res, basisHistory);
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -566,26 +474,20 @@ class FeeController {
         ])
       );
 
-      res.json({
-        success: true,
-        data: {
-          year: parseInt(year as string),
-          summary: {
-            totalManagementFees: totalManagementFees.toString(),
-            totalCarriedInterest: totalCarriedInterest.toString(),
-            totalOffsets: totalOffsets.toString(),
-            totalWaivers: totalWaivers.toString(),
-            totalNetFees: totalManagementFees.plus(totalCarriedInterest).toString(),
-            calculationCount: calculations.length,
-          },
-          monthlyData: serializedMonthlyData,
+      sendOk(res, {
+        year: parseInt(year as string),
+        summary: {
+          totalManagementFees: totalManagementFees.toString(),
+          totalCarriedInterest: totalCarriedInterest.toString(),
+          totalOffsets: totalOffsets.toString(),
+          totalWaivers: totalWaivers.toString(),
+          totalNetFees: totalManagementFees.plus(totalCarriedInterest).toString(),
+          calculationCount: calculations.length,
         },
+        monthlyData: serializedMonthlyData,
       });
     } catch (error) {
-      res.status(statusFor(error)).json({
-        success: false,
-        message: error instanceof Error ? error.message : 'Unknown error occurred',
-      });
+      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 }

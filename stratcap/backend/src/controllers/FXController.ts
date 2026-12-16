@@ -6,6 +6,7 @@ import fxRevaluationService from '../services/fx/FxRevaluationService';
 import { AppError } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { fxRevaluationPostInput, fxRevaluationReverseInput } from '../services/governance/fxActions';
+import { sendError, sendOk } from '../utils/respond';
 
 const parsePositiveId = (raw: unknown, label = 'id'): number => {
   const n = Number(raw);
@@ -42,7 +43,7 @@ export class FXController {
         startDate: startDate as string | undefined,
         endDate: endDate as string | undefined,
       });
-      res.status(200).json({ success: true, data: rates });
+      sendOk(res, rates);
     } catch (error) {
       next(error);
     }
@@ -55,7 +56,7 @@ export class FXController {
         ...req.body,
         createdBy: userId ? Number(userId) : undefined,
       });
-      res.status(201).json({ success: true, data: record });
+      sendOk(res, record, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -71,7 +72,7 @@ export class FXController {
         rateType,
         asOfDate,
       });
-      res.status(200).json({ success: true, data: conversion });
+      sendOk(res, conversion);
     } catch (error) {
       next(error);
     }
@@ -83,7 +84,7 @@ export class FXController {
       const targetCurrency = req.query.targetCurrency as string | undefined;
       const asOfDate = req.query.asOfDate as string | undefined;
       const report = await FXService.translateTrialBalance(fundId, targetCurrency, asOfDate);
-      res.status(200).json({ success: true, data: report });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -94,7 +95,8 @@ export class FXController {
       const provider = req.body?.provider === undefined ? undefined : String(req.body.provider);
       const result = await fxFeedService.syncNow({ provider, trigger: 'manual', userId: requireUserId(req) });
       const status = result.status === 'success' ? 200 : result.status === 'skipped' ? 409 : 502;
-      res.status(status).json({ success: result.status === 'success', data: result });
+      if (result.status === 'success') sendOk(res, result);
+      else sendError(res, status, result.reason || 'The FX feed sync did not complete', result);
     } catch (error) {
       next(error);
     }
@@ -109,7 +111,7 @@ export class FXController {
         limit: limit !== undefined ? Number(limit) : undefined,
         offset: offset !== undefined ? Number(offset) : undefined,
       });
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
       next(error);
     }
@@ -118,7 +120,7 @@ export class FXController {
   getFeedStatus = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const summary = await fxFeedService.getFeedSummary();
-      res.status(200).json({ success: true, data: { ...summary, scheduler: fxFeedScheduler.getState() } });
+      sendOk(res, { ...summary, scheduler: fxFeedScheduler.getState() });
     } catch (error) {
       next(error);
     }
@@ -130,7 +132,7 @@ export class FXController {
       const data = await fxRevaluationService.preview(fundId, req.body?.periodEndDate, {
         maxRateAgeDays: req.body?.maxRateAgeDays,
       });
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
       next(error);
     }
@@ -149,7 +151,7 @@ export class FXController {
         autoReverse,
         userId: requireUserId(req),
       });
-      res.status(201).json({ success: true, data });
+      sendOk(res, data, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -167,7 +169,7 @@ export class FXController {
         reason: req.body?.reason,
         userId: requireUserId(req),
       });
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
       next(error);
     }
@@ -178,7 +180,7 @@ export class FXController {
       const fundId = req.query.fundId !== undefined ? parsePositiveId(req.query.fundId, 'fundId') : undefined;
       const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
       const data = await fxRevaluationService.listRuns({ fundId, limit });
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
       next(error);
     }
@@ -187,7 +189,7 @@ export class FXController {
   getRevaluationRun = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const data = await fxRevaluationService.getRun(parsePositiveId(req.params.runId, 'runId'));
-      res.status(200).json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
       next(error);
     }

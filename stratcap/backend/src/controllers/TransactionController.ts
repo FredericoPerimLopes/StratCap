@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import { Transaction, Fund, Commitment, CapitalActivity, InvestorEntity } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { pageInfo, sendOk } from '../utils/respond';
 
 export class TransactionController {
   constructor() {
@@ -120,10 +121,7 @@ export class TransactionController {
         ]
       });
 
-      res.status(201).json({
-        success: true,
-        data: createdTransaction,
-      });
+      sendOk(res, createdTransaction, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -210,18 +208,7 @@ export class TransactionController {
         offset
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          transactions: rows,
-          pagination: {
-            currentPage: Number(page),
-            totalPages: Math.ceil(count / Number(limit)),
-            totalItems: count,
-            itemsPerPage: Number(limit)
-          }
-        },
-      });
+      sendOk(res, rows, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -262,10 +249,7 @@ export class TransactionController {
         throw new AppError('Transaction not found', 404);
       }
 
-      res.status(200).json({
-        success: true,
-        data: transaction,
-      });
+      sendOk(res, transaction);
     } catch (error) {
       next(error);
     }
@@ -312,10 +296,7 @@ export class TransactionController {
         ]
       });
 
-      res.status(200).json({
-        success: true,
-        data: updatedTransaction,
-      });
+      sendOk(res, updatedTransaction);
     } catch (error) {
       next(error);
     }
@@ -367,14 +348,10 @@ export class TransactionController {
       // Update commitment calculations
       await this.updateCommitmentCalculations(transaction.commitmentId);
 
-      res.status(200).json({
-        success: true,
-        data: {
-          originalTransaction: transaction,
-          reversalTransaction
-        },
-        message: 'Transaction reversed successfully',
-      });
+      sendOk(res, {
+        originalTransaction: transaction,
+        reversalTransaction
+      }, { message: 'Transaction reversed successfully' });
     } catch (error) {
       next(error);
     }
@@ -458,13 +435,10 @@ export class TransactionController {
         return acc;
       }, {});
 
-      res.status(200).json({
-        success: true,
-        data: {
-          summary,
-          totalTransactions: transactions.length,
-          groupBy
-        },
+      sendOk(res, {
+        summary,
+        totalTransactions: transactions.length,
+        groupBy
       });
     } catch (error) {
       next(error);
@@ -530,13 +504,10 @@ export class TransactionController {
         transactionTypes: {} as Record<string, number>
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          batchId,
-          transactions,
-          summary: batchSummary
-        },
+      sendOk(res, {
+        batchId,
+        transactions,
+        summary: batchSummary
       });
     } catch (error) {
       next(error);

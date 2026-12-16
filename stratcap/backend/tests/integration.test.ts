@@ -127,7 +127,7 @@ describe('Integration Tests', () => {
         })
         .expect(201);
 
-      const capitalCall = capitalCallResponse.body.capitalActivity;
+      const capitalCall = capitalCallResponse.body.data.capitalActivity;
       expect(capitalCall.totalAmount).toBe('5000000.00');
 
       // 6. Approve Capital Call
@@ -137,7 +137,7 @@ describe('Integration Tests', () => {
         .expect(200);
 
       // 7. Mark allocation paid so waterfall pref & return math see funded cash
-      const allocId = capitalCallResponse.body.allocations[0].id;
+      const allocId = capitalCallResponse.body.data.allocations[0].id;
       await request(app)
         .put(`/api/capital-allocations/${allocId}/payment`)
         .set('Authorization', `Bearer ${authToken}`)
@@ -485,7 +485,7 @@ describe('Integration Tests', () => {
 
       expect(page1Response.body.data.length).toBe(10);
       expect(page1Response.body.pagination.total).toBe(25);
-      expect(page1Response.body.pagination.pages).toBe(3);
+      expect(page1Response.body.pagination.totalPages).toBe(3);
 
       const page3Response = await request(app)
         .get('/api/funds')

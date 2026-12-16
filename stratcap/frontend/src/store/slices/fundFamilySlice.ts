@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { fundFamilyAPI } from '../../services/api';
-import { apiErrorMessage, asList } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf } from '../../utils/apiData';
+import type { Pagination } from '../../types/api';
 
 export interface FundFamily {
   id: number;
@@ -30,12 +31,7 @@ interface FundFamilyState {
   loading: boolean;
   isLoading: boolean;
   error: string | null;
-  pagination: {
-    total: number;
-    page: number;
-    limit: number;
-    pages: number;
-  } | null;
+  pagination: Pagination | null;
 }
 
 const initialState: FundFamilyState = {
@@ -53,7 +49,7 @@ export const fetchFundFamilies = createAsyncThunk(
   'fundFamily/fetchFundFamilies',
   async (params?: { page?: number; limit?: number; search?: string; status?: string }) => {
     const response = await fundFamilyAPI.getAll(params);
-    return response.data;
+    return { rows: rowsOf<FundFamily>(response.data), pagination: response.data.pagination ?? null };
   }
 );
 
@@ -129,8 +125,8 @@ const fundFamilySlice = createSlice({
       })
       .addCase(fetchFundFamilies.fulfilled, (state, action) => {
         state.isLoading = false;
-        state.fundFamilies = asList(action.payload);
-        state.pagination = action.payload.pagination || null;
+        state.fundFamilies = action.payload.rows;
+        state.pagination = action.payload.pagination;
       })
       .addCase(fetchFundFamilies.rejected, (state, action) => {
         state.isLoading = false;

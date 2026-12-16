@@ -16,6 +16,7 @@ import {
   stateCookieOptions,
   unsealState,
 } from '../services/sso/ssoState';
+import { sendError, sendOk } from '../utils/respond';
 
 const MAX_SAML_RESPONSE_LENGTH = 512 * 1024;
 export const LOGIN_CODE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -78,12 +79,12 @@ export class SsoController {
   config(_req: Request, res: Response): void {
     res.set('Cache-Control', 'no-store');
     // registrationOpen lets the login page hide its sign-up link when self-registration is closed.
-    res.status(200).json({ success: true, data: { ...getPublicSsoConfig(), registrationOpen: isPublicRegistrationAllowed() } });
+    sendOk(res, { ...getPublicSsoConfig(), registrationOpen: isPublicRegistrationAllowed() });
   }
 
   async oidcLogin(req: Request, res: Response): Promise<void> {
     if (!getOidcSettings().enabled) {
-      res.status(404).json({ success: false, message: 'OIDC sign-in is not enabled' });
+      sendError(res, 404, 'OIDC sign-in is not enabled');
       return;
     }
     try {
@@ -114,7 +115,7 @@ export class SsoController {
 
   async samlLogin(req: Request, res: Response): Promise<void> {
     if (!getSamlSettings().enabled) {
-      res.status(404).json({ success: false, message: 'SAML sign-in is not enabled' });
+      sendError(res, 404, 'SAML sign-in is not enabled');
       return;
     }
     try {
@@ -149,7 +150,7 @@ export class SsoController {
 
   samlMetadata(_req: Request, res: Response): void {
     if (!getSamlSettings().enabled) {
-      res.status(404).json({ success: false, message: 'SAML sign-in is not enabled' });
+      sendError(res, 404, 'SAML sign-in is not enabled');
       return;
     }
     res.type('application/samlmetadata+xml').status(200).send(samlMetadataXml());
@@ -158,7 +159,7 @@ export class SsoController {
   async exchange(req: Request, res: Response): Promise<void> {
     const code = req.body?.code;
     if (typeof code !== 'string' || !LOGIN_CODE_PATTERN.test(code)) {
-      res.status(400).json({ success: false, message: 'A valid sign-in code is required' });
+      sendError(res, 400, 'A valid sign-in code is required');
       return;
     }
     try {
@@ -167,20 +168,14 @@ export class SsoController {
       if ('failure' in result) {
         recordSsoEvent(req, { provider: 'sso', success: false, userId: result.userId, reason: `exchange_${result.failure}` });
         // 400/403 rather than 401 so the SPA's refresh-on-401 interceptor stays out of it.
-        res.status(result.failure === 'account_deactivated' ? 403 : 400).json({
-          success: false,
-          message: 'This sign-in link is invalid or has expired. Please sign in again.',
-        });
+        sendError(res, result.failure === 'account_deactivated' ? 403 : 400, 'This sign-in link is invalid or has expired. Please sign in again.');
         return;
       }
       setSessionCookies(res, result.token, result.refreshToken);
-      res.status(200).json({
-        success: true,
-        data: { user: toPublicUser(result.user), token: result.token, refreshToken: result.refreshToken },
-      });
+      sendOk(res, { user: toPublicUser(result.user), token: result.token, refreshToken: result.refreshToken });
     } catch (error) {
       logger.error('SSO code exchange error', { error: error instanceof Error ? error.stack : String(error) });
-      res.status(500).json({ success: false, message: 'Single sign-on could not be completed' });
+      sendError(res, 500, 'Single sign-on could not be completed');
     }
   }
 }

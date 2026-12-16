@@ -151,10 +151,10 @@ export const auditAPI = {
 
 /**
  * For screens that call a gated endpoint: when the server parked the action for a second
- * approver (HTTP 202 `{ approvalRequired: true }`), returns the message to show instead of
+ * approver (HTTP 202 with `data.approvalRequired`), returns the message to show instead of
  * "success"; otherwise null.
  */
 export const approvalPendingMessage = (response: { status?: number; data?: any } | undefined | null): string | null => {
-  if (!response || response.status !== 202 || !response.data?.approvalRequired) return null;
-  return `Submitted for approval (request #${response.data.approvalRequestId}). A second authorised user must approve it under Governance before it takes effect.`;
+  if (!response || response.status !== 202 || !response.data?.data?.approvalRequired) return null;
+  return `Submitted for approval (request #${response.data.data.approvalRequestId}). A second authorised user must approve it under Governance before it takes effect.`;
 };

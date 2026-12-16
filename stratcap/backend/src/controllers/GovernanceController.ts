@@ -15,15 +15,16 @@ import {
   RequestRecord,
 } from '../services/governance';
 import { toRequestRecord } from '../services/governance/sequelizeStore';
+import { sendError, sendOk } from '../utils/respond';
 
 const actorOf = (req: AuthRequest) => ({ id: req.user!.id, role: req.user!.role });
 
-const sendError = (res: Response, error: unknown): void => {
+const sendCaught = (res: Response, error: unknown): void => {
   if (error instanceof ApprovalError) {
-    res.status(error.statusCode).json({ success: false, error: error.message, ...error.details });
+    sendError(res, error.statusCode, error.message, error.details);
     return;
   }
-  res.status(500).json({ success: false, error: error instanceof Error ? error.message : 'Internal server error' });
+  sendError(res, 500, error instanceof Error ? error.message : 'Internal server error');
 };
 
 const expireStale = () =>
@@ -85,9 +86,9 @@ class GovernanceController {
         limit: 500,
       });
       const records = rows.map(toRequestRecord).filter((r) => approvalService.canDecide(r, actor));
-      res.json({ success: true, data: await present(records, req) });
+      sendOk(res, await present(records, req));
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -99,13 +100,9 @@ class GovernanceController {
       const where: Record<string, unknown> = { makerId: req.user!.id };
       if (req.query.status) where.status = String(req.query.status);
       const { rows, count } = await ApprovalRequest.findAndCountAll({ where, order: [['createdAt', 'DESC']], limit, offset });
-      res.json({
-        success: true,
-        data: await present(rows.map(toRequestRecord), req),
-        pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) },
-      });
+      sendOk(res, await present(rows.map(toRequestRecord), req), { pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) } });
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -113,7 +110,7 @@ class GovernanceController {
     try {
       const row = await ApprovalRequest.findByPk(Number(req.params.id));
       if (!row) {
-        res.status(404).json({ success: false, error: 'Approval request not found' });
+        sendError(res, 404, 'Approval request not found');
         return;
       }
       const record = toRequestRecord(row);
@@ -121,13 +118,13 @@ class GovernanceController {
       const involved = record.makerId === actor.id || actor.role === 'admin'
         || record.approverRoles.includes(actor.role) || record.decisions.some((d) => d.userId === actor.id);
       if (!involved) {
-        res.status(403).json({ success: false, error: 'Not authorized to view this approval request' });
+        sendError(res, 403, 'Not authorized to view this approval request');
         return;
       }
       const [data] = await present([record], req, true);
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -136,9 +133,9 @@ class GovernanceController {
       const comment = typeof req.body?.comment === 'string' ? req.body.comment : null;
       const outcome = await approvalService[kind](Number(req.params.id), actorOf(req), comment);
       const [data] = await present([outcome.request], req, true);
-      res.json({ success: true, executed: outcome.executed, data });
+      sendOk(res, { ...data, executed: outcome.executed });
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -157,9 +154,9 @@ class GovernanceController {
         ...p,
         coversActions: [p.actionType, ...Object.keys(POLICY_ALIASES).filter((a) => POLICY_ALIASES[a] === p.actionType)],
       }));
-      res.json({ success: true, data });
+      sendOk(res, data);
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -211,9 +208,9 @@ class GovernanceController {
         );
         return after;
       });
-      res.json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 }

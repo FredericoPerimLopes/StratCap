@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import InfrastructureService from '../services/InfrastructureService';
 import { AppError } from '../middleware/errorHandler';
+import { sendOk } from '../utils/respond';
 
 const parsePositiveId = (raw: unknown, label = 'id'): number => {
   const n = Number(raw);
@@ -17,7 +18,7 @@ export class InfrastructureController {
       const sector = req.query.sector as string | undefined;
       const status = req.query.status as string | undefined;
       const assets = await InfrastructureService.listAssets({ fundId, sector, status });
-      res.status(200).json({ success: true, data: assets });
+      sendOk(res, assets);
     } catch (error) {
       next(error);
     }
@@ -26,7 +27,7 @@ export class InfrastructureController {
   createAsset = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const asset = await InfrastructureService.createAsset(req.body);
-      res.status(201).json({ success: true, data: asset });
+      sendOk(res, asset, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -36,7 +37,7 @@ export class InfrastructureController {
     try {
       const id = parsePositiveId(req.params.id);
       const asset = await InfrastructureService.getAssetById(id);
-      res.status(200).json({ success: true, data: asset });
+      sendOk(res, asset);
     } catch (error) {
       next(error);
     }
@@ -46,7 +47,7 @@ export class InfrastructureController {
     try {
       const id = parsePositiveId(req.params.id);
       const asset = await InfrastructureService.updateAsset(id, req.body);
-      res.status(200).json({ success: true, data: asset });
+      sendOk(res, asset);
     } catch (error) {
       next(error);
     }
@@ -56,7 +57,7 @@ export class InfrastructureController {
     try {
       const id = parsePositiveId(req.params.id);
       const projection = await InfrastructureService.projectAsset(id, req.body || {});
-      res.status(200).json({ success: true, data: projection });
+      sendOk(res, projection);
     } catch (error) {
       next(error);
     }
@@ -72,7 +73,7 @@ export class InfrastructureController {
         periodLabel: req.body.periodLabel,
         userId,
       });
-      res.status(200).json({ success: true, data: result });
+      sendOk(res, result);
     } catch (error) {
       next(error);
     }
@@ -82,7 +83,7 @@ export class InfrastructureController {
     try {
       const fundId = parsePositiveId(req.params.fundId, 'fundId');
       const summary = await InfrastructureService.getFundPortfolioSummary(fundId);
-      res.status(200).json({ success: true, data: summary });
+      sendOk(res, summary);
     } catch (error) {
       next(error);
     }

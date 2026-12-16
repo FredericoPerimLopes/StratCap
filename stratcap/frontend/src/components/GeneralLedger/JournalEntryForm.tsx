@@ -40,7 +40,7 @@ import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
 import { approvalPendingMessage } from '../../services/governanceApi';
-import { apiErrorMessage, asList, asRecord } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf } from '../../utils/apiData';
 import { formatCurrency } from '../../utils/formatters';
 import GeneralLedgerTabs from './GeneralLedgerTabs';
 
@@ -115,7 +115,7 @@ const JournalEntryForm: React.FC = () => {
   const fetchGLAccounts = async () => {
     try {
       const response = await api.get('/general-ledger/accounts');
-      setGLAccounts(asList(response.data));
+      setGLAccounts(rowsOf(response.data));
       setAccountsError(null);
     } catch (error) {
       setGLAccounts([]);
@@ -126,7 +126,7 @@ const JournalEntryForm: React.FC = () => {
   const fetchFunds = async () => {
     try {
       const response = await api.get('/funds', { params: { limit: 100 } });
-      setFunds(asList(response.data));
+      setFunds(rowsOf(response.data));
     } catch {
       setFunds([]);
     }
@@ -136,7 +136,7 @@ const JournalEntryForm: React.FC = () => {
     try {
       setLoading(true);
       const response = await api.get(`/general-ledger/journal-entries/${id}`);
-      const entry: any = asRecord(response.data) || {};
+      const entry: any = dataOf(response.data) || {};
       setEntryStatus(entry.status || null);
 
       formik.setValues({
@@ -195,7 +195,7 @@ const JournalEntryForm: React.FC = () => {
         };
 
         const response = await api.post('/general-ledger/journal-entries', payload);
-        const created: any = asRecord(response.data);
+        const created: any = dataOf(response.data);
         enqueueSnackbar('Journal entry saved as draft', { variant: 'success' });
         // Open the saved draft so it can be reviewed and posted.
         navigate(created?.id ? `/general-ledger/journal-entries/${created.id}/edit` : '/general-ledger/journal-entries');

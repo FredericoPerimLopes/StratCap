@@ -32,7 +32,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import { fundAPI, privateCreditAPI } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney } from '../../utils/apiData';
 import { fundAssetClass, pct, prioritizeFunds } from '../../utils/strategy';
 import {
   FundSelector,
@@ -85,7 +85,7 @@ const PrivateCreditPage: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const { sorted, defaultId } = prioritizeFunds(asList(res.data), isCreditFund);
+        const { sorted, defaultId } = prioritizeFunds(rowsOf(res.data), isCreditFund);
         setFunds(sorted);
         setFundId((curr) => curr ?? defaultId);
       })
@@ -101,9 +101,9 @@ const PrivateCreditPage: React.FC = () => {
       privateCreditAPI.getLoans({ fundId }),
       privateCreditAPI.getFundSummary(fundId),
     ]);
-    if (loansRes.status === 'fulfilled') setLoans(asList(loansRes.value.data));
+    if (loansRes.status === 'fulfilled') setLoans(rowsOf(loansRes.value.data));
     else setError(apiErrorMessage(loansRes.reason, 'Failed to load loans'));
-    if (summaryRes.status === 'fulfilled') setSummary(asRecord(summaryRes.value.data));
+    if (summaryRes.status === 'fulfilled') setSummary(dataOf(summaryRes.value.data));
     else setSummary(null);
     setLoading(false);
   }, [fundId]);
@@ -138,7 +138,7 @@ const PrivateCreditPage: React.FC = () => {
     setActionMsg(null);
     try {
       const res = await privateCreditAPI.accrueInterest(accrueLoan.id, { endDate: accrueEndDate });
-      const data = asRecord<any>(res.data);
+      const data = dataOf<any>(res.data);
       setAccrueLoan(null);
       setActionMsg(
         `Accrued cash ${formatMoney(data?.accrual?.cashInterest || 0, currency)} + PIK ${formatMoney(data?.accrual?.pikInterest || 0, currency)} (GL entry #${data?.journalEntryId ?? 'posted'}).`
@@ -155,7 +155,7 @@ const PrivateCreditPage: React.FC = () => {
     setActionMsg(null);
     try {
       const res = await privateCreditAPI.repayLoan(repayTarget.id, repayForm);
-      const data = asRecord<any>(res.data);
+      const data = dataOf<any>(res.data);
       setRepayTarget(null);
       setActionMsg(
         `Recorded repayment of ${formatMoney(data?.repayment?.totalCash || 0, currency)} (GL entry #${data?.journalEntryId ?? 'posted'}).`
@@ -170,7 +170,7 @@ const PrivateCreditPage: React.FC = () => {
     setError(null);
     try {
       const res = await privateCreditAPI.getSchedule(loan.id);
-      setScheduleData(asRecord(res.data));
+      setScheduleData(dataOf(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to build amortization schedule'));
     }

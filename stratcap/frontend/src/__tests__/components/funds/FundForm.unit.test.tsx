@@ -245,7 +245,7 @@ describe('FundForm Component', () => {
 
     it('handles API errors gracefully', async () => {
       const user = userEvent.setup();
-      api.create.mockRejectedValue(apiError(400, { success: false, message: 'Fund code already exists' }));
+      api.create.mockRejectedValue(apiError(400, { success: false, error: 'Fund code already exists' }));
       renderWithRouter(<FundForm {...defaultProps} />);
 
       await fillRequired(user);

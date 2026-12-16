@@ -22,7 +22,7 @@ import {
 import { Save as SaveIcon, Undo as UndoIcon } from '@mui/icons-material';
 import { useSnackbar } from 'notistack';
 import { configurationAPI } from '../../services/api';
-import { apiErrorMessage, asList, SUPPORTED_CURRENCIES } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, SUPPORTED_CURRENCIES } from '../../utils/apiData';
 
 type Category = 'ui' | 'notification' | 'display' | 'general';
 type DataType = 'string' | 'number' | 'boolean';
@@ -68,18 +68,8 @@ const coerce = (def: PreferenceDef, raw: unknown): string | number | boolean => 
   return String(raw);
 };
 
-/** Read stored preferences whether the API returns rows or a `{ key: value }` map. */
-export const readPreferences = (payload: any): Values => {
-  const stored: Record<string, unknown> = {};
-  const rows = asList<any>(payload?.data?.preferences ?? payload?.preferences ?? payload);
-  if (rows.length > 0) {
-    rows.forEach((r) => {
-      if (r?.preferenceKey) stored[r.preferenceKey] = r.parsedValue ?? r.value ?? r.preferenceValue;
-    });
-  } else {
-    const map = payload?.data?.preferences ?? payload?.data ?? payload;
-    if (map && typeof map === 'object' && !Array.isArray(map)) Object.assign(stored, map);
-  }
+/** The stored `{ key: value }` preferences, over the defaults. */
+export const readPreferences = (stored: Record<string, unknown>): Values => {
   const values: Values = { ...DEFAULTS };
   PREFERENCE_DEFS.forEach((d) => {
     if (d.key in stored) values[d.key] = coerce(d, stored[d.key]);
@@ -103,7 +93,7 @@ const UserPreferences: React.FC = () => {
     setError(null);
     try {
       const res = await configurationAPI.getPreferences();
-      const read = readPreferences(res.data);
+      const read = readPreferences(dataOf<{ values: Record<string, unknown> }>(res.data).values);
       setSaved(read);
       setValues(read);
     } catch (err) {

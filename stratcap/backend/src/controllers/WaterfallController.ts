@@ -14,19 +14,17 @@ import Fund from '../models/Fund';
 import { AppError } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { distributionPaidInput, waterfallApprovalInput } from '../services/governance/builtInActions';
+import { pageInfo, sendError, sendOk } from '../utils/respond';
 
 /**
  * Send an error response, honoring AppError status codes (404, 401, 400...) instead of always 500.
  */
-const sendError = (res: Response, error: unknown, fallbackMessage = 'Internal server error'): void => {
+const sendCaught = (res: Response, error: unknown, fallbackMessage = 'Internal server error'): void => {
   if (error instanceof AppError) {
-    res.status(error.statusCode).json({ error: error.message });
+    sendError(res, error.statusCode, error.message);
     return;
   }
-  res.status(500).json({
-    error: fallbackMessage,
-    details: error instanceof Error ? error.message : 'Unknown error',
-  });
+  sendError(res, 500, fallbackMessage, error instanceof Error ? error.message : 'Unknown error');
 };
 
 /**
@@ -108,33 +106,31 @@ class WaterfallController {
       const resolvedCompounding = compounding ?? preferredReturnCompounding;
 
       if (waterfallType !== undefined && !(WATERFALL_TYPES as readonly string[]).includes(waterfallType)) {
-        res.status(400).json({ error: `Invalid waterfallType. Allowed: ${WATERFALL_TYPES.join(', ')}` });
+        sendError(res, 400, `Invalid waterfallType. Allowed: ${WATERFALL_TYPES.join(', ')}`);
         return;
       }
       if (resolvedCompounding !== undefined && !(COMPOUNDING_TYPES as readonly string[]).includes(resolvedCompounding)) {
-        res.status(400).json({ error: `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}` });
+        sendError(res, 400, `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}`);
         return;
       }
       if (investmentId !== undefined && investmentId !== null && !(Number.isInteger(Number(investmentId)) && Number(investmentId) > 0)) {
-        res.status(400).json({ error: 'Invalid investmentId' });
+        sendError(res, 400, 'Invalid investmentId');
         return;
       }
       if (waterfallType === 'american' && !investmentId && (dealCostBasis === undefined || dealCostBasis === null || dealCostBasis === '')) {
-        res.status(400).json({ error: 'American (deal-by-deal) waterfall requires investmentId or dealCostBasis' });
+        sendError(res, 400, 'American (deal-by-deal) waterfall requires investmentId or dealCostBasis');
         return;
       }
       const dealCostBasisDecimal = optionalDecimal(dealCostBasis, 'dealCostBasis');
       const dealDateValue = dealDate ? new Date(dealDate) : undefined;
       if (dealDateValue && isNaN(dealDateValue.getTime())) {
-        res.status(400).json({ error: 'Invalid dealDate' });
+        sendError(res, 400, 'Invalid dealDate');
         return;
       }
 
       // Validate inputs
       if (!fundId || !distributionAmount || !distributionDate) {
-        res.status(400).json({
-          error: 'Missing required fields: fundId, distributionAmount, distributionDate',
-        });
+        sendError(res, 400, 'Missing required fields: fundId, distributionAmount, distributionDate');
         return;
       }
 
@@ -143,18 +139,14 @@ class WaterfallController {
       // Validate fund exists
       const fund = await Fund.findByPk(fundId);
       if (!fund) {
-        res.status(404).json({
-          error: `Fund with ID ${fundId} not found`,
-        });
+        sendError(res, 404, `Fund with ID ${fundId} not found`);
         return;
       }
 
       // Validate distribution amount
       const distributionDecimal = new Decimal(distributionAmount);
       if (distributionDecimal.lte(0)) {
-        res.status(400).json({
-          error: 'Distribution amount must be greater than 0',
-        });
+        sendError(res, 400, 'Distribution amount must be greater than 0');
         return;
       }
 
@@ -177,27 +169,23 @@ class WaterfallController {
       // Validate calculation
       const validation = this.waterfallService.validateCalculation(result);
 
-      res.status(201).json({
-        success: true,
-        data: {
-          calculation: result.calculation,
-          tiers: result.tiers.map(t => WaterfallCalculationService.formatTierMoney(t)),
-          distributions: result.distributions,
-          summary: {
-            ...WaterfallCalculationService.formatSummaryMoney(result.summary),
-            waterfallType: result.summary.waterfallType,
-            compounding: result.summary.compounding,
-            investmentId: result.summary.investmentId ?? null,
-            clawbackExposure: result.summary.clawbackExposure ?? null,
-          },
-          validation,
-          auditTrailCount: result.auditTrail.length,
+      sendOk(res, {
+        calculation: result.calculation,
+        tiers: result.tiers.map(t => WaterfallCalculationService.formatTierMoney(t)),
+        distributions: result.distributions,
+        summary: {
+          ...WaterfallCalculationService.formatSummaryMoney(result.summary),
+          waterfallType: result.summary.waterfallType,
+          compounding: result.summary.compounding,
+          investmentId: result.summary.investmentId ?? null,
+          clawbackExposure: result.summary.clawbackExposure ?? null,
         },
-        message: 'Waterfall calculation completed successfully',
-      });
+        validation,
+        auditTrailCount: result.auditTrail.length,
+      }, { status: 201, message: 'Waterfall calculation completed successfully' });
     } catch (error) {
       console.error('Waterfall calculation error:', error);
-      sendError(res, error, 'Internal server error during waterfall calculation');
+      sendCaught(res, error, 'Internal server error during waterfall calculation');
     }
   };
 
@@ -230,19 +218,14 @@ class WaterfallController {
       });
 
       if (!calculation) {
-        res.status(404).json({
-          error: `Waterfall calculation with ID ${id} not found`,
-        });
+        sendError(res, 404, `Waterfall calculation with ID ${id} not found`);
         return;
       }
 
-      res.json({
-        success: true,
-        data: calculation,
-      });
+      sendOk(res, calculation);
     } catch (error) {
       console.error('Error fetching waterfall calculation:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -277,21 +260,10 @@ class WaterfallController {
         offset,
       });
 
-      res.json({
-        success: true,
-        data: {
-          calculations,
-          pagination: {
-            page: parseInt(page as string),
-            limit: parseInt(limit as string),
-            total: count,
-            pages: Math.ceil(count / parseInt(limit as string)),
-          },
-        },
-      });
+      sendOk(res, calculations, { pagination: pageInfo(parseInt(page as string), parseInt(limit as string), count) });
     } catch (error) {
       console.error('Error fetching fund waterfall calculations:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -303,18 +275,14 @@ class WaterfallController {
       const { fundId, scenarios } = req.body;
 
       if (!fundId || !scenarios || !Array.isArray(scenarios)) {
-        res.status(400).json({
-          error: 'Missing required fields: fundId, scenarios (array)',
-        });
+        sendError(res, 400, 'Missing required fields: fundId, scenarios (array)');
         return;
       }
 
       // Validate scenarios
       for (const scenario of scenarios) {
         if (!scenario.distributionAmount || !scenario.date) {
-          res.status(400).json({
-            error: 'Each scenario must have distributionAmount and date',
-          });
+          sendError(res, 400, 'Each scenario must have distributionAmount and date');
           return;
         }
       }
@@ -340,17 +308,13 @@ class WaterfallController {
         distributionEventCount: result.distributions.length,
       }));
 
-      res.status(201).json({
-        success: true,
-        data: {
-          scenarioResults: formattedResults,
-          scenarioCount: results.length,
-        },
-        message: 'Hypothetical scenarios calculated successfully',
-      });
+      sendOk(res, {
+        scenarioResults: formattedResults,
+        scenarioCount: results.length,
+      }, { status: 201, message: 'Hypothetical scenarios calculated successfully' });
     } catch (error) {
       console.error('Error creating hypothetical scenarios:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -364,20 +328,14 @@ class WaterfallController {
 
       if (format === 'detailed') {
         const auditTrail = await this.tierAuditService.exportAuditTrail(calculationId);
-        res.json({
-          success: true,
-          data: auditTrail,
-        });
+        sendOk(res, auditTrail);
       } else {
         const summary = await this.tierAuditService.generateAuditSummary(calculationId);
-        res.json({
-          success: true,
-          data: summary,
-        });
+        sendOk(res, summary);
       }
     } catch (error) {
       console.error('Error fetching audit trail:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -390,13 +348,10 @@ class WaterfallController {
 
       const validation = await this.tierAuditService.validateWaterfallCalculation(calculationId);
 
-      res.json({
-        success: true,
-        data: validation,
-      });
+      sendOk(res, validation);
     } catch (error) {
       console.error('Error validating calculation:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -431,13 +386,10 @@ class WaterfallController {
         order: [['investorEntityId', 'ASC'], ['eventType', 'ASC']],
       });
 
-      res.json({
-        success: true,
-        data: events,
-      });
+      sendOk(res, events);
     } catch (error) {
       console.error('Error fetching distribution events:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -451,17 +403,13 @@ class WaterfallController {
 
       const validStatuses = ['pending', 'processed', 'paid', 'failed'];
       if (!validStatuses.includes(status)) {
-        res.status(400).json({
-          error: `Invalid status. Must be one of: ${validStatuses.join(', ')}`,
-        });
+        sendError(res, 400, `Invalid status. Must be one of: ${validStatuses.join(', ')}`);
         return;
       }
 
       const event = await DistributionEvent.findByPk(eventId);
       if (!event) {
-        res.status(404).json({
-          error: `Distribution event with ID ${eventId} not found`,
-        });
+        sendError(res, 404, `Distribution event with ID ${eventId} not found`);
         return;
       }
 
@@ -483,14 +431,10 @@ class WaterfallController {
 
       await event.update(updateData);
 
-      res.json({
-        success: true,
-        data: event,
-        message: 'Distribution event status updated successfully',
-      });
+      sendOk(res, event, { message: 'Distribution event status updated successfully' });
     } catch (error) {
       console.error('Error updating distribution event status:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -505,16 +449,12 @@ class WaterfallController {
 
       const calculation = await WaterfallCalculation.findByPk(calculationId);
       if (!calculation) {
-        res.status(404).json({
-          error: `Waterfall calculation with ID ${calculationId} not found`,
-        });
+        sendError(res, 404, `Waterfall calculation with ID ${calculationId} not found`);
         return;
       }
 
       if (calculation.status !== 'calculated') {
-        res.status(400).json({
-          error: 'Only calculated waterfall calculations can be approved',
-        });
+        sendError(res, 400, 'Only calculated waterfall calculations can be approved');
         return;
       }
 
@@ -524,10 +464,7 @@ class WaterfallController {
       );
 
       if (!validation.isValid) {
-        res.status(400).json({
-          error: 'Cannot approve calculation with validation errors',
-          validationErrors: validation.issues,
-        });
+        sendError(res, 400, 'Cannot approve calculation with validation errors', { validationErrors: validation.issues });
         return;
       }
 
@@ -545,14 +482,10 @@ class WaterfallController {
         },
       });
 
-      res.json({
-        success: true,
-        data: calculation,
-        message: 'Waterfall calculation approved successfully',
-      });
+      sendOk(res, calculation, { message: 'Waterfall calculation approved successfully' });
     } catch (error) {
       console.error('Error approving calculation:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -586,13 +519,10 @@ class WaterfallController {
         })),
       };
 
-      res.json({
-        success: true,
-        data: formattedSummary,
-      });
+      sendOk(res, formattedSummary);
     } catch (error) {
       console.error('Error fetching allocation summary:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -611,14 +541,12 @@ class WaterfallController {
       } = req.body;
 
       if (!(COMPOUNDING_TYPES as readonly string[]).includes(compounding)) {
-        res.status(400).json({ error: `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}` });
+        sendError(res, 400, `Invalid compounding. Allowed: ${COMPOUNDING_TYPES.join(', ')}`);
         return;
       }
 
       if (!capitalBase || !annualRate || daysSinceContribution === undefined || !availableAmount) {
-        res.status(400).json({
-          error: 'Missing required fields: capitalBase, annualRate, daysSinceContribution, availableAmount',
-        });
+        sendError(res, 400, 'Missing required fields: capitalBase, annualRate, daysSinceContribution, availableAmount');
         return;
       }
 
@@ -631,18 +559,15 @@ class WaterfallController {
         compounding
       );
 
-      res.json({
-        success: true,
-        data: {
-          accruedAmount: result.accruedAmount.toString(),
-          amountToDistribute: result.amountToDistribute.toString(),
-          remainingAccrual: result.remainingAccrual.toString(),
-          calculations: result.calculations,
-        },
+      sendOk(res, {
+        accruedAmount: result.accruedAmount.toString(),
+        amountToDistribute: result.amountToDistribute.toString(),
+        remainingAccrual: result.remainingAccrual.toString(),
+        calculations: result.calculations,
       });
     } catch (error) {
       console.error('Error calculating preferred return:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -661,9 +586,7 @@ class WaterfallController {
       } = req.body;
 
       if (!distributionAmount || !carriedInterestRate || !totalReturned || !totalContributions) {
-        res.status(400).json({
-          error: 'Missing required fields: distributionAmount, carriedInterestRate, totalReturned, totalContributions',
-        });
+        sendError(res, 400, 'Missing required fields: distributionAmount, carriedInterestRate, totalReturned, totalContributions');
         return;
       }
 
@@ -676,19 +599,16 @@ class WaterfallController {
         previousCarriedPaid ? new Decimal(previousCarriedPaid) : undefined
       );
 
-      res.json({
-        success: true,
-        data: {
-          carriedInterestEarned: result.carriedInterestEarned.toString(),
-          amountToDistribute: result.amountToDistribute.toString(),
-          lpAmount: result.lpAmount.toString(),
-          gpAmount: result.gpAmount.toString(),
-          calculations: result.calculations,
-        },
+      sendOk(res, {
+        carriedInterestEarned: result.carriedInterestEarned.toString(),
+        amountToDistribute: result.amountToDistribute.toString(),
+        lpAmount: result.lpAmount.toString(),
+        gpAmount: result.gpAmount.toString(),
+        calculations: result.calculations,
       });
     } catch (error) {
       console.error('Error calculating carried interest:', error);
-      sendError(res, error);
+      sendCaught(res, error);
     }
   };
 
@@ -733,7 +653,7 @@ class WaterfallController {
           includeUnrealized: body.includeUnrealized !== false,
           ...Object.fromEntries(Object.entries(overrides).filter(([, v]) => v !== undefined)),
         });
-        res.json({ success: true, data: { fundId, ...exposure } });
+        sendOk(res, { fundId, ...exposure });
         return;
       }
 
@@ -760,26 +680,23 @@ class WaterfallController {
         gpTaxRate: overrides.gpTaxRate,
       });
 
-      res.json({
-        success: true,
-        data: {
-          clawbackRequired: result.clawbackRequired.toFixed(2),
-          entitledCarriedInterest: result.entitledCarriedInterest.toFixed(2),
-          currentOverdistribution: result.currentOverdistribution.toFixed(2),
-          netCarriedInterest: result.netCarriedInterest.toFixed(2),
-          escrowBalance: result.escrowBalance.toFixed(2),
-          escrowApplied: result.escrowApplied.toFixed(2),
-          gpCashDue: result.gpCashDue.toFixed(2),
-          calculations: result.calculations,
-        },
+      sendOk(res, {
+        clawbackRequired: result.clawbackRequired.toFixed(2),
+        entitledCarriedInterest: result.entitledCarriedInterest.toFixed(2),
+        currentOverdistribution: result.currentOverdistribution.toFixed(2),
+        netCarriedInterest: result.netCarriedInterest.toFixed(2),
+        escrowBalance: result.escrowBalance.toFixed(2),
+        escrowApplied: result.escrowApplied.toFixed(2),
+        gpCashDue: result.gpCashDue.toFixed(2),
+        calculations: result.calculations,
       });
     } catch (error) {
       if (!(error instanceof AppError) && error instanceof Error && /must be/.test(error.message)) {
-        res.status(400).json({ error: error.message });
+        sendError(res, 400, error.message);
         return;
       }
       console.error('Error calculating clawback:', error);
-      sendError(res, error, 'Failed to calculate clawback');
+      sendCaught(res, error, 'Failed to calculate clawback');
     }
   };
 }

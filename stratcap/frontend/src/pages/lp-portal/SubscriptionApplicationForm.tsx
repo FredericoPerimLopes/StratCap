@@ -15,7 +15,7 @@ import {
   Typography,
 } from '@mui/material';
 import { Delete as DeleteIcon, ExpandMore as ExpandMoreIcon } from '@mui/icons-material';
-import { apiErrorMessage } from '../../utils/apiData';
+import { apiErrorDetails, apiErrorMessage } from '../../utils/apiData';
 import {
   SectionData,
   SubscriptionCatalogue,
@@ -28,8 +28,8 @@ import { SECTION_LABELS, humanize, money } from '../subscriptions/subscriptionUi
 type Setter = (patch: SectionData) => void;
 
 const errorList = (err: unknown): string[] => {
-  const body = (err as { response?: { data?: { errors?: unknown } } })?.response?.data;
-  return Array.isArray(body?.errors) ? body!.errors.map(String) : [apiErrorMessage(err, 'Could not save this step')];
+  const errors = apiErrorDetails<{ errors?: string[] }>(err)?.errors;
+  return Array.isArray(errors) ? errors.map(String) : [apiErrorMessage(err, 'Could not save this step')];
 };
 
 const Field: React.FC<{ label: string; value: unknown; onChange: (v: string) => void; type?: string; select?: string[]; labels?: Record<string, string>; required?: boolean; helper?: string }> = ({

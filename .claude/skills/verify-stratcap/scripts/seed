@@ -22,12 +22,10 @@ const INVESTORS = [
 const YEAR = new Date().getFullYear();
 const COMMITMENT = { commitmentAmount: '60000000', commitmentDate: '2024-01-15' };
 const CAPITAL_CALL = { eventNumber: `CC-${YEAR}-001`, eventDate: `${YEAR}-01-02`, dueDate: `${YEAR}-01-16`, description: 'Initial capital call', totalAmount: '25000000.00', baseAmount: '24500000.00', feeAmount: '500000.00', expenseAmount: '0.00', allocationMethod: 'pro_rata' };
-// Items of a list answer: `data` is the list for funds and families, and an object holding the list for investors and commitments.
+// Items of a list answer: every list endpoint answers { success, data: [...] }.
 const list = (body) => {
-  const data = L.json(body).data;
-  if (Array.isArray(data)) return data;
-  if (data && typeof data === 'object') return Object.values(data).find(Array.isArray) || [];
-  return [];
+  const data = L.json(body)?.data;
+  return Array.isArray(data) ? data : [];
 };
 
 (async () => {
@@ -88,8 +86,7 @@ const list = (body) => {
     if (call) show(`exists  capital call     ${call.id}  ${call.eventNumber}`);
     else {
       const r = await L.apiCall(runDir, s, 'POST', '/api/capital-activities/capital-calls', { ...CAPITAL_CALL, fundId: fund.id });
-      // This answer has no `data` wrapper, so the new call is read back from the list.
-      const created = r.status < 400 && (await findCall());
+      const created = r.status < 400 && L.json(r.body)?.data?.capitalActivity;
       if (r.status >= 400 || !created) { blocked++; show(`blocked capital call     HTTP ${r.status} ${r.body.replace(/\s+/g, ' ').slice(0, 160)}`); }
       else show(`created capital call     ${created.id}  ${CAPITAL_CALL.eventNumber}`);
     }

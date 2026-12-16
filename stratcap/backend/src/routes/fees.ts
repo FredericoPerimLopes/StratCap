@@ -4,6 +4,7 @@ import { handleExpressValidator } from '../middleware/validation';
 import { authorize, protect } from '../middleware/auth';
 import { publicRoute } from '../middleware/routePolicy';
 import { body, param, query } from 'express-validator';
+import { sendOk } from '../utils/respond';
 
 const router = Router();
 const feeController = new FeeController();
@@ -51,11 +52,7 @@ const feeBasisValidation = [
 
 // Health check endpoint
 router.get('/health', publicRoute('liveness probe; returns no fund data'), (_req, res) => {
-  res.json({
-    success: true,
-    message: 'Fee service is healthy',
-    timestamp: new Date().toISOString(),
-  });
+  sendOk(res, { timestamp: new Date().toISOString() }, { message: 'Fee service is healthy' });
 });
 
 // Everything below requires a signed-in user.

@@ -138,7 +138,7 @@ describe('FundController', () => {
         expect.objectContaining({ where: {}, limit: 20, offset: 20, order: [['createdAt', 'desc']] })
       );
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(res.json.mock.calls[0][0].pagination).toEqual({ total: 45, page: 2, limit: 20, pages: 3 });
+      expect(res.json.mock.calls[0][0].pagination).toEqual({ total: 45, page: 2, limit: 20, totalPages: 3 });
     });
 
     it('filters by fund family, status, vintage and asset class', async () => {
@@ -247,7 +247,7 @@ describe('FundController', () => {
       const { res } = await run(controller.deleteFund, makeReq({ params: { id: '1' } }));
 
       expect(fund.destroy).toHaveBeenCalled();
-      expect(res.json).toHaveBeenCalledWith({ success: true, message: 'Fund deleted successfully' });
+      expect(res.json).toHaveBeenCalledWith({ success: true, data: null, message: 'Fund deleted successfully' });
     });
   });
 

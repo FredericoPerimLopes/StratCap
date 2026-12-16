@@ -26,7 +26,7 @@ import {
 import { Add as AddIcon, Gavel as GateIcon } from '@mui/icons-material';
 import { HedgeOrderType, RedemptionBatchOrderResult, RedemptionBatchResult, hedgeFundAPI } from '../../services/api';
 import BatchRedemptionDialog from './BatchRedemptionDialog';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 import { pct } from '../../utils/strategy';
 
 const ORDER_TYPES: { value: HedgeOrderType; label: string }[] = [
@@ -101,7 +101,7 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
     setError(null);
     try {
       const res = await hedgeFundAPI.getOrders(fundId);
-      setOrders(asList(res.data));
+      setOrders(rowsOf(res.data));
     } catch (err) {
       setOrders([]);
       setError(apiErrorMessage(err, 'Failed to load orders'));
@@ -169,7 +169,7 @@ const OrdersTab: React.FC<Props> = ({ fundId, currency, shareClasses, investors,
     setSubmitError(null);
     try {
       const res = await hedgeFundAPI.submitOrder(fundId, payload);
-      const result = asRecord(res.data);
+      const result = dataOf(res.data);
       setLastResult(result?.order ?? result);
       setOpen(false);
       await loadOrders();

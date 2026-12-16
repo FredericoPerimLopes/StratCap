@@ -4,6 +4,7 @@ import { Alert, Box, Card, CardContent, CircularProgress, Typography } from '@mu
 import { useAppDispatch } from '../../hooks/redux';
 import { setCredentials } from '../../store/slices/authSlice';
 import { safeReturnTo, ssoApi } from '../../services/ssoApi';
+import { apiErrorMessage } from '../../utils/apiData';
 
 /**
  * Landing page after the IdP round trip. The API redirects here with a single-use code in the
@@ -39,7 +40,7 @@ const SsoCallbackPage: React.FC = () => {
         navigate(returnTo, { replace: true });
       })
       .catch((err) => {
-        setError(err?.response?.data?.message || 'Single sign-on could not be completed. Please sign in again.');
+        setError(apiErrorMessage(err, 'Single sign-on could not be completed. Please sign in again.'));
       });
   }, [dispatch, navigate]);
 

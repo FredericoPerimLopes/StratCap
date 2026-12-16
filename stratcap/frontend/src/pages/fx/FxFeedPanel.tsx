@@ -67,7 +67,7 @@ const FxFeedPanel: React.FC<Props> = ({ canWrite, onRatesChanged }) => {
     setMessage(null);
     try {
       const res = await fxFeedsAPI.syncNow();
-      const result = res.data.data;
+      const result = res.data.success ? res.data.data : res.data.details;
       const run = result.run;
       if (result.status === 'success' && run) {
         setMessage({

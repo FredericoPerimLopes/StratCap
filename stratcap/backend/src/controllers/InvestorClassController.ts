@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { Transaction } from 'sequelize';
 import { Fund, InvestorClass, Commitment, sequelize } from '../models';
 import { AppError } from '../middleware/errorHandler';
+import { sendOk } from '../utils/respond';
 
 /** Only one class per fund may be the default; clear the flag on the others. */
 const clearOtherDefaults = async (
@@ -51,7 +52,7 @@ export class InvestorClassController {
         return created;
       });
 
-      res.status(201).json({ success: true, data: investorClass });
+      sendOk(res, investorClass, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -73,7 +74,7 @@ export class InvestorClassController {
         ],
       });
 
-      res.status(200).json({ success: true, data: investorClasses });
+      sendOk(res, investorClasses);
     } catch (error) {
       next(error);
     }
@@ -95,7 +96,7 @@ export class InvestorClassController {
         ],
       });
 
-      res.status(200).json({ success: true, data: investorClasses });
+      sendOk(res, investorClasses);
     } catch (error) {
       next(error);
     }
@@ -110,7 +111,7 @@ export class InvestorClassController {
         throw new AppError('Investor class not found', 404);
       }
 
-      res.status(200).json({ success: true, data: investorClass });
+      sendOk(res, investorClass);
     } catch (error) {
       next(error);
     }
@@ -130,7 +131,7 @@ export class InvestorClassController {
         }
       });
 
-      res.status(200).json({ success: true, data: investorClass });
+      sendOk(res, investorClass);
     } catch (error) {
       next(error);
     }
@@ -152,7 +153,7 @@ export class InvestorClassController {
 
       await investorClass.destroy();
 
-      res.status(200).json({ success: true, message: 'Investor class deleted successfully' });
+      sendOk(res, null, { message: 'Investor class deleted successfully' });
     } catch (error) {
       next(error);
     }

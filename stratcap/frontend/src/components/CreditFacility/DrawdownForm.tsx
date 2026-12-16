@@ -15,7 +15,7 @@ import {
 } from '@mui/material';
 import { useSnackbar } from 'notistack';
 import api, { creditFacilityAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatMoney, percentToRate, rateToPercent, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatMoney, percentToRate, rateToPercent, todayISO, toNumber } from '../../utils/apiData';
 
 type Priority = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -47,7 +47,7 @@ const DrawdownForm: React.FC = () => {
     creditFacilityAPI
       .getById(targetId)
       .then((res) => {
-        const f: any = asRecord(res.data);
+        const f: any = dataOf(res.data);
         setFacility(f);
         setForm((prev) => ({
           ...prev,

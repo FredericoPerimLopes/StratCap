@@ -16,6 +16,7 @@ import DistributionAllocation from '../models/DistributionAllocation';
 import DocumentService from '../services/DocumentService';
 import InvestorStatementService from '../services/InvestorStatementService';
 import { AppError } from '../middleware/errorHandler';
+import { sendOk } from '../utils/respond';
 
 /** Roles that administer every investor; every other role is limited to its linked investor entity. */
 export const PRIVILEGED_PORTAL_ROLES = ['admin', 'manager'];
@@ -212,15 +213,12 @@ export class LpPortalController {
         : undefined;
 
       if (scope.investorEntityId === null) {
-        res.status(200).json({
-          success: true,
-          data: {
-            investor: null,
-            summary: { totalCommitment: 0, totalCalled: 0, totalReturned: 0, unfunded: 0, hedgeNav: 0, activeFundsCount: 0 },
-            commitments: [],
-            recentTransactions: [],
-            ...(availableInvestors ? { availableInvestors } : {}),
-          },
+        sendOk(res, {
+          investor: null,
+          summary: { totalCommitment: 0, totalCalled: 0, totalReturned: 0, unfunded: 0, hedgeNav: 0, activeFundsCount: 0 },
+          commitments: [],
+          recentTransactions: [],
+          ...(availableInvestors ? { availableInvestors } : {}),
         });
         return;
       }
@@ -261,40 +259,37 @@ export class LpPortalController {
         new Decimal(0)
       );
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investor,
-          summary: {
-            totalCommitment: money(sum('commitmentAmount')),
-            totalCalled: money(sum('capitalCalled')),
-            totalReturned: money(sum('capitalReturned')),
-            unfunded: money(sum('unfundedCommitment')),
-            hedgeNav: money(hedgeNav),
-            activeFundsCount: new Set(commitments.filter(c => c.status === 'active').map(c => c.fundId)).size,
-          },
-          commitments: commitments.map(c => ({
-            id: c.id,
-            fund: fundSummary((c as any).fund),
-            commitmentAmount: money(dec(c.commitmentAmount)),
-            capitalCalled: money(dec(c.capitalCalled)),
-            capitalReturned: money(dec(c.capitalReturned)),
-            unfundedCommitment: money(dec(c.unfundedCommitment)),
-            commitmentDate: c.commitmentDate,
-            status: c.status,
-          })),
-          recentTransactions: recentTransactions.map(t => ({
-            id: t.id,
-            fund: fundSummary((t as any).fund),
-            transactionDate: t.transactionDate,
-            transactionType: t.transactionType,
-            description: t.description,
-            amount: money(dec(t.amount)),
-            currency: t.currency,
-            direction: t.direction,
-          })),
-          ...(availableInvestors ? { availableInvestors } : {}),
+      sendOk(res, {
+        investor,
+        summary: {
+          totalCommitment: money(sum('commitmentAmount')),
+          totalCalled: money(sum('capitalCalled')),
+          totalReturned: money(sum('capitalReturned')),
+          unfunded: money(sum('unfundedCommitment')),
+          hedgeNav: money(hedgeNav),
+          activeFundsCount: new Set(commitments.filter(c => c.status === 'active').map(c => c.fundId)).size,
         },
+        commitments: commitments.map(c => ({
+          id: c.id,
+          fund: fundSummary((c as any).fund),
+          commitmentAmount: money(dec(c.commitmentAmount)),
+          capitalCalled: money(dec(c.capitalCalled)),
+          capitalReturned: money(dec(c.capitalReturned)),
+          unfundedCommitment: money(dec(c.unfundedCommitment)),
+          commitmentDate: c.commitmentDate,
+          status: c.status,
+        })),
+        recentTransactions: recentTransactions.map(t => ({
+          id: t.id,
+          fund: fundSummary((t as any).fund),
+          transactionDate: t.transactionDate,
+          transactionType: t.transactionType,
+          description: t.description,
+          amount: money(dec(t.amount)),
+          currency: t.currency,
+          direction: t.direction,
+        })),
+        ...(availableInvestors ? { availableInvestors } : {}),
       });
     } catch (error) {
       next(error);
@@ -306,7 +301,7 @@ export class LpPortalController {
     try {
       const scope = await resolveScopedInvestorId(req);
       if (scope.investorEntityId === null) {
-        res.status(200).json({ success: true, data: { notices: [], total: 0 } });
+        sendOk(res, { notices: [], total: 0 });
         return;
       }
       const investorEntityId = scope.investorEntityId;
@@ -365,7 +360,7 @@ export class LpPortalController {
         }),
       ].sort((x, y) => new Date(y.noticeDate as any).getTime() - new Date(x.noticeDate as any).getTime());
 
-      res.status(200).json({ success: true, data: { notices, total: notices.length } });
+      sendOk(res, { notices, total: notices.length });
     } catch (error) {
       next(error);
     }
@@ -379,7 +374,7 @@ export class LpPortalController {
     try {
       const scope = await resolveScopedInvestorId(req);
       if (scope.investorEntityId === null) {
-        res.status(200).json({ success: true, data: { documents: [], total: 0 } });
+        sendOk(res, { documents: [], total: 0 });
         return;
       }
       const investorEntityId = scope.investorEntityId;
@@ -402,7 +397,7 @@ export class LpPortalController {
         .sort((a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime())
         .map(documentView);
 
-      res.status(200).json({ success: true, data: { documents, total: documents.length } });
+      sendOk(res, { documents, total: documents.length });
     } catch (error) {
       next(error);
     }
@@ -413,7 +408,7 @@ export class LpPortalController {
     try {
       const scope = await resolveScopedInvestorId(req);
       if (scope.investorEntityId === null) {
-        res.status(200).json({ success: true, data: { positions: [], orders: [], totalNav: 0 } });
+        sendOk(res, { positions: [], orders: [], totalNav: 0 });
         return;
       }
       const investorEntityId = scope.investorEntityId;
@@ -467,30 +462,27 @@ export class LpPortalController {
         };
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          positions,
-          orders: orders.map(o => ({
-            id: o.id,
-            fund: fundSummary((o as any).fund),
-            shareClass: (o as any).shareClass
-              ? { id: (o as any).shareClass.id, name: (o as any).shareClass.name, code: (o as any).shareClass.code }
-              : null,
-            orderType: o.orderType,
-            seriesCode: o.seriesCode ?? null,
-            requestDate: o.requestDate,
-            settlementDate: o.settlementDate,
-            requestedAmount: money(dec(o.requestedAmount)),
-            approvedAmount: money(dec(o.approvedAmount)),
-            gatedAmount: money(dec(o.gatedAmount)),
-            navPerShare: o.navPerShare ? dec(o.navPerShare).toNumber() : null,
-            shares: dec(o.shares).toNumber(),
-            status: o.status,
-            lockUpExpiryDate: o.lockUpExpiryDate ?? null,
-          })),
-          totalNav: money(totalNav),
-        },
+      sendOk(res, {
+        positions,
+        orders: orders.map(o => ({
+          id: o.id,
+          fund: fundSummary((o as any).fund),
+          shareClass: (o as any).shareClass
+            ? { id: (o as any).shareClass.id, name: (o as any).shareClass.name, code: (o as any).shareClass.code }
+            : null,
+          orderType: o.orderType,
+          seriesCode: o.seriesCode ?? null,
+          requestDate: o.requestDate,
+          settlementDate: o.settlementDate,
+          requestedAmount: money(dec(o.requestedAmount)),
+          approvedAmount: money(dec(o.approvedAmount)),
+          gatedAmount: money(dec(o.gatedAmount)),
+          navPerShare: o.navPerShare ? dec(o.navPerShare).toNumber() : null,
+          shares: dec(o.shares).toNumber(),
+          status: o.status,
+          lockUpExpiryDate: o.lockUpExpiryDate ?? null,
+        })),
+        totalNav: money(totalNav),
       });
     } catch (error) {
       next(error);
@@ -519,7 +511,7 @@ export class LpPortalController {
         res.status(200).send(InvestorStatementService.formatIlpaReportCsv(report));
         return;
       }
-      res.status(200).json({ success: true, data: report });
+      sendOk(res, report);
     } catch (error) {
       next(error);
     }
@@ -545,7 +537,7 @@ export class LpPortalController {
         res.status(200).end(pdf);
         return;
       }
-      res.status(200).json({ success: true, data: k1 });
+      sendOk(res, k1);
     } catch (error) {
       next(error);
     }

@@ -158,7 +158,7 @@ describe('Fund Family Endpoints', () => {
       expect(response.body.data).toHaveLength(1);
       expect(response.body.pagination.page).toBe(1);
       expect(response.body.pagination.limit).toBe(1);
-      expect(response.body.pagination.pages).toBe(2);
+      expect(response.body.pagination.totalPages).toBe(2);
     });
   });
 

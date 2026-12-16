@@ -108,7 +108,7 @@ describe('Credit Facility Management API', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('required');
+      expect(response.body.error).toContain('required');
     });
   });
 
@@ -214,7 +214,7 @@ describe('Credit Facility Management API', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('exceeds available');
+      expect(response.body.error).toContain('exceeds available');
     });
   });
 
@@ -281,7 +281,7 @@ describe('Credit Facility Management API', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toMatch(/positive|greater than zero/i);
+      expect(response.body.error).toMatch(/positive|greater than zero/i);
     });
   });
 
@@ -434,7 +434,7 @@ describe('Credit Facility Management API', () => {
         .expect(400);
 
       expect(response.body.success).toBe(false);
-      expect(response.body.message).toContain('does not require borrowing base');
+      expect(response.body.error).toContain('does not require borrowing base');
     });
   });
 

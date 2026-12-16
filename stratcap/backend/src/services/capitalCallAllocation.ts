@@ -6,6 +6,11 @@ export interface CallableCommitment {
   unfundedCommitment: Decimal.Value;
 }
 
+// A share is the call times the unfunded amount, divided by the unfunded total. The default 20
+// digits are too few for that product, and multiplying by a rounded fraction such as 1/3 turned a
+// share of exactly 100,000.00 into 99,999.99.
+const Exact = Decimal.clone({ precision: 60, rounding: Decimal.ROUND_DOWN });
+
 export interface PlannedCall<C> {
   commitment: C;
   unfundedAmount: Decimal;
@@ -45,8 +50,8 @@ export function planProRataCall<C extends CallableCommitment>(
     .map(commitment => {
       const unfundedAmount = new Decimal(commitment.unfundedCommitment || 0);
       const allocationPercentage = unfundedAmount.isZero() ? new Decimal(0) : unfundedAmount.div(totalUnfunded);
-      const rawAmount = targetTotal.mul(allocationPercentage);
-      const amount = Decimal.min(rawAmount, unfundedAmount).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      const share = new Exact(targetTotal).mul(unfundedAmount).div(totalUnfunded).toDecimalPlaces(2, Decimal.ROUND_DOWN);
+      const amount = Decimal.min(new Decimal(share), unfundedAmount);
       return { commitment, unfundedAmount, allocationPercentage, amount };
     })
     .filter(p => !p.unfundedAmount.isZero()); // Skip fully funded commitments

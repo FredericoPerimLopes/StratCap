@@ -19,7 +19,7 @@ import {
   RealEstateDistributionResult,
   realEstateAPI,
 } from '../../services/api';
-import { apiErrorMessage, asRecord, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, toNumber, todayISO } from '../../utils/apiData';
 
 export const DISTRIBUTION_CATEGORY_LABELS: Record<RealEstateDistributionCategory, string> = {
   operating_income: 'Operating Income (NOI cash flow)',
@@ -82,7 +82,7 @@ const RecordDistributionDialog: React.FC<Props> = ({ open, fundId, currency, pro
     setError(null);
     try {
       const res = await realEstateAPI.createDistribution(fundId, payload);
-      onRecorded(asRecord<RealEstateDistributionResult>(res.data) ?? { ...payload });
+      onRecorded(dataOf<RealEstateDistributionResult>(res.data) ?? { ...payload });
     } catch (err) {
       setError(apiErrorMessage(err, 'Distribution was not recorded'));
     } finally {

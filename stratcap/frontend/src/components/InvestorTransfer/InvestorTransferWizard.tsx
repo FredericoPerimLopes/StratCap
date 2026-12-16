@@ -26,7 +26,7 @@ import {
 } from '@mui/material';
 import { ArrowBack as BackIcon, Send as SendIcon } from '@mui/icons-material';
 import { commitmentAPI, fundAPI, investorAPI, investorTransferAPI, InvestorTransferPayload } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
 
 const STEPS = ['Parties', 'Transfer Terms', 'Review & Submit'];
 
@@ -100,7 +100,7 @@ const TransferStatusView: React.FC<{ id: string }> = ({ id }) => {
     setError(null);
     try {
       const res = await investorTransferAPI.getById(Number(id));
-      setTransfer(asRecord(res.data));
+      setTransfer(dataOf(res.data));
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load the transfer'));
     } finally {
@@ -227,9 +227,9 @@ const InvestorTransferWizard: React.FC = () => {
           commitmentAPI.getAll({ limit: 100 }),
         ]);
         if (cancelled) return;
-        setFunds(asList(fundRes.data));
-        setInvestors(asList(investorRes.data));
-        setCommitments(asList(commitmentRes.data));
+        setFunds(rowsOf(fundRes.data));
+        setInvestors(rowsOf(investorRes.data));
+        setCommitments(rowsOf(commitmentRes.data));
       } catch (err) {
         if (!cancelled) setLoadError(apiErrorMessage(err, 'Failed to load funds, investors and commitments'));
       } finally {
@@ -250,7 +250,7 @@ const InvestorTransferWizard: React.FC = () => {
     let cancelled = false;
     investorTransferAPI
       .getByFund(Number(form.fundId), { limit: 10 })
-      .then((res) => !cancelled && setFundTransfers(asList((res.data as any)?.data?.transfers ?? res.data)))
+      .then((res) => !cancelled && setFundTransfers(rowsOf(res.data)))
       .catch(() => !cancelled && setFundTransfers([]));
     return () => {
       cancelled = true;
@@ -321,7 +321,7 @@ const InvestorTransferWizard: React.FC = () => {
     };
     try {
       const res = await investorTransferAPI.create(payload);
-      const created: any = asRecord(res.data);
+      const created: any = dataOf(res.data);
       const newId = created?.id ?? created?.transfer?.id;
       navigate(newId ? `/investors/transfer/${newId}/edit` : '/investors', {
         replace: true,

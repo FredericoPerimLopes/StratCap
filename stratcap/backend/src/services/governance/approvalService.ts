@@ -21,8 +21,8 @@
  *   payload: { investorId, instructions },
  *   maker: { id: req.user.id, role: req.user.role },
  * });
- * if (!outcome.executed) return res.status(202).json({ approvalRequired: true, approvalRequestId: outcome.request.id });
- * return res.json({ success: true, data: outcome.result });
+ * if (!outcome.executed) return sendOk(res, { approvalRequired: true, approvalRequestId: outcome.request.id }, { status: 202 });
+ * return sendOk(res, outcome.result);
  * ```
  *
  * Invariants enforced here: the maker never approves their own request; approvers must hold one

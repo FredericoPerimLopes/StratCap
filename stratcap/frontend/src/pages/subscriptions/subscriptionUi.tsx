@@ -18,8 +18,8 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { apiErrorMessage, formatMoney } from '../../utils/apiData';
-import { blobErrorMessage, saveBlob } from '../lp-portal/lpPortalUtils';
+import { apiErrorMessage, blobErrorMessage, formatMoney } from '../../utils/apiData';
+import { saveBlob } from '../lp-portal/lpPortalUtils';
 import {
   SectionComment,
   SigningPackage,

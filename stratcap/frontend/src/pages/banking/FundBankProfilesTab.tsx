@@ -4,7 +4,7 @@ import {
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography,
 } from '@mui/material';
 import { fundAPI } from '../../services/api';
-import { apiErrorMessage, asList } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf } from '../../utils/apiData';
 import bankingAPI, { FundBankProfileView } from '../../services/bankingApi';
 
 const PLAIN_FIELDS = [
@@ -39,7 +39,7 @@ const FundBankProfilesTab: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
 
   const load = useCallback(async () => {
     try {
-      const [f, p] = await Promise.all([fundAPI.getAll({ limit: 100 } as any).then((r) => asList(r.data)), bankingAPI.listProfiles()]);
+      const [f, p] = await Promise.all([fundAPI.getAll({ limit: 100 } as any).then((r) => rowsOf(r.data)), bankingAPI.listProfiles()]);
       setFunds(f);
       setProfiles(p);
     } catch (e) {

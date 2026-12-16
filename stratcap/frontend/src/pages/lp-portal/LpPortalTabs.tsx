@@ -17,9 +17,9 @@ import {
 } from '@mui/material';
 import { Download as DownloadIcon } from '@mui/icons-material';
 import { documentAPI, lpPortalAPI } from '../../services/api';
-import { apiErrorMessage, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, blobErrorMessage, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 import { pick } from '../../utils/strategy';
-import { blobErrorMessage, fundCurrency, fundName, hasValue, listFrom, recordFrom, saveBlob, section, text } from './lpPortalUtils';
+import { fundCurrency, fundName, hasValue, saveBlob, section, text } from './lpPortalUtils';
 
 type Row = Record<string, unknown>;
 type ChipColor = 'success' | 'warning' | 'info' | 'primary' | 'error' | 'default';
@@ -48,7 +48,7 @@ const StatusChip: React.FC<{ status: unknown }> = ({ status }) => {
 
 /** Load one LP-scoped resource whenever the investor scope changes. */
 const useScoped = (fetcher: (id?: number) => Promise<{ data: unknown }>, investorEntityId: number | undefined, fallback: string) => {
-  const [data, setData] = useState<unknown>(null);
+  const [data, setData] = useState<Record<string, Row[]> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -56,7 +56,7 @@ const useScoped = (fetcher: (id?: number) => Promise<{ data: unknown }>, investo
     setLoading(true);
     setError(null);
     fetcher(investorEntityId)
-      .then((res) => !cancelled && setData(res.data))
+      .then((res) => !cancelled && setData(dataOf(res.data)))
       .catch((err) => {
         if (cancelled) return;
         setData(null);
@@ -91,19 +91,16 @@ const isDistribution = (n: Row) => {
   return hasValue(pick(n, 'totalDistribution', 'netDistribution'));
 };
 
-/** Capital calls and distributions, whether the API sends one list or `{ capitalCalls, distributions }`. */
-const noticesFrom = (payload: unknown): Row[] => {
-  const record = recordFrom(payload);
-  const calls = listFrom(record, 'capitalCalls', 'calls').map((n) => ({ ...n, noticeType: pick(n, 'noticeType', 'type') ?? 'capital_call' }));
-  const dists = listFrom(record, 'distributions').map((n) => ({ ...n, noticeType: pick(n, 'noticeType', 'type') ?? 'distribution' }));
-  const merged = calls.length || dists.length ? [...calls, ...dists] : listFrom(payload, 'notices', 'items');
+/** Capital call and distribution notices, newest first. */
+const noticesFrom = (notices: Row[]): Row[] => {
+  const merged = [...notices];
   const when = (n: Row) => String(pick(n, 'noticeDate', 'allocationDate', 'distributionDate', 'eventDate', 'createdAt') ?? '');
   return merged.sort((a, b) => when(b).localeCompare(when(a)));
 };
 
 export const CapitalNoticesTab: React.FC<TabProps> = ({ investorEntityId, currency }) => {
   const { data, loading, error } = useScoped(lpPortalAPI.getCapitalNotices, investorEntityId, 'Failed to load capital notices');
-  const notices = noticesFrom(data);
+  const notices = noticesFrom(data?.notices ?? []);
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -174,8 +171,8 @@ const shareFmt = (v: unknown) => toNumber(v).toLocaleString('en-US', { maximumFr
 
 export const HedgePositionsTab: React.FC<TabProps> = ({ investorEntityId, currency }) => {
   const { data, loading, error } = useScoped(lpPortalAPI.getHedgePositions, investorEntityId, 'Failed to load hedge fund positions');
-  const positions = listFrom(data, 'positions', 'holdings', 'highWaterMarks');
-  const orders = listFrom(recordFrom(data), 'recentOrders', 'orders');
+  const positions = data?.positions ?? [];
+  const orders = data?.orders ?? [];
   return (
     <Box>
       {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
@@ -286,7 +283,7 @@ export const InvestorDocumentsTab: React.FC<{ investorEntityId?: number }> = ({ 
   const { data, loading, error } = useScoped(lpPortalAPI.getDocuments, investorEntityId, 'Failed to load documents');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const docs = listFrom(data, 'documents', 'items', 'rows');
+  const docs = data?.documents ?? [];
 
   const download = async (doc: Row) => {
     const id = String(doc.id);

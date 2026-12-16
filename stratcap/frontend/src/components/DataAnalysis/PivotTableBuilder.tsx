@@ -40,6 +40,7 @@ import {
 import { DragDropContext, Droppable, Draggable } from 'react-beautiful-dnd';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
+import { apiErrorMessage } from '../../utils/apiData';
 
 interface PivotDimension {
   field: string;
@@ -199,7 +200,7 @@ const PivotTableBuilder: React.FC = () => {
     } catch (error: any) {
       console.error('Error executing pivot table:', error);
       enqueueSnackbar(
-        error.response?.data?.message || 'Failed to execute pivot table',
+        apiErrorMessage(error, 'Failed to execute pivot table'),
         { variant: 'error' }
       );
     } finally {
@@ -228,7 +229,7 @@ const PivotTableBuilder: React.FC = () => {
     } catch (error: any) {
       console.error('Error saving pivot table:', error);
       enqueueSnackbar(
-        error.response?.data?.message || 'Failed to save pivot table',
+        apiErrorMessage(error, 'Failed to save pivot table'),
         { variant: 'error' }
       );
     }

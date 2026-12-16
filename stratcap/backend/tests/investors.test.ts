@@ -109,7 +109,7 @@ describe('InvestorController', () => {
         limit: 20,
         offset: 40,
       });
-      expect(body.data.pagination).toEqual({ currentPage: 3, totalPages: 3, totalItems: 41, itemsPerPage: 20 });
+      expect(body.pagination).toEqual({ page: 3, limit: 20, total: 41, totalPages: 3 });
     });
 
     it('filters by type, KYC and AML status', async () => {
@@ -188,7 +188,7 @@ describe('InvestorController', () => {
       const { body } = await run(controller.deleteInvestor, makeReq({ params: { id: '1' } }));
 
       expect(investor.destroy).toHaveBeenCalled();
-      expect(body).toEqual({ success: true, message: 'Investor deleted successfully' });
+      expect(body).toEqual({ success: true, data: null, message: 'Investor deleted successfully' });
     });
   });
 

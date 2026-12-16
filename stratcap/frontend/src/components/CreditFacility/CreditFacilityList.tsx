@@ -29,7 +29,7 @@ import {
   TrendingDown as PaydownIcon,
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
-import { formatDateShort, formatMoney, asList } from '../../utils/apiData';
+import { formatDateShort, formatMoney, rowsOf } from '../../utils/apiData';
 import { useSnackbar } from 'notistack';
 import api, { fundAPI } from '../../services/api';
 
@@ -118,10 +118,10 @@ const CreditFacilityList: React.FC = () => {
         fundAPI.getAll({ limit: 100 }).catch(() => null),
       ]);
       const funds = new Map<string, FundInfo>();
-      asList<any>(fundRes?.data).forEach((f) => {
+      rowsOf<any>(fundRes?.data).forEach((f) => {
         if (f?.id !== undefined) funds.set(String(f.id), { name: f.name, currency: f.currency });
       });
-      setFacilities(asList<CreditFacilityRow>(facilityRes.data).map((row) => normalizeFacility(row, funds)));
+      setFacilities(rowsOf<CreditFacilityRow>(facilityRes.data).map((row) => normalizeFacility(row, funds)));
     } catch (error) {
       console.error('Error fetching credit facilities:', error);
       enqueueSnackbar('Failed to load credit facilities', { variant: 'error' });

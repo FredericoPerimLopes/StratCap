@@ -24,7 +24,7 @@ import {
 import { format } from 'date-fns';
 import { fundAPI, investorAPI, capitalActivityAPI, commitmentAPI, reportAPI } from '../../services/api';
 import { DashboardTemplate, MetricCard } from '../common/PageTemplate/DashboardTemplate';
-import { apiErrorMessage, asList, asRecord, formatDateShort, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, toNumber } from '../../utils/apiData';
 import { ASSET_CLASSES, ASSET_CLASS_COLORS, AssetClass, assetClassLabel, fundAssetClass } from '../../utils/strategy';
 
 interface DashboardMetrics {
@@ -103,11 +103,11 @@ const Dashboard: React.FC = () => {
         reportAPI.getDashboard().catch(() => null),
       ]);
 
-      const funds = asList(fundsRes.data);
-      const investors = asList(investorsRes.data);
-      const commitments = asList(commitmentsRes.data);
-      const activities = asList(activitiesRes.data);
-      const report = reportRes ? asRecord<any>(reportRes.data) : null;
+      const funds = rowsOf(fundsRes.data);
+      const investors = rowsOf(investorsRes.data);
+      const commitments = rowsOf(commitmentsRes.data);
+      const activities = rowsOf(activitiesRes.data);
+      const report = reportRes ? dataOf<any>(reportRes.data) : null;
 
       const totalTargetSize = funds.reduce((sum, f) => sum + toNumber(f.targetSize), 0);
       const activeFunds = funds.filter((f) => ACTIVE_FUND_STATUSES.has(f.status)).length;

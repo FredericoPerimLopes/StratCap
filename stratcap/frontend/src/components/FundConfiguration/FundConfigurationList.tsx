@@ -13,7 +13,7 @@ import {
   ChartBarIcon,
 } from '@heroicons/react/24/outline';
 import { commitmentAPI, fundAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatMoney, formatRate, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatMoney, formatRate, toNumber } from '../../utils/apiData';
 
 interface FundRow {
   id: number;
@@ -69,9 +69,9 @@ const FundConfigurationList: React.FC = () => {
         fundAPI.getAll({ limit: 100 }),
         commitmentAPI.getAll({ limit: 100 }).catch(() => null),
       ]);
-      const commitments = commitmentsRes ? asList(commitmentsRes.data) : [];
+      const commitments = commitmentsRes ? rowsOf(commitmentsRes.data) : [];
       setFunds(
-        asList(fundsRes.data).map((fund: any) => {
+        rowsOf(fundsRes.data).map((fund: any) => {
           const fundCommitments = commitments.filter(
             (c: any) => Number(c.fundId) === Number(fund.id) && c.status !== 'terminated'
           );

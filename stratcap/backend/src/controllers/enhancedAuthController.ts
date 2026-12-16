@@ -6,6 +6,7 @@ import sequelize from '../db/database';
 import { AppError } from '../middleware/errorHandler';
 import { User } from '../models/User';
 import '../types/express';
+import { sendError, sendOk } from '../utils/respond';
 
 export class EnhancedAuthController {
   private authService: EnhancedAuthService;
@@ -56,30 +57,20 @@ export class EnhancedAuthController {
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
       });
 
-      res.json({
-        success: true,
-        data: {
-          user: result.user,
-          accessToken: result.accessToken,
-          expiresIn: result.expiresIn,
-          requiresMFA: result.requiresMFA,
-          sessionId: result.session?.id,
-        },
-        message: result.requiresMFA ? 'MFA token required' : 'Login successful',
-      });
+      sendOk(res, {
+        user: result.user,
+        accessToken: result.accessToken,
+        expiresIn: result.expiresIn,
+        requiresMFA: result.requiresMFA,
+        sessionId: result.session?.id,
+      }, { message: result.requiresMFA ? 'MFA token required' : 'Login successful' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -96,24 +87,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: mfaSetup,
-        message: 'MFA setup initiated. Please scan the QR code and verify with a token.',
-      });
+      sendOk(res, mfaSetup, { message: 'MFA setup initiated. Please scan the QR code and verify with a token.' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -136,23 +117,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        message: 'MFA has been successfully enabled for your account',
-      });
+      sendOk(res, null, { message: 'MFA has been successfully enabled for your account' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -175,23 +147,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        message: 'MFA has been successfully disabled for your account',
-      });
+      sendOk(res, null, { message: 'MFA has been successfully disabled for your account' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -212,23 +175,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: result,
-      });
+      sendOk(res, result);
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -250,23 +204,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        message: 'Password has been successfully reset',
-      });
+      sendOk(res, null, { message: 'Password has been successfully reset' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -289,23 +234,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        message: 'Password has been successfully changed',
-      });
+      sendOk(res, null, { message: 'Password has been successfully changed' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -327,27 +263,18 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        data: {
-          user: result.user,
-          accessToken: result.accessToken,
-          expiresIn: result.expiresIn,
-        },
+      sendOk(res, {
+        user: result.user,
+        accessToken: result.accessToken,
+        expiresIn: result.expiresIn,
       });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -370,17 +297,11 @@ export class EnhancedAuthController {
       // Clear refresh token cookie
       res.clearCookie('refreshToken');
       
-      res.json({
-        success: true,
-        message: 'Successfully logged out',
-      });
+      sendOk(res, null, { message: 'Successfully logged out' });
     } catch (error) {
       await transaction.rollback();
       
-      res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-      });
+      sendError(res, 500, 'Internal server error');
     }
   };
 
@@ -399,17 +320,11 @@ export class EnhancedAuthController {
       // Clear refresh token cookie
       res.clearCookie('refreshToken');
       
-      res.json({
-        success: true,
-        message: 'Successfully logged out from all devices',
-      });
+      sendOk(res, null, { message: 'Successfully logged out from all devices' });
     } catch (error) {
       await transaction.rollback();
       
-      res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-      });
+      sendError(res, 500, 'Internal server error');
     }
   };
 
@@ -423,15 +338,9 @@ export class EnhancedAuthController {
       
       const sessions = await this.authService.getUserSessions(userId, currentSessionToken);
       
-      res.json({
-        success: true,
-        data: sessions,
-      });
+      sendOk(res, sessions);
     } catch (error) {
-      res.status(500).json({
-        success: false,
-        message: 'Internal server error',
-      });
+      sendError(res, 500, 'Internal server error');
     }
   };
 
@@ -453,23 +362,14 @@ export class EnhancedAuthController {
       
       await transaction.commit();
       
-      res.json({
-        success: true,
-        message: 'Session has been revoked',
-      });
+      sendOk(res, null, { message: 'Session has been revoked' });
     } catch (error) {
       await transaction.rollback();
       
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -482,21 +382,12 @@ export class EnhancedAuthController {
       const userId = this.getUserId(req);
       const settings = await this.authService.getSecuritySettings(userId);
       
-      res.json({
-        success: true,
-        data: settings,
-      });
+      sendOk(res, settings);
     } catch (error) {
       if (error instanceof AppError) {
-        res.status(error.statusCode).json({
-          success: false,
-          message: error instanceof Error ? error.message : 'An error occurred',
-        });
+        sendError(res, error.statusCode, error instanceof Error ? error.message : 'An error occurred');
       } else {
-        res.status(500).json({
-          success: false,
-          message: 'Internal server error',
-        });
+        sendError(res, 500, 'Internal server error');
       }
     }
   };
@@ -506,19 +397,12 @@ export class EnhancedAuthController {
    */
   validateSession = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      res.json({
-        success: true,
-        data: {
-          user: req.user,
-          isAuthenticated: true,
-        },
-        message: 'Session is valid',
-      });
+      sendOk(res, {
+        user: req.user,
+        isAuthenticated: true,
+      }, { message: 'Session is valid' });
     } catch (error) {
-      res.status(401).json({
-        success: false,
-        message: 'Invalid session',
-      });
+      sendError(res, 401, 'Invalid session');
     }
   };
 }

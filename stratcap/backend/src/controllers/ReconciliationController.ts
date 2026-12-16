@@ -20,6 +20,7 @@ import {
 } from '../services/banking/reconciliation/matchService';
 import { reconciliationSummary } from '../services/banking/reconciliation/summaryService';
 import { ReconciliationError, last4 } from '../services/banking/reconciliation/types';
+import { pageInfo, sendError, sendOk } from '../utils/respond';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: maxUploadBytes(), files: 1 } });
 
@@ -38,11 +39,7 @@ const positiveId = (raw: unknown, label: string): number => {
 /** Domain errors carry their own status; anything else goes to the global handler. */
 function handle(error: unknown, res: Response, next: NextFunction): void {
   if (error instanceof ReconciliationError || error instanceof UploadValidationError) {
-    res.status(error.statusCode).json({
-      success: false,
-      error: error.message,
-      ...(error instanceof ReconciliationError && error.details ? { details: error.details } : {}),
-    });
+    sendError(res, error.statusCode, error.message, error instanceof ReconciliationError ? error.details : undefined);
     return;
   }
   next(error);
@@ -55,7 +52,7 @@ export const uploadStatementFile = (req: Request, res: Response, next: NextFunct
   upload.single('file')(req, res, (err: unknown) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
-      res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ success: false, error: err.message });
+      sendError(res, err.code === 'LIMIT_FILE_SIZE' ? 413 : 400, err.message);
       return;
     }
     next(err);
@@ -65,7 +62,7 @@ export const uploadStatementFile = (req: Request, res: Response, next: NextFunct
 export const listBankAccounts = wrap(async (req, res) => {
   const fundId = positiveId(req.query.fundId, 'fundId');
   const rows = await BankStatementMapping.findAll({ where: { fundId }, order: [['name', 'ASC']] });
-  res.json({ success: true, data: rows });
+  sendOk(res, rows);
 });
 
 export const createBankAccount = wrap(async (req, res) => {
@@ -81,7 +78,7 @@ export const createBankAccount = wrap(async (req, res) => {
     csvMapping: csvMapping || null,
     createdBy: userIdOf(req),
   });
-  res.status(201).json({ success: true, data: row });
+  sendOk(res, row, { status: 201 });
 });
 
 export const updateBankAccount = wrap(async (req, res) => {
@@ -96,7 +93,7 @@ export const updateBankAccount = wrap(async (req, res) => {
     ...(isActive !== undefined ? { isActive } : {}),
     ...(accountNumber ? { accountLast4: last4(accountNumber), accountHash: accountIdentifierHash(accountNumber) } : {}),
   });
-  res.json({ success: true, data: row });
+  sendOk(res, row);
 });
 
 export const importBankStatement = wrap(async (req, res) => {
@@ -125,17 +122,14 @@ export const importBankStatement = wrap(async (req, res) => {
     userId: userIdOf(req),
   });
   const matching = result.newLineIds.length ? await runMatching(result.statements[0].fundId, result.newLineIds) : null;
-  res.status(result.duplicateFile ? 200 : 201).json({
-    success: true,
-    data: {
-      duplicateFile: result.duplicateFile,
-      message: result.duplicateFile ? 'This file was already imported for this bank account; nothing was added' : undefined,
-      statements: result.statements,
-      linesCreated: result.linesCreated,
-      linesSkippedAsDuplicate: result.linesSkippedAsDuplicate,
-      matching,
-    },
-  });
+  sendOk(res, {
+    duplicateFile: result.duplicateFile,
+    message: result.duplicateFile ? 'This file was already imported for this bank account; nothing was added' : undefined,
+    statements: result.statements,
+    linesCreated: result.linesCreated,
+    linesSkippedAsDuplicate: result.linesSkippedAsDuplicate,
+    matching,
+  }, { status: result.duplicateFile ? 200 : 201 });
 });
 
 export const listStatements = wrap(async (req, res) => {
@@ -143,7 +137,7 @@ export const listStatements = wrap(async (req, res) => {
   const where: any = { fundId };
   if (req.query.bankAccountId) where.bankAccountMappingId = positiveId(req.query.bankAccountId, 'bankAccountId');
   const rows = await BankStatement.findAll({ where, order: [['id', 'DESC']], limit: 200 });
-  res.json({ success: true, data: rows });
+  sendOk(res, rows);
 });
 
 export const listLines = wrap(async (req, res) => {
@@ -162,14 +156,14 @@ export const listLines = wrap(async (req, res) => {
     limit,
     offset: (page - 1) * limit,
   });
-  res.json({ success: true, data: rows, pagination: { page, limit, total: count } });
+  sendOk(res, rows, { pagination: pageInfo(page, limit, count) });
 });
 
 export const getLine = wrap(async (req, res) => {
   const id = positiveId(req.params.id, 'id');
   const line = await BankStatementLine.findByPk(id);
   if (!line) throw new ReconciliationError('Bank statement line not found', 404);
-  res.json({ success: true, data: { line, applications: await lineApplications(id) } });
+  sendOk(res, { line, applications: await lineApplications(id) });
 });
 
 export const matchCandidates = wrap(async (req, res) => {
@@ -178,39 +172,39 @@ export const matchCandidates = wrap(async (req, res) => {
   const data = line.direction === 'credit'
     ? { allocations: await loadAllocationCandidates(line.fundId), instructions: (await loadInstructionCandidates(line.fundId)).filter((i) => i.status !== 'pending') }
     : { allocations: [], instructions: (await loadInstructionCandidates(line.fundId)).filter((i) => ['included', 'sent'].includes(i.status)) };
-  res.json({ success: true, data });
+  sendOk(res, data);
 });
 
 export const rematch = wrap(async (req, res) => {
   const counts = await runMatching(req.body.fundId);
-  res.json({ success: true, data: counts });
+  sendOk(res, counts);
 });
 
 export const confirmLine = wrap(async (req, res) => {
   const line = await confirmSuggestion(positiveId(req.params.id, 'id'), Number(req.body.suggestionIndex ?? 0), userIdOf(req));
-  res.json({ success: true, data: line });
+  sendOk(res, line);
 });
 
 export const matchLine = wrap(async (req, res) => {
   const line = await manualMatch(positiveId(req.params.id, 'id'), req.body.targets, userIdOf(req));
-  res.json({ success: true, data: line });
+  sendOk(res, line);
 });
 
 export const unmatch = wrap(async (req, res) => {
   const id = positiveId(req.params.id, 'id');
   const line = await unmatchLine(id, req.body.reason, userIdOf(req));
   await runMatching(line.fundId, [id]);
-  res.json({ success: true, data: await BankStatementLine.findByPk(id) });
+  sendOk(res, await BankStatementLine.findByPk(id));
 });
 
 export const ignore = wrap(async (req, res) => {
   const line = await ignoreLine(positiveId(req.params.id, 'id'), req.body.reason, userIdOf(req));
-  res.json({ success: true, data: line });
+  sendOk(res, line);
 });
 
 export const summary = wrap(async (req, res) => {
   const fundId = positiveId(req.query.fundId, 'fundId');
   const today = new Date().toISOString().slice(0, 10);
   const data = await reconciliationSummary(fundId, String(req.query.from || '1900-01-01'), String(req.query.to || today));
-  res.json({ success: true, data });
+  sendOk(res, data);
 });

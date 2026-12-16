@@ -24,7 +24,3 @@ Preconditions: launched, seeded, signed in.
 - **Detail.** `$S/ui "$RUN" open /investors/1 text`. The text has `Northwind Pension Plan`, `Domicile US` and the KYC and AML review state.
 - **Proof.** `$S/snapshot "$RUN" after-create`: `InvestorEntities` has one more row.
 - **Who may create.** `$S/api "$RUN" --as analyst POST /api/investors '{"name":"A","legalName":"A LLC","type":"institution","domicile":"US"}'` answers `201`. The same call `--as viewer` answers `403`.
-
-## Gotchas
-
-- The API wraps this list as `data.investors`; funds use `data` directly.

@@ -8,7 +8,7 @@ import {
   CheckCircleIcon,
   ArrowLeftIcon
 } from '@heroicons/react/24/outline';
-import { apiErrorMessage, asList, asRecord, formatMoney, toNumber, todayISO } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatMoney, toNumber, todayISO } from '../../utils/apiData';
 
 type EventType = 'capital_call' | 'distribution' | 'equalization' | 'reallocation';
 
@@ -94,13 +94,11 @@ const CapitalActivityForm: React.FC = () => {
       setLoading(true);
       try {
         const fundsRes = await fundAPI.getAll({ limit: 100 });
-        setFunds(asList<FundOption>(fundsRes.data));
+        setFunds(rowsOf<FundOption>(fundsRes.data));
 
         if (isEdit && id) {
           const res = await capitalActivityAPI.getById(Number(id));
-          // GET /capital-activities/:id answers { activity, allocations }.
-          const body: any = res.data;
-          const activity: any = body?.activity || asRecord(body);
+          const { activity } = dataOf<{ activity: any }>(res.data);
           if (activity) {
             set({
               fundId: activity.fundId,

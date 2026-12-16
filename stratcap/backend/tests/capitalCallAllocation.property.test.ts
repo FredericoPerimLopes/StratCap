@@ -8,6 +8,12 @@ const CENT = new Decimal('0.01');
 const money = (cents: number) => new Decimal(cents).div(100);
 const sum = (values: Decimal[]) => values.reduce((total, value) => total.add(value), new Decimal(0));
 
+// An investor's exact share of a call. The default 20 digits are too few for the product of two
+// amounts of up to 14 digits each.
+const Exact = Decimal.clone({ precision: 60 });
+const exactShare = (call: Decimal, unfunded: Decimal, totalUnfunded: Decimal) =>
+  new Exact(call).mul(unfunded).div(totalUnfunded);
+
 interface GeneratedCommitment {
   id: number;
   commitmentAmount: string;
@@ -44,6 +50,28 @@ const fundAndCall = commitments.chain((list) =>
 const RUNS = { numRuns: 1000, interruptAfterTimeLimit: 15_000 };
 
 describe('planProRataCall', () => {
+  // Shares that are a whole number of cents. Each was once rounded down to the cent below, and
+  // the cents taken from it were given to the largest commitment.
+  it.each([
+    {
+      name: 'three equal commitments and a call that divides evenly',
+      unfunded: ['1000000.00', '1000000.00', '1000000.00'],
+      sizes: ['1000000.00', '1000000.00', '1000000.00'],
+      call: '300000.00',
+      expected: ['100000.00', '100000.00', '100000.00'],
+    },
+    {
+      name: 'the example fast-check found in CI',
+      unfunded: ['0.03', '0.04', '0.05'],
+      sizes: ['5813392983.18', '0.08', '154569987.48'],
+      call: '0.03',
+      expected: ['0.01', '0.01', '0.01'],
+    },
+  ])('gives each investor their exact share when it is whole cents: $name', ({ unfunded, sizes, call, expected }) => {
+    const list = unfunded.map((unfundedCommitment, id) => ({ id, commitmentAmount: sizes[id], unfundedCommitment }));
+    expect(planProRataCall(list, new Decimal(call)).planned.map((p) => p.amount.toFixed(2))).toEqual(expected);
+  });
+
   it('allocates exactly the amount called', () => {
     fc.assert(
       fc.property(fundAndCall, ([list, call]) => {
@@ -72,7 +100,7 @@ describe('planProRataCall', () => {
       fc.property(fundAndCall, ([list, call]) => {
         const { planned, totalUnfunded } = planProRataCall(list, call);
         for (const { amount, unfundedAmount } of planned) {
-          const exact = call.mul(unfundedAmount).div(totalUnfunded);
+          const exact = exactShare(call, unfundedAmount, totalUnfunded);
           expect(amount.gte(exact.toDecimalPlaces(2, Decimal.ROUND_DOWN))).toBe(true);
           expect(amount.minus(exact).lt(CENT.mul(planned.length))).toBe(true);
         }
@@ -86,7 +114,7 @@ describe('planProRataCall', () => {
       fc.property(fundAndCall, ([list, call]) => {
         const { planned, totalUnfunded } = planProRataCall(list, call);
         const gotExtra = planned.filter((p) =>
-          p.amount.gt(call.mul(p.unfundedAmount).div(totalUnfunded).toDecimalPlaces(2, Decimal.ROUND_DOWN))
+          p.amount.gt(exactShare(call, p.unfundedAmount, totalUnfunded).toDecimalPlaces(2, Decimal.ROUND_DOWN))
         );
         for (const smaller of gotExtra) {
           const larger = planned.filter((p) => new Decimal(p.commitment.commitmentAmount).gt(smaller.commitment.commitmentAmount));

@@ -1,6 +1,7 @@
 import { createSlice, createAsyncThunk } from '@reduxjs/toolkit';
 import { fundAPI } from '../../services/api';
-import { Fund } from '../../types/api';
+import { Fund, Pagination } from '../../types/api';
+import { rowsOf } from '../../utils/apiData';
 
 export type { Fund };
 
@@ -9,12 +10,7 @@ interface FundState {
   currentFund: Fund | null;
   isLoading: boolean;
   error: string | null;
-  pagination: {
-    total: number;
-    page: number;
-    limit: number;
-    pages: number;
-  } | null;
+  pagination: Pagination | null;
 }
 
 const initialState: FundState = {
@@ -29,10 +25,8 @@ const initialState: FundState = {
 export const fetchFunds = createAsyncThunk(
   'fund/fetchFunds',
   async (params?: { page?: number; limit?: number; search?: string; fundFamilyId?: number }) => {
-    console.log('🔍 fetchFunds called with params:', params);
     const response = await fundAPI.getAll(params);
-    console.log('📡 API response:', response.data);
-    return response.data;
+    return { rows: rowsOf<Fund>(response.data), pagination: response.data.pagination ?? null };
   }
 );
 
@@ -88,14 +82,8 @@ const fundSlice = createSlice({
       })
       .addCase(fetchFunds.fulfilled, (state, action) => {
         state.isLoading = false;
-        // Handle nested backend response structure
-        console.log('📝 Redux payload:', action.payload);
-        // GET /api/funds answers { success, data: Fund[] }; older shapes nested the list under `funds`.
-        const payload = action.payload as any;
-        const funds = Array.isArray(payload?.data) ? payload.data : payload?.data?.funds || payload?.funds || [];
-        console.log('📊 Extracted funds:', funds);
-        state.funds = funds;
-        state.pagination = (action.payload as any).data?.pagination || (action.payload as any).pagination || null;
+        state.funds = action.payload.rows;
+        state.pagination = action.payload.pagination;
       })
       .addCase(fetchFunds.rejected, (state, action) => {
         state.isLoading = false;

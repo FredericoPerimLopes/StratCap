@@ -329,7 +329,7 @@ describe('P6 governance: maker-checker', () => {
       expect(handled).toBe(true);
       expect(create.mock.calls[0][0].maker).toEqual({ id: 5, role: 'manager' });
       expect(res.status).toHaveBeenCalledWith(202);
-      expect(res.json.mock.calls[0][0]).toMatchObject({ approvalRequired: true, approvalRequestId: 77 });
+      expect(res.json.mock.calls[0][0].data).toMatchObject({ approvalRequired: true, approvalRequestId: 77 });
     });
 
     it('fails closed (503) when the policy cannot be read', async () => {

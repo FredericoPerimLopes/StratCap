@@ -1,31 +1,9 @@
-import { apiErrorMessage, toNumber } from '../../utils/apiData';
+import { toNumber } from '../../utils/apiData';
 import { pick } from '../../utils/strategy';
 
 type Row = Record<string, unknown>;
 
 const isRow = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value);
-
-/** Unwrap `{ success, data }` envelopes. */
-export const unwrap = (payload: unknown): unknown =>
-  isRow(payload) && 'success' in payload && 'data' in payload ? payload.data : payload;
-
-/** Array from a response body: the body itself, or the first of `keys` that holds an array. */
-export const listFrom = (payload: unknown, ...keys: string[]): Row[] => {
-  const body = unwrap(payload);
-  if (Array.isArray(body)) return body.filter(isRow);
-  if (!isRow(body)) return [];
-  for (const key of keys) {
-    const v = body[key];
-    if (Array.isArray(v)) return v.filter(isRow);
-  }
-  return [];
-};
-
-/** Object from a response body (the unwrapped data). */
-export const recordFrom = (payload: unknown): Row | null => {
-  const body = unwrap(payload);
-  return isRow(body) ? body : null;
-};
 
 /** Nested object at `key`, if the API sent one. */
 export const section = (record: unknown, ...keys: string[]): Row | null => {
@@ -63,20 +41,6 @@ export const saveBlob = (blob: Blob, filename: string) => {
   a.click();
   a.remove();
   window.URL.revokeObjectURL(url);
-};
-
-/** Server error text from a blob response (downloads use responseType: 'blob'). */
-export const blobErrorMessage = async (err: unknown, fallback: string): Promise<string> => {
-  const data = (err as { response?: { data?: unknown } })?.response?.data;
-  if (data instanceof Blob) {
-    try {
-      const parsed = JSON.parse(await data.text());
-      return parsed.error || parsed.message || fallback;
-    } catch {
-      return fallback;
-    }
-  }
-  return apiErrorMessage(err, fallback);
 };
 
 /** Filename from a Content-Disposition header, else the fallback. */

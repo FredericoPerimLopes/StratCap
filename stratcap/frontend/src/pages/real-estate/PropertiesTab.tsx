@@ -26,7 +26,7 @@ import { Add as AddIcon, Delete as DeleteIcon, Edit as EditIcon } from '@mui/ico
 import { realEstateAPI } from '../../services/api';
 import {
   apiErrorMessage,
-  asList,
+  rowsOf,
   formatDateShort,
   formatMoney,
   percentToRate,
@@ -153,7 +153,7 @@ const PropertiesTab: React.FC<Props> = ({ fundId, currency, properties, loading,
     let cancelled = false;
     realEstateAPI
       .getPropertyDebt(editing.id)
-      .then((res) => !cancelled && setDebts(asList(res.data)))
+      .then((res) => !cancelled && setDebts(rowsOf(res.data)))
       .catch(() => !cancelled && setDebts([]));
     return () => {
       cancelled = true;

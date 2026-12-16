@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
 import { fundAPI, waterfallAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatDateShort, formatMoney } from '../../utils/apiData';
 
 const STATUS_STYLES: Record<string, string> = {
   draft: 'bg-gray-100 text-gray-800',
@@ -23,7 +23,7 @@ const WaterfallHistory: React.FC = () => {
     fundAPI
       .getAll({ limit: 100 })
       .then((res) => {
-        const list = asList(res.data);
+        const list = rowsOf(res.data);
         setFunds(list);
         if (list.length) setFundId(String(list[0].id));
       })
@@ -37,7 +37,7 @@ const WaterfallHistory: React.FC = () => {
     setError(null);
     waterfallAPI
       .getFundWaterfallCalculations(Number(fundId), { limit: 50 })
-      .then((res) => setCalculations(asList(res.data)))
+      .then((res) => setCalculations(rowsOf(res.data)))
       .catch((err) => {
         setCalculations([]);
         setError(apiErrorMessage(err, 'Failed to load waterfall history'));

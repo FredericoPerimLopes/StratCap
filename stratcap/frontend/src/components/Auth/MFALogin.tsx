@@ -22,6 +22,7 @@ import { useSnackbar } from 'notistack';
 import { useNavigate, useLocation } from 'react-router-dom';
 import api from '../../services/api';
 import { useAppDispatch } from '../../hooks/redux';
+import { apiErrorMessage } from '../../utils/apiData';
 
 interface MFALoginData {
   token: string;
@@ -94,7 +95,7 @@ const MFALogin: React.FC<MFALoginProps> = ({ email, tempToken, onSuccess, onBack
         onSuccess();
       } catch (error: any) {
         console.error('MFA verification error:', error);
-        const message = error.response?.data?.message || 'Invalid verification code';
+        const message = apiErrorMessage(error, 'Invalid verification code');
         enqueueSnackbar(message, { variant: 'error' });
         
         // Clear the field on error

@@ -7,6 +7,7 @@ import UserSession from '../models/UserSession';
 import LoginAttempt from '../models/LoginAttempt';
 import { AppError } from './errorHandler';
 import logger from '../utils/logger';
+import { sendOk } from '../utils/respond';
 
 export interface AuthRequest extends Request {
   user?: User;
@@ -367,16 +368,13 @@ export const refreshToken = async (
     // Deactivate old session
     await session.update({ isActive: false });
 
-    res.status(200).json({
-      success: true,
-      data: {
-        accessToken,
-        refreshToken: newRefreshToken,
-        user: {
-          id: session.user.id,
-          email: session.user.email,
-          role: session.user.role,
-        },
+    sendOk(res, {
+      accessToken,
+      refreshToken: newRefreshToken,
+      user: {
+        id: session.user.id,
+        email: session.user.email,
+        role: session.user.role,
       },
     });
   } catch (error) {
@@ -410,10 +408,7 @@ export const logout = async (
     res.clearCookie('accessToken');
     res.clearCookie('refreshToken');
 
-    res.status(200).json({
-      success: true,
-      message: 'Logged out successfully',
-    });
+    sendOk(res, null, { message: 'Logged out successfully' });
   } catch (error) {
     next(error);
   }
@@ -438,10 +433,7 @@ export const logoutAll = async (
       { where: { userId: req.user.id, isActive: true } }
     );
 
-    res.status(200).json({
-      success: true,
-      message: 'Logged out from all devices',
-    });
+    sendOk(res, null, { message: 'Logged out from all devices' });
   } catch (error) {
     next(error);
   }

@@ -8,6 +8,7 @@ import Investment from '../models/Investment';
 import InvestmentValuation, { VALUATION_METHODS, ValuationMethod } from '../models/InvestmentValuation';
 import Fund from '../models/Fund';
 import { xirr, DatedCashFlow } from '../services/PerformanceAnalyticsService';
+import { sendError, sendOk } from '../utils/respond';
 
 const INVESTMENT_TYPES = ['equity', 'debt', 'hybrid', 'other'] as const;
 const INVESTMENT_STATUSES = ['active', 'partially_exited', 'fully_exited', 'written_off'] as const;
@@ -44,21 +45,21 @@ const parseDate = (value: unknown, field: string): Date => {
   return d;
 };
 
-const sendError = (res: Response, error: unknown, fallback: string): void => {
+const sendCaught = (res: Response, error: unknown, fallback: string): void => {
   if (error instanceof AppError) {
-    res.status(error.statusCode).json({ success: false, message: error.message });
+    sendError(res, error.statusCode, error.message);
     return;
   }
   const name = (error as any)?.name;
   if (name === 'SequelizeUniqueConstraintError') {
-    res.status(409).json({ success: false, message: 'An investment with this code already exists in the fund' });
+    sendError(res, 409, 'An investment with this code already exists in the fund');
     return;
   }
   if (name === 'SequelizeValidationError' || name === 'SequelizeDatabaseError' || name === 'SequelizeForeignKeyConstraintError') {
-    res.status(400).json({ success: false, message: (error as Error).message });
+    sendError(res, 400, (error as Error).message);
     return;
   }
-  res.status(500).json({ success: false, message: fallback });
+  sendError(res, 500, fallback);
 };
 
 /**
@@ -139,13 +140,9 @@ export class InvestmentController {
         distinct: true,
       });
 
-      res.json({
-        success: true,
-        data: rows,
-        pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) },
-      });
+      sendOk(res, rows, { pagination: { total: count, page, limit, totalPages: Math.ceil(count / limit) } });
     } catch (error) {
-      sendError(res, error, 'Failed to fetch investments');
+      sendCaught(res, error, 'Failed to fetch investments');
     }
   };
 
@@ -173,10 +170,7 @@ export class InvestmentController {
       );
       const totalValue = totals.realized.plus(totals.currentValue);
 
-      res.json({
-        success: true,
-        data: investments,
-        summary: {
+      sendOk(res, { investments, summary: {
           count: investments.length,
           totalCost: totals.cost.toFixed(2),
           totalCurrentValue: totals.currentValue.toFixed(2),
@@ -184,10 +178,9 @@ export class InvestmentController {
           totalUnrealized: totals.unrealized.toFixed(2),
           totalValue: totalValue.toFixed(2),
           grossMultiple: totals.cost.gt(0) ? totalValue.div(totals.cost).toDecimalPlaces(4).toFixed(4) : '0.0000',
-        },
-      });
+        } });
     } catch (error) {
-      sendError(res, error, 'Failed to fetch fund investments');
+      sendCaught(res, error, 'Failed to fetch fund investments');
     }
   };
 
@@ -204,9 +197,9 @@ export class InvestmentController {
         order: [[{ model: InvestmentValuation, as: 'valuations' }, 'valuationDate', 'DESC'], [{ model: InvestmentValuation, as: 'valuations' }, 'id', 'DESC']],
       });
       if (!investment) throw new AppError('Investment not found', 404);
-      res.json({ success: true, data: investment });
+      sendOk(res, investment);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch investment');
+      sendCaught(res, error, 'Failed to fetch investment');
     }
   };
 
@@ -260,9 +253,9 @@ export class InvestmentController {
         metadata: body.metadata || {},
       });
 
-      res.status(201).json({ success: true, data: investment, message: 'Investment created successfully' });
+      sendOk(res, investment, { status: 201, message: 'Investment created successfully' });
     } catch (error) {
-      sendError(res, error, 'Failed to create investment');
+      sendCaught(res, error, 'Failed to create investment');
     }
   };
 
@@ -306,9 +299,9 @@ export class InvestmentController {
       }
 
       await investment.update(updates);
-      res.json({ success: true, data: investment, message: 'Investment updated successfully' });
+      sendOk(res, investment, { message: 'Investment updated successfully' });
     } catch (error) {
-      sendError(res, error, 'Failed to update investment');
+      sendCaught(res, error, 'Failed to update investment');
     }
   };
 
@@ -324,9 +317,9 @@ export class InvestmentController {
         await InvestmentValuation.destroy({ where: { investmentId: id }, transaction: t });
         await investment.destroy({ transaction: t });
       });
-      res.json({ success: true, message: 'Investment deleted successfully' });
+      sendOk(res, null, { message: 'Investment deleted successfully' });
     } catch (error) {
-      sendError(res, error, 'Failed to delete investment');
+      sendCaught(res, error, 'Failed to delete investment');
     }
   };
 
@@ -398,13 +391,9 @@ export class InvestmentController {
         return { valuation, investment };
       });
 
-      res.status(201).json({
-        success: true,
-        data: result,
-        message: 'Valuation recorded successfully',
-      });
+      sendOk(res, result, { status: 201, message: 'Valuation recorded successfully' });
     } catch (error) {
-      sendError(res, error, 'Failed to record valuation');
+      sendCaught(res, error, 'Failed to record valuation');
     }
   };
 
@@ -419,9 +408,9 @@ export class InvestmentController {
         where: { investmentId: id },
         order: [['valuationDate', 'DESC'], ['id', 'DESC']],
       });
-      res.json({ success: true, data: valuations });
+      sendOk(res, valuations);
     } catch (error) {
-      sendError(res, error, 'Failed to fetch valuations');
+      sendCaught(res, error, 'Failed to fetch valuations');
     }
   };
 }

@@ -1,4 +1,5 @@
 import api from './api';
+import { apiErrorMessage } from '../utils/apiData';
 
 export type MatchStatus = 'unmatched' | 'suggested' | 'matched' | 'ignored';
 export type TargetType = 'capital_allocation' | 'payment_instruction';
@@ -232,8 +233,4 @@ export const accountingExportAPI = {
 };
 
 /** Server error text, including the unmapped-account list an export refusal carries. */
-export const errorText = (e: unknown): string => {
-  const data = (e as { response?: { data?: { error?: string; details?: unknown } } })?.response?.data;
-  if (data?.error) return data.error;
-  return e instanceof Error ? e.message : 'Request failed';
-};
+export const errorText = (e: unknown): string => apiErrorMessage(e);

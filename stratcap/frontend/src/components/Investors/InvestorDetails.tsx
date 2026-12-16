@@ -24,7 +24,7 @@ import {
   Cancel as RejectIcon,
 } from '@mui/icons-material';
 import { investorAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, formatDateShort, formatMoney, toNumber } from '../../utils/apiData';
 
 type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'expired';
 
@@ -74,9 +74,9 @@ const InvestorDetails: React.FC = () => {
         investorAPI.getPortfolio(investorId).catch(() => null),
         investorAPI.getDueDiligence(investorId).catch(() => null),
       ]);
-      setInvestor(asRecord(investorRes.data));
-      setPortfolio(portfolioRes ? asRecord(portfolioRes.data) : null);
-      setDueDiligence(ddRes ? asRecord(ddRes.data) : null);
+      setInvestor(dataOf(investorRes.data));
+      setPortfolio(portfolioRes ? dataOf(portfolioRes.data) : null);
+      setDueDiligence(ddRes ? dataOf(ddRes.data) : null);
     } catch (err) {
       setError(apiErrorMessage(err, 'Failed to load investor'));
     } finally {

@@ -17,7 +17,7 @@ import {
   Typography,
 } from '@mui/material';
 import { RealEstateFeeType, realEstateAPI } from '../../services/api';
-import { apiErrorMessage, asRecord, percentToRate, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, dataOf, percentToRate, toNumber } from '../../utils/apiData';
 import { pick } from '../../utils/strategy';
 import { KpiCard, ResultFields, ResultRowsTable } from '../../components/MultiStrategy/StrategyWidgets';
 
@@ -107,7 +107,7 @@ const PromoteFeesTab: React.FC<Props> = ({ fundId, currency, properties }) => {
     setPromoteError(null);
     try {
       const res = await realEstateAPI.calculatePromoteWaterfall(payload);
-      setPromoteResult(asRecord(res.data));
+      setPromoteResult(dataOf(res.data));
     } catch (err) {
       setPromoteResult(null);
       setPromoteError(apiErrorMessage(err, 'Promote waterfall calculation failed'));
@@ -130,7 +130,7 @@ const PromoteFeesTab: React.FC<Props> = ({ fundId, currency, properties }) => {
     setFeeError(null);
     try {
       const res = await realEstateAPI.calculateFee(payload);
-      setFeeResult(asRecord(res.data));
+      setFeeResult(dataOf(res.data));
     } catch (err) {
       setFeeResult(null);
       setFeeError(apiErrorMessage(err, 'Fee calculation failed'));

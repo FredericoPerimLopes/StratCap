@@ -4,6 +4,7 @@ import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass, sequelize
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { assertFundFamilyAccess, getAccessibleFundFamilyIds, isFundFamilyAccessible } from '../middleware/tenantScope';
+import { pageInfo, sendOk } from '../utils/respond';
 
 const ASSET_CLASSES = ['private_equity', 'real_estate', 'hedge_fund', 'credit', 'infrastructure', 'multi_strategy'];
 const LIQUIDITY_STRUCTURES = ['closed_end', 'open_end', 'evergreen', 'interval'];
@@ -91,10 +92,7 @@ export class FundController {
         ]
       });
 
-      res.status(201).json({
-        success: true,
-        data: createdFund,
-      });
+      sendOk(res, createdFund, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -172,16 +170,7 @@ export class FundController {
         offset
       });
 
-      res.status(200).json({
-        success: true,
-        data: rows,
-        pagination: {
-          total: count,
-          page: Number(page),
-          limit: Number(limit),
-          pages: Math.ceil(count / Number(limit))
-        }
-      });
+      sendOk(res, rows, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -226,10 +215,7 @@ export class FundController {
       }
       await assertFundFamilyAccess((req as AuthRequest).user, fund.fundFamilyId);
 
-      res.status(200).json({
-        success: true,
-        data: fund,
-      });
+      sendOk(res, fund);
     } catch (error) {
       next(error);
     }
@@ -262,10 +248,7 @@ export class FundController {
         ]
       });
 
-      res.status(200).json({
-        success: true,
-        data: updatedFund,
-      });
+      sendOk(res, updatedFund);
     } catch (error) {
       next(error);
     }
@@ -292,10 +275,7 @@ export class FundController {
 
       await fund.destroy();
 
-      res.status(200).json({
-        success: true,
-        message: 'Fund deleted successfully',
-      });
+      sendOk(res, null, { message: 'Fund deleted successfully' });
     } catch (error) {
       next(error);
     }
@@ -332,10 +312,7 @@ export class FundController {
         returnRate: totalCalled > 0 ? (totalReturned / totalCalled) : 0
       };
 
-      res.status(200).json({
-        success: true,
-        data: metrics,
-      });
+      sendOk(res, metrics);
     } catch (error) {
       next(error);
     }
@@ -358,11 +335,7 @@ export class FundController {
 
       await fund.update({ status });
 
-      res.status(200).json({
-        success: true,
-        data: fund,
-        message: `Fund status updated to ${status}`,
-      });
+      sendOk(res, fund, { message: `Fund status updated to ${status}` });
     } catch (error) {
       next(error);
     }

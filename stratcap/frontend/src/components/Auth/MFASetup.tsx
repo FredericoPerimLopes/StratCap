@@ -33,7 +33,7 @@ import { useFormik } from 'formik';
 import * as Yup from 'yup';
 import { useSnackbar } from 'notistack';
 import api from '../../services/api';
-import { apiErrorMessage, asRecord } from '../../utils/apiData';
+import { apiErrorMessage, dataOf } from '../../utils/apiData';
 // import { useAppSelector } from '../../hooks/redux';
 
 interface MFASetupData {
@@ -67,7 +67,7 @@ const MFASetup: React.FC = () => {
     try {
       // There is no MFA status endpoint; the profile carries `mfaEnabled`.
       const response = await api.get('/auth/profile');
-      const profile: any = asRecord(response.data);
+      const profile: any = dataOf(response.data);
       if (profile?.mfaEnabled) {
         setSetupComplete(true);
         setActiveStep(0);
@@ -81,7 +81,7 @@ const MFASetup: React.FC = () => {
     try {
       setLoading(true);
       const response = await api.post('/auth/mfa/setup');
-      const data: any = asRecord(response.data) || {};
+      const data: any = dataOf(response.data) || {};
       setMfaSetupData({ secret: data.secret || '', qrCode: data.qrCode || '' });
       setBackupCodes(Array.isArray(data.backupCodes) ? data.backupCodes : []);
       setActiveStep(1);

@@ -6,7 +6,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import { capitalActivityAPI, fundAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatMoney } from '../../utils/apiData';
 import bankingAPI, { BatchPreview, PaymentBatchStatus, PaymentBatchView, PaymentException, PaymentFileFormat, PaymentSourceType } from '../../services/bankingApi';
 
 const STATUS_COLOR: Record<PaymentBatchStatus, 'default' | 'warning' | 'info' | 'success' | 'error' | 'primary'> = {
@@ -55,7 +55,7 @@ const PaymentBatchesTab: React.FC<{ canRelease: boolean }> = ({ canRelease }) =>
 
   const load = useCallback(async () => {
     try {
-      const [f, b] = await Promise.all([fundAPI.getAll({ limit: 100 } as any).then((r) => asList(r.data)), bankingAPI.listBatches()]);
+      const [f, b] = await Promise.all([fundAPI.getAll({ limit: 100 } as any).then((r) => rowsOf(r.data)), bankingAPI.listBatches()]);
       setFunds(f);
       setBatches(b);
     } catch (e) {
@@ -68,7 +68,7 @@ const PaymentBatchesTab: React.FC<{ canRelease: boolean }> = ({ canRelease }) =>
     setDistributions([]);
     if (!form.fundId || form.sourceType !== 'capital_activity') return;
     capitalActivityAPI.getAll({ fundId: Number(form.fundId), eventType: 'distribution', limit: 100 })
-      .then((r) => setDistributions(asList(r.data).filter((a: any) => ['approved', 'completed'].includes(a.status))))
+      .then((r) => setDistributions(rowsOf(r.data).filter((a: any) => ['approved', 'completed'].includes(a.status))))
       .catch(() => setDistributions([]));
   }, [form.fundId, form.sourceType]);
 

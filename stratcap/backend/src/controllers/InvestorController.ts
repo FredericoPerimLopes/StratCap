@@ -3,16 +3,14 @@ import { Op } from 'sequelize';
 import { InvestorEntity, Commitment, Fund, FundFamily } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
+import { pageInfo, sendOk } from '../utils/respond';
 
 export class InvestorController {
   async createInvestor(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
       const investor = await InvestorEntity.create(req.body);
       
-      res.status(201).json({
-        success: true,
-        data: investor,
-      });
+      sendOk(res, investor, { status: 201 });
     } catch (error) {
       next(error);
     }
@@ -61,18 +59,7 @@ export class InvestorController {
         offset
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investors: rows,
-          pagination: {
-            currentPage: Number(page),
-            totalPages: Math.ceil(count / Number(limit)),
-            totalItems: count,
-            itemsPerPage: Number(limit)
-          }
-        },
-      });
+      sendOk(res, rows, { pagination: pageInfo(Number(page), Number(limit), count) });
     } catch (error) {
       next(error);
     }
@@ -107,10 +94,7 @@ export class InvestorController {
         throw new AppError('Investor not found', 404);
       }
 
-      res.status(200).json({
-        success: true,
-        data: investor,
-      });
+      sendOk(res, investor);
     } catch (error) {
       next(error);
     }
@@ -127,10 +111,7 @@ export class InvestorController {
 
       await investor.update(req.body);
 
-      res.status(200).json({
-        success: true,
-        data: investor,
-      });
+      sendOk(res, investor);
     } catch (error) {
       next(error);
     }
@@ -159,10 +140,7 @@ export class InvestorController {
 
       await investor.destroy();
 
-      res.status(200).json({
-        success: true,
-        message: 'Investor deleted successfully',
-      });
+      sendOk(res, null, { message: 'Investor deleted successfully' });
     } catch (error) {
       next(error);
     }
@@ -218,23 +196,20 @@ export class InvestorController {
         fundCount: 0
       });
 
-      res.status(200).json({
-        success: true,
-        data: {
-          investor,
-          commitments,
-          portfolioMetrics: {
-            ...portfolioMetrics,
-            totalCommitments: portfolioMetrics.totalCommitments.toString(),
-            totalCalled: portfolioMetrics.totalCalled.toString(),
-            totalReturned: portfolioMetrics.totalReturned.toString(),
-            totalUnfunded: portfolioMetrics.totalUnfunded.toString(),
-            callRate: portfolioMetrics.totalCommitments > 0 ? 
-              (portfolioMetrics.totalCalled / portfolioMetrics.totalCommitments) : 0,
-            returnRate: portfolioMetrics.totalCalled > 0 ? 
-              (portfolioMetrics.totalReturned / portfolioMetrics.totalCalled) : 0
-          }
-        },
+      sendOk(res, {
+        investor,
+        commitments,
+        portfolioMetrics: {
+          ...portfolioMetrics,
+          totalCommitments: portfolioMetrics.totalCommitments.toString(),
+          totalCalled: portfolioMetrics.totalCalled.toString(),
+          totalReturned: portfolioMetrics.totalReturned.toString(),
+          totalUnfunded: portfolioMetrics.totalUnfunded.toString(),
+          callRate: portfolioMetrics.totalCommitments > 0 ? 
+            (portfolioMetrics.totalCalled / portfolioMetrics.totalCommitments) : 0,
+          returnRate: portfolioMetrics.totalCalled > 0 ? 
+            (portfolioMetrics.totalReturned / portfolioMetrics.totalCalled) : 0
+        }
       });
     } catch (error) {
       next(error);
@@ -260,11 +235,7 @@ export class InvestorController {
         kycDate: kycDate || new Date()
       });
 
-      res.status(200).json({
-        success: true,
-        data: investor,
-        message: `KYC status updated to ${kycStatus}`,
-      });
+      sendOk(res, investor, { message: `KYC status updated to ${kycStatus}` });
     } catch (error) {
       next(error);
     }
@@ -289,11 +260,7 @@ export class InvestorController {
         amlDate: amlDate || new Date()
       });
 
-      res.status(200).json({
-        success: true,
-        data: investor,
-        message: `AML status updated to ${amlStatus}`,
-      });
+      sendOk(res, investor, { message: `AML status updated to ${amlStatus}` });
     } catch (error) {
       next(error);
     }
@@ -337,12 +304,9 @@ export class InvestorController {
       const overallStatus = dueDiligenceStatus.kyc.isValid && 
                            dueDiligenceStatus.aml.isValid ? 'compliant' : 'non-compliant';
 
-      res.status(200).json({
-        success: true,
-        data: {
-          ...dueDiligenceStatus,
-          overallStatus
-        },
+      sendOk(res, {
+        ...dueDiligenceStatus,
+        overallStatus
       });
     } catch (error) {
       next(error);

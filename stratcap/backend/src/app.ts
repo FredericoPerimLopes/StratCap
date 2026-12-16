@@ -53,6 +53,7 @@ import notificationRoutes from './routes/notifications';
 import bankingRoutes from './routes/banking';
 import reconciliationRoutes from './routes/reconciliation';
 import accountingExportRoutes from './routes/accountingExport';
+import { sendError, sendOk } from './utils/respond';
 
 const app: Application = express();
 
@@ -104,12 +105,9 @@ app.use(platformRoutes);
 app.get('/health/secrets', protect, authorize('admin'), (_req, res) => {
   const secretsHealth = secretsManager.getHealthStatus();
   
-  res.status(secretsHealth.healthy ? 200 : 503).json({
-    success: secretsHealth.healthy,
-    message: secretsHealth.healthy ? 'All secrets are healthy' : 'Some secrets need attention',
-    issues: secretsHealth.issues,
-    timestamp: new Date().toISOString(),
-  });
+  const body = { issues: secretsHealth.issues, timestamp: new Date().toISOString() };
+  if (secretsHealth.healthy) sendOk(res, body, { message: 'All secrets are healthy' });
+  else sendError(res, 503, 'Some secrets need attention', body);
 });
 
 // Audit trail: records every successful authenticated POST/PUT/PATCH/DELETE under /api.

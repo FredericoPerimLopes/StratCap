@@ -1,4 +1,5 @@
 import api from './api';
+import type { ApiFailure, ApiSuccess } from '../types/api';
 
 export type FeedRunStatus = 'running' | 'success' | 'failed';
 
@@ -112,18 +113,13 @@ export interface RevaluationRun {
   reversalJournalEntry?: JournalRef | null;
 }
 
-interface Envelope<T> {
-  success: boolean;
-  data: T;
-}
-
 export const fxFeedsAPI = {
-  getStatus: () => api.get<Envelope<FxFeedStatus>>('/fx/feeds/status'),
+  getStatus: () => api.get<ApiSuccess<FxFeedStatus>>('/fx/feeds/status'),
   listRuns: (params?: { provider?: string; status?: FeedRunStatus; limit?: number; offset?: number }) =>
-    api.get<Envelope<{ runs: FxFeedRun[]; total: number }>>('/fx/feeds/runs', { params }),
+    api.get<ApiSuccess<{ runs: FxFeedRun[]; total: number }>>('/fx/feeds/runs', { params }),
   // 409 (another sync running) and 502 (feed failed) still carry a run payload: let callers read it.
   syncNow: (provider?: string) =>
-    api.post<Envelope<FxSyncResult>>('/fx/feeds/sync', provider ? { provider } : {}, {
+    api.post<ApiSuccess<FxSyncResult> | (ApiFailure & { details: FxSyncResult })>('/fx/feeds/sync', provider ? { provider } : {}, {
       timeout: 30000,
       validateStatus: (s) => s === 200 || s === 409 || s === 502,
     }),
@@ -131,11 +127,11 @@ export const fxFeedsAPI = {
 
 export const fxRevaluationAPI = {
   preview: (payload: { fundId: number; periodEndDate: string; maxRateAgeDays?: number }) =>
-    api.post<Envelope<RevaluationPreview>>('/fx/revaluations/preview', payload),
+    api.post<ApiSuccess<RevaluationPreview>>('/fx/revaluations/preview', payload),
   post: (payload: { fundId: number; periodEndDate: string; autoReverse?: boolean; maxRateAgeDays?: number }) =>
-    api.post<Envelope<RevaluationRun>>('/fx/revaluations', payload),
+    api.post<ApiSuccess<RevaluationRun>>('/fx/revaluations', payload),
   reverse: (runId: number, payload: { reversalDate?: string; reason?: string } = {}) =>
-    api.post<Envelope<RevaluationRun>>(`/fx/revaluations/${runId}/reverse`, payload),
+    api.post<ApiSuccess<RevaluationRun>>(`/fx/revaluations/${runId}/reverse`, payload),
   listRuns: (params?: { fundId?: number; limit?: number }) =>
-    api.get<Envelope<RevaluationRun[]>>('/fx/revaluations', { params }),
+    api.get<ApiSuccess<RevaluationRun[]>>('/fx/revaluations', { params }),
 };

@@ -36,7 +36,7 @@ import {
   TrendingUp as MarkIcon,
 } from '@mui/icons-material';
 import { fundAPI, investmentAPI, InvestmentType } from '../../services/api';
-import { apiErrorMessage, asList, asRecord, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, dataOf, formatDateShort, formatMoney, todayISO, toNumber } from '../../utils/apiData';
 
 const INVESTMENT_TYPES: Array<{ value: InvestmentType; label: string }> = [
   { value: 'equity', label: 'Equity' },
@@ -130,7 +130,7 @@ const InvestmentsPage: React.FC = () => {
   useEffect(() => {
     fundAPI
       .getAll({ limit: 100 })
-      .then((res) => setFunds(asList(res.data)))
+      .then((res) => setFunds(rowsOf(res.data)))
       .catch((err) => setError(apiErrorMessage(err, 'Failed to load funds')));
   }, []);
 
@@ -139,8 +139,7 @@ const InvestmentsPage: React.FC = () => {
     setError(null);
     try {
       const res = fundFilter ? await investmentAPI.getByFund(Number(fundFilter)) : await investmentAPI.getAll({ limit: 100 });
-      const body: any = res.data;
-      setInvestments(asList(body?.data?.investments ?? body?.investments ?? body));
+      setInvestments(rowsOf(res.data));
     } catch (err) {
       setInvestments([]);
       setError(apiErrorMessage(err, 'Failed to load investments'));
@@ -192,7 +191,7 @@ const InvestmentsPage: React.FC = () => {
         ...(deal.sector.trim() ? { sector: deal.sector.trim() } : {}),
         ...(deal.geography.trim() ? { geography: deal.geography.trim() } : {}),
       });
-      const created: any = asRecord(res.data);
+      const created: any = dataOf(res.data);
       setDealOpen(false);
       setNotice(`Created ${created?.name || deal.name.trim()}.`);
       await load();
@@ -244,8 +243,7 @@ const InvestmentsPage: React.FC = () => {
     setHistoryError(null);
     try {
       const res = await investmentAPI.getValuations(Number(inv.id));
-      const body: any = res.data;
-      const list = asList(body?.data?.valuations ?? body?.valuations ?? body);
+      const list = rowsOf(res.data);
       list.sort((a: any, b: any) => String(b.valuationDate).localeCompare(String(a.valuationDate)));
       setHistory(list);
     } catch (err) {

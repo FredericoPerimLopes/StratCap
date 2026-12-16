@@ -3,6 +3,7 @@ import logger from '../../utils/logger';
 import { getStorageFor } from './index';
 import { contentDisposition, verifyDownloadToken } from './signing';
 import { InvalidStorageKeyError, StorageObjectNotFoundError } from './types';
+import { sendError } from '../../utils/respond';
 
 /**
  * GET /api/storage/download/:token — serves a local-driver object to whoever holds a valid,
@@ -13,10 +14,7 @@ export async function serveSignedLocalDownload(req: Request, res: Response): Pro
   const verdict = verifyDownloadToken(String(req.params.token || ''));
   if (!verdict.ok) {
     const status = verdict.reason === 'expired' ? 410 : 403;
-    res.status(status).json({
-      success: false,
-      error: verdict.reason === 'expired' ? 'Download link has expired' : 'Invalid download link',
-    });
+    sendError(res, status, verdict.reason === 'expired' ? 'Download link has expired' : 'Invalid download link');
     return;
   }
   const { k: key, f: filename, t: contentType } = verdict.payload;
@@ -33,10 +31,10 @@ export async function serveSignedLocalDownload(req: Request, res: Response): Pro
     stream.pipe(res);
   } catch (err) {
     if (err instanceof StorageObjectNotFoundError || err instanceof InvalidStorageKeyError) {
-      res.status(404).json({ success: false, error: 'File not found' });
+      sendError(res, 404, 'File not found');
       return;
     }
     logger.error(`Signed download failed: ${(err as Error).message}`);
-    res.status(500).json({ success: false, error: 'Download failed' });
+    sendError(res, 500, 'Download failed');
   }
 }

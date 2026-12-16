@@ -19,7 +19,7 @@ import {
   Typography,
 } from '@mui/material';
 import { fundAPI, transactionAPI } from '../../services/api';
-import { apiErrorMessage, asList, formatDateShort, formatMoney } from '../../utils/apiData';
+import { apiErrorMessage, rowsOf, formatDateShort, formatMoney } from '../../utils/apiData';
 
 const TYPES = ['capital_call', 'distribution', 'fee', 'expense', 'equalization', 'transfer', 'adjustment'] as const;
 const label = (v: string) => v.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -41,7 +41,7 @@ const TransactionsPage: React.FC = () => {
   const [rowsPerPage, setRowsPerPage] = useState(25);
 
   useEffect(() => {
-    fundAPI.getAll({ limit: 100 }).then((res) => setFunds(asList(res.data))).catch(() => setFunds([]));
+    fundAPI.getAll({ limit: 100 }).then((res) => setFunds(rowsOf(res.data))).catch(() => setFunds([]));
   }, []);
 
   // Debounce the free-text search.
@@ -73,10 +73,9 @@ const TransactionsPage: React.FC = () => {
       })
       .then((res) => {
         if (cancelled) return;
-        const list = asList(res.data);
-        const pagination = (res.data as any)?.data?.pagination || (res.data as any)?.pagination;
+        const list = rowsOf(res.data);
         setTransactions(list);
-        setTotal(Number(pagination?.total ?? pagination?.totalItems ?? list.length));
+        setTotal(res.data.pagination?.total ?? list.length);
       })
       .catch((err) => !cancelled && setError(apiErrorMessage(err, 'Failed to load transactions')))
       .finally(() => !cancelled && setLoading(false));

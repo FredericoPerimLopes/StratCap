@@ -163,7 +163,7 @@ describe('API Integration Tests', () => {
           .expect(200);
 
         expect(response.body.success).toBe(true);
-        expect(response.body.data.investors).toBeInstanceOf(Array);
+        expect(response.body.data).toBeInstanceOf(Array);
       });
     });
 
@@ -254,7 +254,7 @@ describe('API Integration Tests', () => {
           .get('/api/commitments')
           .set('Authorization', `Bearer ${authToken}`);
 
-        const commitment = commitments.body.data.commitments[0];
+        const commitment = commitments.body.data[0];
 
         const transactionData = {
           fundId: testFundId,

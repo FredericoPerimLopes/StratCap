@@ -20,7 +20,7 @@ const L = require('./lib');
 
 const USAGE = 'usage: ui "$RUN" [--as <role>] <login | open <route> | click <selector> | type <selector> <text> | fill <selector> <text> | set <selector> <value> | press <key> | count <selector> | text | shot <name> | report <label> | wait <ms>> …';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const CLEAN = /Error loading|Something went wrong|Failed to (load|fetch|save)|Network Error|not authenticated|error occurred/i;
+const CLEAN = /Error loading|Something went wrong|Failed to (load|fetch|save)|Network Error|not authenticated|error occurred|Expected (a list in data|\{ success: true, data \})/i;
 
 function findChrome(args) {
   const named = [args.chrome, process.env.STRATCAP_VERIFY_CHROME,
@@ -93,7 +93,7 @@ let shown = 'ui';
     events.writes.push(entry);
     if (r.status() >= 400) {
       const body = L.json(await r.text().catch(() => ''));
-      const why = body?.error || body?.message || body?.errors?.[0]?.msg;
+      const why = body?.error;
       if (why) entry.line = `${line} (${String(why).slice(0, 160)})`;
     }
   });
