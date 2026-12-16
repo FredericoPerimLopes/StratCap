@@ -5,6 +5,14 @@ import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import CommitmentWorkflowService from '../services/CommitmentWorkflowService';
 import { pageInfo, sendOk } from '../utils/respond';
+import { writableFields } from '../middleware/writableFields';
+
+/**
+ * What PATCH /commitments/:id may change. The fund, investor and class are fixed once a commitment
+ * exists; status and side letter terms have their own managers-only endpoints; the capital figures
+ * are computed from transactions.
+ */
+const EDITABLE_COMMITMENT_FIELDS = ['commitmentAmount', 'commitmentDate', 'closingId', 'feeOverrides', 'notes', 'metadata'];
 
 export class CommitmentController {
   private commitmentWorkflowService: CommitmentWorkflowService;
@@ -217,15 +225,7 @@ export class CommitmentController {
         throw new AppError('Commitment not found', 404);
       }
 
-      // Don't allow updating critical financial fields directly
-      const updateData = { ...req.body };
-      delete updateData.capitalCalled;
-      delete updateData.capitalReturned;
-      delete updateData.unfundedCommitment;
-      delete updateData.preferredReturn;
-      delete updateData.carriedInterest;
-
-      await commitment.update(updateData);
+      await commitment.update(writableFields(Commitment, req.body, EDITABLE_COMMITMENT_FIELDS));
 
       const updatedCommitment = await Commitment.findByPk(id, {
         include: [
@@ -426,7 +426,7 @@ export class CommitmentController {
   async recalculateCommitment(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const { id } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const { reason } = req.body;
       
       if (!userId) {
@@ -462,7 +462,7 @@ export class CommitmentController {
     try {
       const { id } = req.params;
       const { terms } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       
       if (!userId) {
         throw new AppError('User not authenticated', 401);
@@ -488,7 +488,7 @@ export class CommitmentController {
     try {
       const { fundId } = req.params;
       const { commitmentIds, recalculationType = 'nav_update' } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       
       if (!userId) {
         throw new AppError('User not authenticated', 401);

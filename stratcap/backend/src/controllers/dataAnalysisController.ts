@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { DataAnalysisService, PivotTableConfig, PivotFilter, ExportOptions } from '../services/DataAnalysisService';
 import { sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 export class DataAnalysisController {
   private dataAnalysisService: DataAnalysisService;
@@ -33,7 +34,7 @@ export class DataAnalysisController {
       sendOk(res, pivotTable, { status: 201, message: 'Pivot table configuration created successfully' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -50,7 +51,7 @@ export class DataAnalysisController {
       sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -65,7 +66,7 @@ export class DataAnalysisController {
       sendOk(res, schema);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -90,7 +91,7 @@ export class DataAnalysisController {
       sendOk(res, customReport, { status: 201, message: 'Custom report created successfully' });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -107,7 +108,7 @@ export class DataAnalysisController {
       sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -141,7 +142,7 @@ export class DataAnalysisController {
       res.send(exportResult.data);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -168,7 +169,7 @@ export class DataAnalysisController {
       sendOk(res, templates);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -218,7 +219,7 @@ export class DataAnalysisController {
       sendOk(res, dataSources);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -253,7 +254,7 @@ export class DataAnalysisController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -271,7 +272,7 @@ export class DataAnalysisController {
       sendOk(res, result);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -317,7 +318,7 @@ export class DataAnalysisController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -374,7 +375,7 @@ export class DataAnalysisController {
       sendOk(res, functions);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 }

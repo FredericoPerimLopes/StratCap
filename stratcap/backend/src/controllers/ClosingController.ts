@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import ClosingWorkflowService from '../services/ClosingWorkflowService';
 import { EqualizationService } from '../services/EqualizationService';
 import { sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 class ClosingController {
   private closingWorkflowService: ClosingWorkflowService;
@@ -18,7 +19,7 @@ class ClosingController {
   initializeClosing = async (req: Request, res: Response): Promise<void> => {
     try {
       const { fundId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const initialData = req.body;
 
       if (!userId) {
@@ -35,7 +36,7 @@ class ClosingController {
       sendOk(res, closing, { status: 201, message: 'Closing workflow initialized successfully' });
     } catch (error) {
       console.error('Error initializing closing:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to initialize closing');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to initialize closing');
     }
   };
 
@@ -51,7 +52,7 @@ class ClosingController {
       sendOk(res, steps);
     } catch (error) {
       console.error('Error getting closing steps:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closing steps');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get closing steps');
     }
   };
 
@@ -61,7 +62,7 @@ class ClosingController {
   updateClosingStep = async (req: Request, res: Response): Promise<void> => {
     try {
       const { closingId, stepNumber } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const stepData = req.body;
 
       if (!userId) {
@@ -79,7 +80,7 @@ class ClosingController {
       sendOk(res, closing, { message: `Step ${stepNumber} updated successfully` });
     } catch (error) {
       console.error('Error updating closing step:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to update closing step');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to update closing step');
     }
   };
 
@@ -95,7 +96,7 @@ class ClosingController {
       sendOk(res, summary);
     } catch (error) {
       console.error('Error getting closing summary:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closing summary');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get closing summary');
     }
   };
 
@@ -111,7 +112,7 @@ class ClosingController {
       sendOk(res, validation);
     } catch (error) {
       console.error('Error validating closing:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to validate closing');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to validate closing');
     }
   };
 
@@ -121,7 +122,7 @@ class ClosingController {
   cloneClosing = async (req: Request, res: Response): Promise<void> => {
     try {
       const { closingId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -136,7 +137,7 @@ class ClosingController {
       sendOk(res, clonedClosing, { status: 201, message: 'Closing cloned successfully' });
     } catch (error) {
       console.error('Error cloning closing:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to clone closing');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to clone closing');
     }
   };
 
@@ -162,7 +163,7 @@ class ClosingController {
       sendOk(res, closings);
     } catch (error) {
       console.error('Error getting closings for fund:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get closings');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get closings');
     }
   };
 
@@ -197,7 +198,7 @@ class ClosingController {
       sendOk(res, equalizationReport);
     } catch (error) {
       console.error('Error calculating equalization:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to calculate equalization');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to calculate equalization');
     }
   };
 
@@ -208,7 +209,7 @@ class ClosingController {
     try {
       const { fundId } = req.params;
       const { equalizationSummary } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -224,7 +225,7 @@ class ClosingController {
       sendOk(res, null, { message: 'Equalization adjustments applied successfully' });
     } catch (error) {
       console.error('Error applying equalization adjustments:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to apply equalization adjustments');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to apply equalization adjustments');
     }
   };
 
@@ -245,7 +246,7 @@ class ClosingController {
       });
     } catch (error) {
       console.error('Error getting recommended interest rate:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get recommended interest rate');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get recommended interest rate');
     }
   };
 
@@ -273,7 +274,7 @@ class ClosingController {
       });
     } catch (error) {
       console.error('Error calculating equalization interest:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to calculate equalization interest');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to calculate equalization interest');
     }
   };
 }

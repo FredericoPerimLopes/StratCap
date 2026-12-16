@@ -66,7 +66,7 @@ export class InfrastructureController {
   recordCashFlow = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
       const id = parsePositiveId(req.params.id);
-      const userId = (req as any).user?.id ? Number((req as any).user.id) : undefined;
+      const userId = req.user?.id ? Number(req.user.id) : undefined;
       const result = await InfrastructureService.recordCashFlowDistribution(id, {
         amount: req.body.amount,
         distributionDate: req.body.distributionDate || new Date().toISOString().split('T')[0],

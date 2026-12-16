@@ -58,24 +58,31 @@ const fromSequelizeError = (err: any): AppError | null => {
   }
 };
 
+/**
+ * The AppError an error stands for, or null when it is a server fault: an AppError itself, an error
+ * that carries a 4xx status (a refused status change, malformed JSON), or a Sequelize error that
+ * the request caused.
+ */
+const asAppError = (err: unknown): AppError | null => {
+  if (err instanceof AppError) return err;
+  const { status, statusCode } = (err ?? {}) as { status?: unknown; statusCode?: unknown };
+  const carried = status ?? statusCode;
+  if (err instanceof Error && typeof carried === 'number' && carried >= 400 && carried < 500) {
+    return new AppError(err.message, carried);
+  }
+  return fromSequelizeError(err);
+};
+
+/** The status an error is answered with: the error handler's, or `fallback` when it is a server fault. */
+export const statusOf = (err: unknown, fallback: number): number => asAppError(err)?.statusCode ?? fallback;
+
 export const errorHandler = (
   err: Error | AppError,
   req: Request,
   res: Response,
   _next: NextFunction
 ): void => {
-  let error: AppError;
-  if (err instanceof AppError) {
-    error = err;
-  } else {
-    error = fromSequelizeError(err) ?? new AppError(err.message, 500);
-  }
-
-  // Body parser rejects malformed JSON with a 400 status on the error.
-  const status = (err as any).status ?? (err as any).statusCode;
-  if (!(err instanceof AppError) && typeof status === 'number' && status >= 400 && status < 500) {
-    error = new AppError(err.message, status);
-  }
+  const error = asAppError(err) ?? new AppError(err.message, 500);
 
   const statusCode = error.statusCode || 500;
   const entry = {

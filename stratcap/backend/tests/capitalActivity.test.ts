@@ -14,7 +14,7 @@ import { AppError } from '../src/middleware/errorHandler';
 jest.mock('../src/models', () => ({ sequelize: { sync: jest.fn(), close: jest.fn() }, User: {} }));
 // A function declaration (hoisted), since jest.mock factories run before module-level consts initialize.
 function mockModel() {
-  return { findByPk: jest.fn(), findAll: jest.fn(), findAndCountAll: jest.fn(), update: jest.fn() };
+  return { findByPk: jest.fn(), findAll: jest.fn(), findAndCountAll: jest.fn(), update: jest.fn(), getAttributes: jest.fn(() => ({})) };
 }
 jest.mock('../src/models/CapitalActivity', () => ({ __esModule: true, default: mockModel() }));
 jest.mock('../src/models/CapitalAllocation', () => ({ __esModule: true, default: mockModel() }));

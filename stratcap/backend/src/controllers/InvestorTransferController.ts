@@ -1,10 +1,8 @@
 import { Request, Response } from 'express';
 import InvestorTransferService from '../services/InvestorTransferService';
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
 
-const statusFor = (error: unknown, fallback: number): number =>
-  error instanceof AppError ? error.statusCode : fallback;
 
 class InvestorTransferController {
   private investorTransferService: InvestorTransferService;
@@ -30,7 +28,7 @@ class InvestorTransferController {
       sendOk(res, transfers);
     } catch (error) {
       console.error('Error listing transfers:', error);
-      sendError(res, statusFor(error, 500), error instanceof Error ? error.message : 'Failed to list transfers');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to list transfers');
     }
   };
 
@@ -39,7 +37,7 @@ class InvestorTransferController {
    */
   createTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
         return;
@@ -50,7 +48,7 @@ class InvestorTransferController {
       sendOk(res, transfer, { status: 201, message: 'Investor transfer created successfully' });
     } catch (error) {
       console.error('Error creating transfer:', error);
-      sendError(res, statusFor(error, 400), error instanceof Error ? error.message : 'Failed to create transfer');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to create transfer');
     }
   };
 
@@ -60,7 +58,7 @@ class InvestorTransferController {
   initializeTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
       const { commitmentId, transferorId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const initialData = req.body;
 
       if (!userId) {
@@ -78,7 +76,7 @@ class InvestorTransferController {
       sendOk(res, transfer, { status: 201, message: 'Investor transfer workflow initialized successfully' });
     } catch (error) {
       console.error('Error initializing transfer:', error);
-      sendError(res, statusFor(error, 400), error instanceof Error ? error.message : 'Failed to initialize transfer');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to initialize transfer');
     }
   };
 
@@ -88,7 +86,7 @@ class InvestorTransferController {
   updateTransferStep = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferId, stepNumber } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const stepData = req.body;
 
       if (!userId) {
@@ -106,7 +104,7 @@ class InvestorTransferController {
       sendOk(res, transfer, { message: `Transfer step ${stepNumber} updated successfully` });
     } catch (error) {
       console.error('Error updating transfer step:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to update transfer step');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to update transfer step');
     }
   };
 
@@ -122,7 +120,7 @@ class InvestorTransferController {
       sendOk(res, summary);
     } catch (error) {
       console.error('Error getting transfer summary:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get transfer summary');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get transfer summary');
     }
   };
 
@@ -132,7 +130,7 @@ class InvestorTransferController {
   submitTransfer = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferId } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -147,7 +145,7 @@ class InvestorTransferController {
       sendOk(res, transfer, { message: 'Transfer submitted for review successfully' });
     } catch (error) {
       console.error('Error submitting transfer:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to submit transfer');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to submit transfer');
     }
   };
 
@@ -158,7 +156,7 @@ class InvestorTransferController {
     try {
       const { transferId } = req.params;
       const { reason } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -179,7 +177,7 @@ class InvestorTransferController {
       sendOk(res, transfer, { message: 'Transfer cancelled successfully' });
     } catch (error) {
       console.error('Error cancelling transfer:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to cancel transfer');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to cancel transfer');
     }
   };
 
@@ -195,7 +193,7 @@ class InvestorTransferController {
       sendOk(res, validation);
     } catch (error) {
       console.error('Error validating transfer:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to validate transfer');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to validate transfer');
     }
   };
 
@@ -240,7 +238,7 @@ class InvestorTransferController {
       sendOk(res, paginatedTransfers, { pagination: pageInfo(pageNum, pageSize, transfers.length) });
     } catch (error) {
       console.error('Error getting transfers for fund:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get transfers');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get transfers');
     }
   };
 
@@ -286,7 +284,7 @@ class InvestorTransferController {
       sendOk(res, uniqueTransfers);
     } catch (error) {
       console.error('Error getting transfers by investor:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get transfers by investor');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get transfers by investor');
     }
   };
 
@@ -364,7 +362,7 @@ class InvestorTransferController {
       sendOk(res, stats);
     } catch (error) {
       console.error('Error getting transfer statistics:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get transfer statistics');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get transfer statistics');
     }
   };
 
@@ -380,7 +378,7 @@ class InvestorTransferController {
       sendOk(res, summary.transfer);
     } catch (error) {
       console.error('Error getting transfer:', error);
-      sendError(res, 404, error instanceof Error ? error.message : 'Transfer not found');
+      sendError(res, statusOf(error, 404), error instanceof Error ? error.message : 'Transfer not found');
     }
   };
 
@@ -389,7 +387,7 @@ class InvestorTransferController {
    */
   getPendingApprovals = async (req: Request, res: Response): Promise<void> => {
     try {
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       const { fundId } = req.query;
 
       if (!userId) {
@@ -416,7 +414,7 @@ class InvestorTransferController {
       sendOk(res, pendingTransfers);
     } catch (error) {
       console.error('Error getting pending approvals:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to get pending approvals');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to get pending approvals');
     }
   };
 
@@ -426,7 +424,7 @@ class InvestorTransferController {
   bulkApproveTransfers = async (req: Request, res: Response): Promise<void> => {
     try {
       const { transferIds, comments } = req.body;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         sendError(res, 401, 'User not authenticated');
@@ -480,7 +478,7 @@ class InvestorTransferController {
       }, { message: `Bulk approval completed: ${successCount} approved, ${failureCount} failed` });
     } catch (error) {
       console.error('Error in bulk approve transfers:', error);
-      sendError(res, 400, error instanceof Error ? error.message : 'Failed to bulk approve transfers');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Failed to bulk approve transfers');
     }
   };
 }

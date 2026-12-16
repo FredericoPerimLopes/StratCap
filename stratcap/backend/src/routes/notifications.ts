@@ -1,7 +1,6 @@
 import express from 'express';
-import { param, query } from 'express-validator';
 import { authorize, protect } from '../middleware/auth';
-import { handleExpressValidator } from '../middleware/validation';
+import { checkRequest, field } from '../middleware/requestRules';
 import { NOTIFICATION_QUEUE_STATUSES } from '../models/NotificationQueue';
 import notificationQueueController from '../controllers/NotificationQueueController';
 
@@ -9,22 +8,24 @@ const router = express.Router();
 
 router.use(protect);
 
-const listValidation = [
-  query('status').optional().isIn([...NOTIFICATION_QUEUE_STATUSES]).withMessage('Invalid status'),
-  query('entityType').optional().isString().isLength({ min: 1, max: 64 }).matches(/^[a-z0-9_]+$/),
-  query('entityId').optional().isInt({ min: 1 }),
-  query('page').optional().isInt({ min: 1, max: 100000 }),
-  query('pageSize').optional().isInt({ min: 1, max: 200 }),
-];
+const listValidation = checkRequest({
+  query: {
+    status: field().skip().oneOf([...NOTIFICATION_QUEUE_STATUSES]).message('Invalid status'),
+    entityType: field().skip().string().length({ min: 1, max: 64 }).matches(/^[a-z0-9_]+$/),
+    entityId: field().skip().int({ min: 1 }),
+    page: field().skip().int({ min: 1, max: 100000 }),
+    pageSize: field().skip().int({ min: 1, max: 200 }),
+  },
+});
 
-const idValidation = [param('id').isInt({ min: 1 }).withMessage('Valid notification id is required')];
+const idValidation = checkRequest({ params: { id: field().int({ min: 1 }).message('Valid notification id is required') } });
 
 /**
  * @route   GET /api/notifications/queue
  * @desc    Outbox rows (email) with delivery state; filter by status / entity, paginated
  * @access  admin, manager
  */
-router.get('/queue', authorize('admin', 'manager'), listValidation, handleExpressValidator, notificationQueueController.list);
+router.get('/queue', authorize('admin', 'manager'), listValidation, notificationQueueController.list);
 
 /**
  * @route   GET /api/notifications/queue/stats
@@ -38,13 +39,13 @@ router.get('/queue/stats', authorize('admin', 'manager'), notificationQueueContr
  * @desc    Re-queue a failed or dead-lettered notification with a fresh attempt budget
  * @access  admin
  */
-router.post('/queue/:id/retry', authorize('admin'), idValidation, handleExpressValidator, notificationQueueController.retry);
+router.post('/queue/:id/retry', authorize('admin'), idValidation, notificationQueueController.retry);
 
 /**
  * @route   POST /api/notifications/queue/:id/cancel
  * @desc    Cancel a pending or retrying notification
  * @access  admin
  */
-router.post('/queue/:id/cancel', authorize('admin'), idValidation, handleExpressValidator, notificationQueueController.cancel);
+router.post('/queue/:id/cancel', authorize('admin'), idValidation, notificationQueueController.cancel);
 
 export default router;

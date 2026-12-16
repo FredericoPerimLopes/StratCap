@@ -5,6 +5,7 @@ import { contentDisposition, InvalidStorageKeyError, StorageObjectNotFoundError 
 import { maxUploadBytes, UploadValidationError } from '../services/storage/uploadValidation';
 import logger from '../utils/logger';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 const docErrorStatus = (error: unknown, fallback = 400): number => {
   if (error instanceof UploadValidationError) return error.statusCode;
@@ -13,7 +14,7 @@ const docErrorStatus = (error: unknown, fallback = 400): number => {
     if (error.message === 'Document not found') return 404;
     if (error.message === 'Access denied' || error.message === 'Permission denied') return 403;
   }
-  return fallback;
+  return statusOf(error, fallback);
 };
 
 const errorMessage = (error: unknown, fallback: string): string => {
@@ -21,7 +22,7 @@ const errorMessage = (error: unknown, fallback: string): string => {
   return error instanceof Error ? error.message : fallback;
 };
 
-const userIdOf = (req: Request): number | undefined => (req as any).user?.id;
+const userIdOf = (req: Request): number | undefined => req.user?.id;
 
 const parseJsonField = (value: unknown, field: string): any => {
   if (value === undefined || value === null || value === '') return undefined;
@@ -230,7 +231,7 @@ class DocumentController {
 
       sendOk(res, result.documents, { pagination: pageInfo(pageNum, pageSize, result.total) });
     } catch (error) {
-      sendError(res, 400, errorMessage(error, 'Failed to search documents'));
+      sendError(res, statusOf(error, 400), errorMessage(error, 'Failed to search documents'));
     }
   };
 
@@ -269,7 +270,7 @@ class DocumentController {
       const result = await this.documentService.searchDocuments(filters, 50, 0, userIdOf(req));
       sendOk(res, result.documents);
     } catch (error) {
-      sendError(res, 400, errorMessage(error, 'Failed to get documents by entity'));
+      sendError(res, statusOf(error, 400), errorMessage(error, 'Failed to get documents by entity'));
     }
   };
 
@@ -287,7 +288,7 @@ class DocumentController {
       const result = await this.documentService.searchDocuments(filters, 50, 0, userId);
       sendOk(res, result.documents.filter(doc => doc.requiresApproval && doc.status === 'pending'));
     } catch (error) {
-      sendError(res, 400, errorMessage(error, 'Failed to get pending approvals'));
+      sendError(res, statusOf(error, 400), errorMessage(error, 'Failed to get pending approvals'));
     }
   };
 
@@ -322,7 +323,7 @@ class DocumentController {
 
       sendOk(res, { results, summary: { total: documentIds.length, processed: successCount, failed: failureCount } }, { message: `Bulk ${decision} completed: ${successCount} processed, ${failureCount} failed` });
     } catch (error) {
-      sendError(res, 400, errorMessage(error, 'Failed to bulk process documents'));
+      sendError(res, statusOf(error, 400), errorMessage(error, 'Failed to bulk process documents'));
     }
   };
 
@@ -360,7 +361,7 @@ class DocumentController {
 
       sendOk(res, stats);
     } catch (error) {
-      sendError(res, 400, errorMessage(error, 'Failed to get document statistics'));
+      sendError(res, statusOf(error, 400), errorMessage(error, 'Failed to get document statistics'));
     }
   };
 }

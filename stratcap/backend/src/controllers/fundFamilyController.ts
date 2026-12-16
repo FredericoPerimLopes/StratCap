@@ -4,13 +4,15 @@ import { Decimal } from 'decimal.js';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { assertFundFamilyAccess, getAccessibleFundFamilyIds } from '../middleware/tenantScope';
-import { Op } from 'sequelize';
+import { CreationAttributes, Op } from 'sequelize';
 import { pageInfo, sendOk } from '../utils/respond';
+import { schemas } from '../middleware/validation';
+import { fieldsOf, writableFields } from '../middleware/writableFields';
 
 export class FundFamilyController {
   async create(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const fundFamily = await FundFamily.create(req.body);
+      const fundFamily = await FundFamily.create(writableFields(FundFamily, req.body, fieldsOf(schemas.createFundFamily)) as CreationAttributes<FundFamily>);
 
       // Add the creating user to the fund family
       if (req.user) {
@@ -109,7 +111,7 @@ export class FundFamilyController {
         throw new AppError('Fund family not found', 404);
       }
 
-      await fundFamily.update(req.body);
+      await fundFamily.update(writableFields(FundFamily, req.body, fieldsOf(schemas.updateFundFamily)));
 
       sendOk(res, fundFamily);
     } catch (error) {

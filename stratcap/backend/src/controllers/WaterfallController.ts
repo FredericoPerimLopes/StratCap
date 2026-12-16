@@ -11,7 +11,7 @@ import WaterfallTier from '../models/WaterfallTier';
 import DistributionEvent from '../models/DistributionEvent';
 import TierAudit from '../models/TierAudit';
 import Fund from '../models/Fund';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, statusOf } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { distributionPaidInput, waterfallApprovalInput } from '../services/governance/builtInActions';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
@@ -20,8 +20,9 @@ import { pageInfo, sendError, sendOk } from '../utils/respond';
  * Send an error response, honoring AppError status codes (404, 401, 400...) instead of always 500.
  */
 const sendCaught = (res: Response, error: unknown, fallbackMessage = 'Internal server error'): void => {
-  if (error instanceof AppError) {
-    sendError(res, error.statusCode, error.message);
+  const status = statusOf(error, 500);
+  if (error instanceof AppError || status !== 500) {
+    sendError(res, status, (error as Error).message);
     return;
   }
   sendError(res, 500, fallbackMessage, error instanceof Error ? error.message : 'Unknown error');
@@ -692,7 +693,7 @@ class WaterfallController {
       });
     } catch (error) {
       if (!(error instanceof AppError) && error instanceof Error && /must be/.test(error.message)) {
-        sendError(res, 400, error.message);
+        sendError(res, statusOf(error, 400), error.message);
         return;
       }
       console.error('Error calculating clawback:', error);

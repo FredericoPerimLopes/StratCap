@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
-import { validationResult } from 'express-validator';
 import CapitalActivity from '../models/CapitalActivity';
+import { writableFields } from '../middleware/writableFields';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Fund from '../models/Fund';
@@ -11,7 +11,7 @@ import CapitalCallService from '../services/CapitalCallService';
 import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { capitalActivityActionType, capitalActivityApprovalInput } from '../services/governance/builtInActions';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
@@ -20,15 +20,11 @@ import { pageInfo, sendError, sendOk } from '../utils/respond';
  * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
  */
 const sendActivityError = (res: Response, error: unknown, fallbackMessage: string) => {
-  if (error instanceof AppError) {
-    return sendError(res, error.statusCode, error.message);
-  }
   if ((error as any)?.name === 'SequelizeUniqueConstraintError') {
     return sendError(res, 409, 'A capital activity with this event number already exists for this fund');
   }
   const message = error instanceof Error ? error.message : fallbackMessage;
-  const status = /not found/i.test(message) ? 404 : 500;
-  return sendError(res, status, message || fallbackMessage);
+  return sendError(res, statusOf(error, /not found/i.test(message) ? 404 : 500), message || fallbackMessage);
 };
 
 /** Parse a positive integer route id, or null if it isn't one */
@@ -39,6 +35,11 @@ const parseId = (raw: unknown): number | null => {
 
 export const PROTECTED_ACTIVITY_FIELDS = [
   'id', 'fundId', 'eventType', 'status', 'approvedBy', 'approvedAt', 'completedAt', 'metadata', 'createdAt', 'updatedAt',
+];
+/** What PUT /capital-activities/:id may change. */
+const EDITABLE_ACTIVITY_FIELDS = [
+  'eventNumber', 'eventDate', 'dueDate', 'description', 'totalAmount', 'baseAmount', 'feeAmount', 'expenseAmount',
+  'currency', 'purpose', 'notices', 'calculations', 'notes',
 ];
 
 const COMMITMENT_INCLUDE = {
@@ -108,7 +109,7 @@ class CapitalActivityController {
       return sendOk(res, activities, { pagination: pageInfo(parseInt(page as string), parseInt(limit as string), count) });
     } catch (error) {
       console.error('Error fetching capital activities:', error);
-      return sendError(res, 500, 'Failed to fetch capital activities');
+      return sendError(res, statusOf(error, 500), 'Failed to fetch capital activities');
     }
   }
 
@@ -175,7 +176,7 @@ class CapitalActivityController {
       return sendOk(res, { activity, allocations: allocations || [] });
     } catch (error) {
       console.error('Error fetching capital activity:', error);
-      return sendError(res, 500, 'Failed to fetch capital activity');
+      return sendError(res, statusOf(error, 500), 'Failed to fetch capital activity');
     }
   }
 
@@ -184,12 +185,7 @@ class CapitalActivityController {
    */
   async createCapitalCall(req: Request, res: Response) {
     try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return sendError(res, 400, 'Validation failed', errors.array());
-      }
-
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
       }
@@ -213,12 +209,7 @@ class CapitalActivityController {
    */
   async createDistribution(req: Request, res: Response) {
     try {
-      const errors = validationResult(req);
-      if (!errors.isEmpty()) {
-        return sendError(res, 400, 'Validation failed', errors.array());
-      }
-
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
       }
@@ -243,7 +234,7 @@ class CapitalActivityController {
   async approveCapitalActivity(req: Request, res: Response) {
     try {
       const { id } = req.params;
-      const userId = (req as any).user?.id;
+      const userId = req.user?.id;
 
       if (!userId) {
         return sendError(res, 401, 'User not authenticated');
@@ -289,7 +280,7 @@ class CapitalActivityController {
         paidAmount,
         new Date(paidDate),
         notes,
-        (req as any).user?.id
+        req.user?.id
       );
 
       return sendOk(res, null, { message: 'Capital allocation payment updated successfully' });
@@ -541,7 +532,7 @@ class CapitalActivityController {
         return sendError(res, 400, `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`);
       }
 
-      await activity.update(updates);
+      await activity.update(writableFields(CapitalActivity, updates, EDITABLE_ACTIVITY_FIELDS));
 
       return sendOk(res, activity);
     } catch (error) {
@@ -595,7 +586,7 @@ class CapitalActivityController {
       return sendOk(res, template);
     } catch (error) {
       console.error('Error generating capital call template:', error);
-      return sendError(res, 500, 'Failed to generate capital call template', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to generate capital call template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -672,7 +663,7 @@ class CapitalActivityController {
       return sendOk(res, template);
     } catch (error) {
       console.error('Error generating distribution template:', error);
-      return sendError(res, 500, 'Failed to generate distribution template', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to generate distribution template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -732,7 +723,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error sending notifications:', error);
-      return sendError(res, 500, 'Failed to send notifications', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to send notifications', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -746,7 +737,7 @@ class CapitalActivityController {
       if (!activityId) {
         return sendError(res, 400, 'Valid capital activity ID is required');
       }
-      const userId = Number((req as any).user?.id);
+      const userId = Number(req.user?.id);
       if (!Number.isInteger(userId) || userId <= 0) {
         return sendError(res, 401, 'Authentication required');
       }

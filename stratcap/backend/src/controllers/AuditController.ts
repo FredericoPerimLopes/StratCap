@@ -6,6 +6,7 @@ import { appendAuditEntry, verifyAuditChain } from '../services/governance';
 import { AuditFilters, buildAuditWhere, streamAuditExport } from '../services/governance/auditQuery';
 import logger from '../utils/logger';
 import { sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 const parseDate = (value: unknown, endOfDay = false): Date | undefined => {
   if (!value) return undefined;
@@ -50,7 +51,7 @@ class AuditController {
       });
       sendOk(res, rows, { pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) } });
     } catch (error) {
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to list audit logs');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to list audit logs');
     }
   };
 
@@ -58,7 +59,7 @@ class AuditController {
     try {
       sendOk(res, await verifyAuditChain());
     } catch (error) {
-      sendError(res, 500, error instanceof Error ? error.message : 'Verification failed');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Verification failed');
     }
   };
 

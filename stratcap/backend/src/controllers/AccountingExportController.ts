@@ -14,7 +14,7 @@ import { AccountingExportError } from '../services/accountingExport/types';
 import { sendError, sendOk } from '../utils/respond';
 
 const userIdOf = (req: Request): number => {
-  const id = Number((req as any).user?.id);
+  const id = Number(req.user?.id);
   if (!Number.isInteger(id) || id <= 0) throw new AppError('User not authenticated', 401);
   return id;
 };

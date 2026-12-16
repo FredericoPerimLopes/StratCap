@@ -4,6 +4,15 @@ import { Transaction, Fund, Commitment, CapitalActivity, InvestorEntity } from '
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { pageInfo, sendOk } from '../utils/respond';
+import { writableFields } from '../middleware/writableFields';
+
+/**
+ * What PATCH /transactions/:id may change: its description and classification. Amounts, currency,
+ * links and the reversal flags change only through a reversal or a new transaction.
+ */
+const EDITABLE_TRANSACTION_FIELDS = [
+  'effectiveDate', 'transactionCode', 'description', 'category', 'subCategory', 'glAccountCode', 'referenceNumber', 'notes', 'metadata',
+];
 
 export class TransactionController {
   constructor() {
@@ -268,16 +277,7 @@ export class TransactionController {
         throw new AppError('Cannot update a reversed transaction', 400);
       }
 
-      // Don't allow updating critical fields
-      const updateData = { ...req.body };
-      delete updateData.fundId;
-      delete updateData.commitmentId;
-      delete updateData.transactionDate;
-      delete updateData.transactionType;
-      delete updateData.amount;
-      delete updateData.direction;
-
-      await transaction.update(updateData);
+      await transaction.update(writableFields(Transaction, req.body, EDITABLE_TRANSACTION_FIELDS));
 
       const updatedTransaction = await Transaction.findByPk(id, {
         include: [

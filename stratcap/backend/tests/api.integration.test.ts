@@ -1,7 +1,14 @@
 import request from 'supertest';
 import app from '../src/app';
-import { sequelize } from '../src/models';
-import { createTestUser, createTestFundFamily, createTestFund, createTestInvestor } from './helpers/testData';
+import { sequelize, Fund, FundFamily, InvestorEntity, InvestorClass, Commitment, Transaction, CreditFacility } from '../src/models';
+import {
+  createTestUser,
+  createTestFundFamily,
+  createTestFund,
+  createTestInvestor,
+  createTestCommitment,
+  TEST_USER_PASSWORD,
+} from './helpers/testData';
 
 describe('API Integration Tests', () => {
   let authToken: string;
@@ -341,6 +348,191 @@ describe('API Integration Tests', () => {
         expect(response.body.success).toBe(true);
         expect(response.body.data).toHaveProperty('overallMetrics');
       });
+    });
+  });
+
+  // A field the route does not offer must not reach the row: it is dropped (routes whose validator
+  // lists the fields) or refused with a 400 (columns the route keeps for other endpoints).
+  describe('Request bodies reach the database only through the fields a route offers', () => {
+    const EPOCH = '2001-01-01T00:00:00.000Z';
+    let analystToken: string;
+    let otherFundId: number;
+
+    const send = (method: 'post' | 'patch' | 'put', url: string, body: object, token = authToken) =>
+      request(app)[method](url).set('Authorization', `Bearer ${token}`).send(body);
+    const createdIn2001 = (row: { createdAt?: Date } | null) => row?.createdAt?.toISOString() === EPOCH;
+
+    beforeAll(async () => {
+      const analyst = await createTestUser({ role: 'analyst' });
+      const login = await request(app).post('/api/auth/login').send({ email: analyst.email, password: TEST_USER_PASSWORD });
+      analystToken = login.body.data.token;
+      otherFundId = (await createTestFund(testFundFamilyId)).id;
+    });
+
+    it('POST /api/funds ignores id and timestamps', async () => {
+      const res = await send('post', '/api/funds', {
+        fundFamilyId: testFundFamilyId, name: 'MA Fund', code: 'MAF1', type: 'master', vintage: 2024,
+        targetSize: '1000', managementFeeRate: '0.02', carriedInterestRate: '0.2', preferredReturnRate: '0.08',
+        id: 900001, createdAt: EPOCH,
+      });
+      expect(res.status).toBe(201);
+      expect(res.body.data.id).not.toBe(900001);
+      expect(createdIn2001(await Fund.findByPk(res.body.data.id))).toBe(false);
+    });
+
+    it('PATCH /api/funds/:id ignores id and timestamps', async () => {
+      const fund = await createTestFund(testFundFamilyId);
+      const res = await send('patch', `/api/funds/${fund.id}`, { name: 'Renamed', id: 900002, createdAt: EPOCH });
+      expect(res.status).toBe(200);
+      const row = await Fund.findByPk(fund.id);
+      expect(row?.name).toBe('Renamed');
+      expect(createdIn2001(row)).toBe(false);
+      expect(await Fund.findByPk(900002)).toBeNull();
+    });
+
+    it('POST and PATCH /api/fund-families ignore id and timestamps', async () => {
+      const created = await send('post', '/api/fund-families', {
+        name: 'MA Family', code: 'MAFF1', managementCompany: 'MA LLC', id: 900003, createdAt: EPOCH,
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.data.id).not.toBe(900003);
+      const res = await send('patch', `/api/fund-families/${created.body.data.id}`, { name: 'Renamed', id: 900004, createdAt: EPOCH });
+      expect(res.status).toBe(200);
+      const row = await FundFamily.findByPk(created.body.data.id);
+      expect(row?.name).toBe('Renamed');
+      expect(createdIn2001(row)).toBe(false);
+    });
+
+    it('POST and PATCH /api/investors ignore KYC and AML status, id and timestamps', async () => {
+      const created = await send('post', '/api/investors', {
+        name: 'MA Investor', legalName: 'MA Investor LLC', type: 'individual', domicile: 'US',
+        kycStatus: 'approved', amlStatus: 'approved', id: 900005, createdAt: EPOCH,
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.data.id).not.toBe(900005);
+      const res = await send('patch', `/api/investors/${created.body.data.id}`, {
+        name: 'Renamed', kycStatus: 'approved', amlStatus: 'approved', createdAt: EPOCH,
+      });
+      expect(res.status).toBe(200);
+      const row = await InvestorEntity.findByPk(created.body.data.id);
+      expect(row?.name).toBe('Renamed');
+      expect(row?.kycStatus).toBe('pending');
+      expect(row?.amlStatus).toBe('pending');
+      expect(createdIn2001(row)).toBe(false);
+    });
+
+    it('POST and PATCH investor classes keep the fund of the URL or row', async () => {
+      const created = await send('post', `/api/funds/${testFundId}/investor-classes`, {
+        name: 'MA Class', code: 'MA-1', fundId: otherFundId, id: 900006, createdAt: EPOCH,
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.data.fundId).toBe(testFundId);
+      expect(created.body.data.id).not.toBe(900006);
+      const res = await send('patch', `/api/investor-classes/${created.body.data.id}`, { name: 'Renamed', fundId: otherFundId, createdAt: EPOCH });
+      expect(res.status).toBe(200);
+      const row = await InvestorClass.findByPk(created.body.data.id);
+      expect(row?.name).toBe('Renamed');
+      expect(row?.fundId).toBe(testFundId);
+      expect(createdIn2001(row)).toBe(false);
+    });
+
+    // For each extra field: the answer, and whether the value sent is now in the row.
+    const probe = async (
+      method: 'patch' | 'put',
+      url: string,
+      base: object,
+      extras: Record<string, unknown>[],
+      read: () => Promise<{ get(key: string): unknown } | null>,
+      token = authToken
+    ) => {
+      const same = (stored: unknown, sent: unknown) =>
+        typeof sent === 'object' ? JSON.stringify(stored) === JSON.stringify(sent) : String(stored) === String(sent) || Number(stored) === Number(sent);
+      const results = [];
+      for (const extra of extras) {
+        const [field, value] = Object.entries(extra)[0];
+        const res = await send(method, url, { ...base, ...extra }, token);
+        results.push({ field, status: res.status, written: same((await read())?.get(field), value) });
+      }
+      return results;
+    };
+    const refusedAll = (fields: string[]) => fields.map((field) => ({ field, status: 400, written: false }));
+
+    it('PATCH /api/commitments/:id refuses the fund, class, status, side letter and computed figures', async () => {
+      const commitment = await createTestCommitment({
+        fundId: testFundId, investorEntityId: testInvestorId, commitmentAmount: '1000000', commitmentDate: new Date(),
+      });
+      const otherClass = await InvestorClass.create({
+        fundId: otherFundId, name: 'Other', code: 'OTHER', managementFeeRate: '0.02', carriedInterestRate: '0.2', preferredReturnRate: '0.08',
+      });
+      const extras = [
+        { fundId: otherFundId },
+        { investorEntityId: (await createTestInvestor()).id },
+        { investorClassId: otherClass.id },
+        { status: 'cancelled' },
+        { sideLetterTerms: { mfn: true } },
+        { capitalCalled: '999' },
+        { unfundedCommitment: '1' },
+        { createdAt: EPOCH },
+      ];
+      const results = await probe('patch', `/api/commitments/${commitment.id}`, { notes: 'edited' }, extras, () => Commitment.findByPk(commitment.id), analystToken);
+      expect(results).toEqual(refusedAll(extras.map((e) => Object.keys(e)[0])));
+      expect((await Commitment.findByPk(commitment.id))?.notes ?? null).toBeNull();
+
+      const ok = await send('patch', `/api/commitments/${commitment.id}`, { notes: 'edited' }, analystToken);
+      expect(ok.status).toBe(200);
+      expect((await Commitment.findByPk(commitment.id))?.notes).toBe('edited');
+    });
+
+    it('PATCH /api/transactions/:id refuses the reversal flags, links and amounts', async () => {
+      const commitment = await createTestCommitment({
+        fundId: testFundId, investorEntityId: testInvestorId, commitmentAmount: '1000000', commitmentDate: new Date(),
+      });
+      const transaction = await Transaction.create({
+        fundId: testFundId, commitmentId: commitment.id, transactionDate: new Date(), effectiveDate: new Date(),
+        transactionType: 'capital_call', transactionCode: 'MA1', description: 'MA', amount: '100', direction: 'debit',
+      } as never);
+      const extras = [
+        { reversalOfId: transaction.id },
+        { fundId: otherFundId },
+        { amount: '5' },
+        { baseAmount: '5' },
+        { exchangeRate: '2' },
+        { currency: 'EUR' },
+        { batchId: 'forged' },
+        { createdAt: EPOCH },
+        // Last: once a transaction is marked reversed, every later edit is refused.
+        { isReversed: true },
+      ];
+      const results = await probe('patch', `/api/transactions/${transaction.id}`, { description: 'edited' }, extras, () => Transaction.findByPk(transaction.id));
+      expect(results).toEqual(refusedAll(extras.map((e) => Object.keys(e)[0])));
+      expect((await Transaction.findByPk(transaction.id))?.description).toBe('MA');
+
+      const ok = await send('patch', `/api/transactions/${transaction.id}`, { description: 'edited' });
+      expect(ok.status).toBe(200);
+      expect((await Transaction.findByPk(transaction.id))?.description).toBe('edited');
+    });
+
+    it('PUT /api/credit-facilities/:id refuses the fund and the balances', async () => {
+      const facility = await CreditFacility.create({
+        fundId: testFundId, facilityName: 'MA Line', lender: 'Bank', facilityType: 'revolving',
+        totalCommitment: '1000.00', outstandingBalance: '400.00', availableAmount: '600.00', interestRate: '0.05',
+        rateType: 'fixed', maturityDate: new Date('2030-01-01'), effectiveDate: new Date('2024-01-01'),
+        facilityStatus: 'active', borrowingBaseRequired: false, covenants: {}, securityInterest: {}, guarantors: [], keyTerms: {},
+      });
+      const extras = [
+        { fundId: otherFundId },
+        { outstandingBalance: '0.00' },
+        { availableAmount: '99999.00' },
+        { facilityType: 'bridge' },
+        { createdAt: EPOCH },
+      ];
+      const results = await probe('put', `/api/credit-facilities/${facility.id}`, { facilityName: 'Edited' }, extras, () => CreditFacility.findByPk(facility.id));
+      expect(results).toEqual(refusedAll(extras.map((e) => Object.keys(e)[0])));
+      expect((await CreditFacility.findByPk(facility.id))?.facilityName).toBe('MA Line');
+
+      const ok = await send('put', `/api/credit-facilities/${facility.id}`, { facilityName: 'Edited' });
+      expect(ok.status).toBe(200);
+      expect((await CreditFacility.findByPk(facility.id))?.facilityName).toBe('Edited');
     });
   });
 

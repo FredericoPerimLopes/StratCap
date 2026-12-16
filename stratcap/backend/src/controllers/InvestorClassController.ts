@@ -1,8 +1,10 @@
 import { Request, Response, NextFunction } from 'express';
-import { Transaction } from 'sequelize';
+import { CreationAttributes, Transaction } from 'sequelize';
 import { Fund, InvestorClass, Commitment, sequelize } from '../models';
 import { AppError } from '../middleware/errorHandler';
 import { sendOk } from '../utils/respond';
+import { schemas } from '../middleware/validation';
+import { fieldsOf, writableFields } from '../middleware/writableFields';
 
 /** Only one class per fund may be the default; clear the flag on the others. */
 const clearOtherDefaults = async (
@@ -34,15 +36,16 @@ export class InvestorClassController {
         throw new AppError('Fund not found', 404);
       }
 
+      const fields = writableFields(InvestorClass, req.body, fieldsOf(schemas.createInvestorClass));
       const investorClass = await sequelize.transaction(async (transaction) => {
         const created = await InvestorClass.create(
           {
-            ...req.body,
+            ...(fields as CreationAttributes<InvestorClass>),
             fundId,
             // Rates not given are inherited from the fund.
-            managementFeeRate: req.body.managementFeeRate ?? fund.managementFeeRate,
-            carriedInterestRate: req.body.carriedInterestRate ?? fund.carriedInterestRate,
-            preferredReturnRate: req.body.preferredReturnRate ?? fund.preferredReturnRate,
+            managementFeeRate: fields.managementFeeRate ?? fund.managementFeeRate,
+            carriedInterestRate: fields.carriedInterestRate ?? fund.carriedInterestRate,
+            preferredReturnRate: fields.preferredReturnRate ?? fund.preferredReturnRate,
           },
           { transaction }
         );
@@ -125,7 +128,7 @@ export class InvestorClassController {
       }
 
       await sequelize.transaction(async (transaction) => {
-        await investorClass.update(req.body, { transaction });
+        await investorClass.update(writableFields(InvestorClass, req.body, fieldsOf(schemas.updateInvestorClass)), { transaction });
         if (investorClass.isDefault) {
           await clearOtherDefaults(investorClass.fundId, investorClass.id, transaction);
         }

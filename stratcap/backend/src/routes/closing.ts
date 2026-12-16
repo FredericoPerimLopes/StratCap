@@ -1,8 +1,7 @@
 import express from 'express';
 import ClosingController from '../controllers/ClosingController';
 import { authorize, protect } from '../middleware/auth';
-import { handleExpressValidator } from '../middleware/validation';
-import { body, param, query } from 'express-validator';
+import { checkRequest, field } from '../middleware/requestRules';
 
 const router = express.Router();
 const closingController = new ClosingController();
@@ -13,29 +12,31 @@ const staff = authorize('admin', 'manager', 'analyst');
 const managers = authorize('admin', 'manager');
 
 // Validation rules
-const initializeClosingValidation = [
-  param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('closingType')
-    .isIn(['initial', 'subsequent', 'final'])
-    .withMessage('Closing type must be initial, subsequent, or final'),
-  body('closingDate')
-    .isISO8601()
-    .withMessage('Valid closing date is required'),
-];
+const initializeClosingValidation = checkRequest({
+  params: { fundId: field().int({ min: 1 }).message('Valid fund ID is required') },
+  body: {
+    closingType: field().oneOf(['initial', 'subsequent', 'final']).message('Closing type must be initial, subsequent, or final'),
+    closingDate: field().iso8601().message('Valid closing date is required'),
+  },
+});
 
-const updateStepValidation = [
-  param('closingId').isInt({ min: 1 }).withMessage('Valid closing ID is required'),
-  param('stepNumber').isInt({ min: 1, max: 6 }).withMessage('Step number must be between 1 and 6'),
-];
+const updateStepValidation = checkRequest({
+  params: {
+    closingId: field().int({ min: 1 }).message('Valid closing ID is required'),
+    stepNumber: field().int({ min: 1, max: 6 }).message('Step number must be between 1 and 6'),
+  },
+});
 
-const equalizationValidation = [
-  param('fundId').isInt({ min: 1 }).withMessage('Valid fund ID is required'),
-  body('startDate').isISO8601().withMessage('Valid start date is required'),
-  body('endDate').isISO8601().withMessage('Valid end date is required'),
-  body('interestRate')
-    .isFloat({ min: 0, max: 1 })
-    .withMessage('Interest rate must be between 0 and 1 (as decimal)'),
-];
+const equalizationValidation = checkRequest({
+  params: { fundId: field().int({ min: 1 }).message('Valid fund ID is required') },
+  body: {
+    startDate: field().iso8601().message('Valid start date is required'),
+    endDate: field().iso8601().message('Valid end date is required'),
+    interestRate: field().float({ min: 0, max: 1 }).message('Interest rate must be between 0 and 1 (as decimal)'),
+  },
+});
+
+const closingIdValidation = checkRequest({ params: { closingId: field().int({ min: 1 }) } });
 
 // Routes
 
@@ -48,7 +49,6 @@ router.post(
   '/fund/:fundId/initialize',
   staff,
   initializeClosingValidation,
-  handleExpressValidator,
   closingController.initializeClosing
 );
 
@@ -59,8 +59,7 @@ router.post(
  */
 router.get(
   '/:closingId/steps',
-  [param('closingId').isInt({ min: 1 })],
-  handleExpressValidator,
+  closingIdValidation,
   closingController.getClosingSteps
 );
 
@@ -73,7 +72,6 @@ router.put(
   '/:closingId/steps/:stepNumber',
   staff,
   updateStepValidation,
-  handleExpressValidator,
   closingController.updateClosingStep
 );
 
@@ -84,8 +82,7 @@ router.put(
  */
 router.get(
   '/:closingId/summary',
-  [param('closingId').isInt({ min: 1 })],
-  handleExpressValidator,
+  closingIdValidation,
   closingController.getClosingSummary
 );
 
@@ -96,8 +93,7 @@ router.get(
  */
 router.get(
   '/:closingId/validate',
-  [param('closingId').isInt({ min: 1 })],
-  handleExpressValidator,
+  closingIdValidation,
   closingController.validateClosing
 );
 
@@ -109,8 +105,7 @@ router.get(
 router.post(
   '/:closingId/clone',
   staff,
-  [param('closingId').isInt({ min: 1 })],
-  handleExpressValidator,
+  closingIdValidation,
   closingController.cloneClosing
 );
 
@@ -121,14 +116,15 @@ router.post(
  */
 router.get(
   '/fund/:fundId',
-  [
-    param('fundId').isInt({ min: 1 }),
-    query('status').optional().isIn(['draft', 'pending', 'completed', 'cancelled']),
-    query('closingType').optional().isIn(['initial', 'subsequent', 'final']),
-    query('dateFrom').optional().isISO8601(),
-    query('dateTo').optional().isISO8601(),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { fundId: field().int({ min: 1 }) },
+    query: {
+      status: field().skip().oneOf(['draft', 'pending', 'completed', 'cancelled']),
+      closingType: field().skip().oneOf(['initial', 'subsequent', 'final']),
+      dateFrom: field().skip().iso8601(),
+      dateTo: field().skip().iso8601(),
+    },
+  }),
   closingController.getClosingsForFund
 );
 
@@ -141,7 +137,6 @@ router.post(
   '/fund/:fundId/equalization/calculate',
   staff,
   equalizationValidation,
-  handleExpressValidator,
   closingController.calculateEqualization
 );
 
@@ -153,11 +148,10 @@ router.post(
 router.post(
   '/fund/:fundId/equalization/apply',
   managers,
-  [
-    param('fundId').isInt({ min: 1 }),
-    body('equalizationSummary').isObject().withMessage('Equalization summary is required'),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    params: { fundId: field().int({ min: 1 }) },
+    body: { equalizationSummary: field().object().message('Equalization summary is required') },
+  }),
   closingController.applyEqualizationAdjustments
 );
 
@@ -168,8 +162,7 @@ router.post(
  */
 router.get(
   '/equalization/interest-rate/recommended',
-  [query('effectiveDate').optional().isISO8601()],
-  handleExpressValidator,
+  checkRequest({ query: { effectiveDate: field().skip().iso8601() } }),
   closingController.getRecommendedInterestRate
 );
 
@@ -181,13 +174,14 @@ router.get(
 router.post(
   '/equalization/interest/calculate',
   staff,
-  [
-    body('principal').isFloat({ min: 0 }).withMessage('Principal amount is required'),
-    body('interestRate').isFloat({ min: 0, max: 1 }).withMessage('Valid interest rate is required'),
-    body('startDate').isISO8601().withMessage('Valid start date is required'),
-    body('endDate').isISO8601().withMessage('Valid end date is required'),
-  ],
-  handleExpressValidator,
+  checkRequest({
+    body: {
+      principal: field().float({ min: 0 }).message('Principal amount is required'),
+      interestRate: field().float({ min: 0, max: 1 }).message('Valid interest rate is required'),
+      startDate: field().iso8601().message('Valid start date is required'),
+      endDate: field().iso8601().message('Valid end date is required'),
+    },
+  }),
   closingController.calculateEqualizationInterest
 );
 

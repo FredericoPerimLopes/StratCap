@@ -4,7 +4,7 @@ import { NotificationQueueStatus } from '../models/NotificationQueue';
 import { cancelItem, listQueue, queueStats, retryItem, serializeQueueItem } from '../services/notifications/outbox';
 import { pageInfo, sendOk } from '../utils/respond';
 
-const userId = (req: Request): number => Number((req as any).user?.id);
+const userId = (req: Request): number => Number(req.user?.id);
 
 class NotificationQueueController {
   list = async (req: Request, res: Response, next: NextFunction): Promise<void> => {

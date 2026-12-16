@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import multer from 'multer';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, statusOf } from '../middleware/errorHandler';
 import { maxUploadBytes } from '../services/storage/uploadValidation';
 import { contentDisposition } from '../services/storage';
 import { currentConsent, SignatureRejectedError } from '../services/esign';
@@ -31,7 +31,7 @@ const wrap = (fn: Handler) => async (req: Request, res: Response, next: NextFunc
     await fn(req, res);
   } catch (err) {
     if (err instanceof SectionValidationError) {
-      sendError(res, 400, err.message, { section: err.section, errors: err.errors });
+      sendError(res, statusOf(err, 400), err.message, { section: err.section, errors: err.errors });
       return;
     }
     if (err instanceof SignatureRejectedError) {

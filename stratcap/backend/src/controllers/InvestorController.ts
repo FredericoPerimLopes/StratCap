@@ -1,14 +1,16 @@
 import { Request, Response, NextFunction } from 'express';
-import { Op } from 'sequelize';
+import { CreationAttributes, Op } from 'sequelize';
 import { InvestorEntity, Commitment, Fund, FundFamily } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { pageInfo, sendOk } from '../utils/respond';
+import { schemas } from '../middleware/validation';
+import { fieldsOf, writableFields } from '../middleware/writableFields';
 
 export class InvestorController {
   async createInvestor(req: AuthRequest, res: Response, next: NextFunction): Promise<void> {
     try {
-      const investor = await InvestorEntity.create(req.body);
+      const investor = await InvestorEntity.create(writableFields(InvestorEntity, req.body, fieldsOf(schemas.createInvestor)) as CreationAttributes<InvestorEntity>);
       
       sendOk(res, investor, { status: 201 });
     } catch (error) {
@@ -109,7 +111,7 @@ export class InvestorController {
         throw new AppError('Investor not found', 404);
       }
 
-      await investor.update(req.body);
+      await investor.update(writableFields(InvestorEntity, req.body, fieldsOf(schemas.updateInvestor)));
 
       sendOk(res, investor);
     } catch (error) {
