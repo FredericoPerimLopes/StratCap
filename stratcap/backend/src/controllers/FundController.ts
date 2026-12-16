@@ -1,10 +1,12 @@
 import { Request, Response, NextFunction } from 'express';
-import { Op } from 'sequelize';
+import { CreationAttributes, Op } from 'sequelize';
 import { Fund, FundFamily, Commitment, CapitalActivity, InvestorClass, sequelize } from '../models';
 import { AuthRequest } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { assertFundFamilyAccess, getAccessibleFundFamilyIds, isFundFamilyAccessible } from '../middleware/tenantScope';
 import { pageInfo, sendOk } from '../utils/respond';
+import { schemas } from '../middleware/validation';
+import { fieldsOf, writableFields } from '../middleware/writableFields';
 
 const ASSET_CLASSES = ['private_equity', 'real_estate', 'hedge_fund', 'credit', 'infrastructure', 'multi_strategy'];
 const LIQUIDITY_STRUCTURES = ['closed_end', 'open_end', 'evergreen', 'interval'];
@@ -61,7 +63,7 @@ export class FundController {
 
       // Every fund starts with a default investor class so commitments can be taken right away.
       const fund = await sequelize.transaction(async (transaction) => {
-        const created = await Fund.create(req.body, { transaction });
+        const created = await Fund.create(writableFields(Fund, req.body, fieldsOf(schemas.createFund)) as CreationAttributes<Fund>, { transaction });
         await InvestorClass.create(
           {
             fundId: created.id,
@@ -236,7 +238,7 @@ export class FundController {
       }
       await assertValidParentFund(user, req.body?.parentFundId, fund.id);
 
-      await fund.update(req.body);
+      await fund.update(writableFields(Fund, req.body, fieldsOf(schemas.updateFund)));
 
       const updatedFund = await Fund.findByPk(id, {
         include: [

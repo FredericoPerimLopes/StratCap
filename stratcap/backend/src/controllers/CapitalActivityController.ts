@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { validationResult } from 'express-validator';
 import CapitalActivity from '../models/CapitalActivity';
+import { writableFields } from '../middleware/writableFields';
 import CapitalAllocation from '../models/CapitalAllocation';
 import DistributionAllocation from '../models/DistributionAllocation';
 import Fund from '../models/Fund';
@@ -39,6 +40,11 @@ const parseId = (raw: unknown): number | null => {
 
 export const PROTECTED_ACTIVITY_FIELDS = [
   'id', 'fundId', 'eventType', 'status', 'approvedBy', 'approvedAt', 'completedAt', 'metadata', 'createdAt', 'updatedAt',
+];
+/** What PUT /capital-activities/:id may change. */
+const EDITABLE_ACTIVITY_FIELDS = [
+  'eventNumber', 'eventDate', 'dueDate', 'description', 'totalAmount', 'baseAmount', 'feeAmount', 'expenseAmount',
+  'currency', 'purpose', 'notices', 'calculations', 'notes',
 ];
 
 const COMMITMENT_INCLUDE = {
@@ -541,7 +547,7 @@ class CapitalActivityController {
         return sendError(res, 400, `These fields cannot be changed by editing the activity: ${protectedFields.join(', ')}. Use the approve or cancel actions instead.`);
       }
 
-      await activity.update(updates);
+      await activity.update(writableFields(CapitalActivity, updates, EDITABLE_ACTIVITY_FIELDS));
 
       return sendOk(res, activity);
     } catch (error) {

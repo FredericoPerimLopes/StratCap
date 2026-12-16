@@ -13,6 +13,7 @@ jest.mock('../src/models', () => {
     findAndCountAll: jest.fn(),
     create: jest.fn(),
     count: jest.fn(),
+    getAttributes: jest.fn(() => ({})),
   });
   return {
     Fund: model(),

@@ -8,6 +8,17 @@ import { BorrowingBaseService, BorrowingBaseRequest } from '../services/Borrowin
 import { CreditFacilityFeeService } from '../services/CreditFacilityFeeService';
 import sequelize from '../db/database';
 import { CreditFacility } from '../models/CreditFacility';
+import { writableFields } from '../middleware/writableFields';
+
+/**
+ * What PUT /credit-facilities/:id may change. The fund and type are fixed; the outstanding and
+ * available amounts follow from drawdowns, paydowns and the total commitment.
+ */
+const EDITABLE_FACILITY_FIELDS = [
+  'facilityName', 'lender', 'totalCommitment', 'interestRate', 'rateType', 'benchmarkRate', 'margin', 'commitmentFeeRate',
+  'utilizationFeeRate', 'maturityDate', 'terminationDate', 'facilityStatus', 'borrowingBaseRequired', 'borrowingBaseLimit',
+  'covenants', 'securityInterest', 'guarantors', 'keyTerms',
+];
 import { AppError } from '../middleware/errorHandler';
 import { sendError, sendOk } from '../utils/respond';
 
@@ -124,7 +135,7 @@ export class CreditFacilityController {
     
     try {
       const facilityId = req.params.id;
-      const updates: CreditFacilityUpdateRequest = req.body;
+      const updates: CreditFacilityUpdateRequest = writableFields(CreditFacility, req.body, EDITABLE_FACILITY_FIELDS);
 
       const facility = await this.creditFacilityService.updateFacility(facilityId, updates, transaction);
       
