@@ -68,7 +68,7 @@ function checkCode(doc, line, code, cloned = false) {
   }
 
   for (const raw of code.split(/[\s='"(),;]+/)) {
-    const token = raw.replace(/[.:]+$/, '').replace(/:\d+$/, '');
+    const token = raw.replace(/[.:]+$/, '').replace(/:\d+(?:-\d+)?$/, '');
     if (!token || isTemplate(token) || /^[a-z]+:\/\//.test(token)) continue;
     if (token.includes('/')) {
       if (topLevel.has(token.split('/')[0]) && !fs.existsSync(at(token))) say(`\`${token}\`: no such file or folder`);
