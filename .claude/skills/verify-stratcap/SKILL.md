@@ -1,6 +1,6 @@
 ---
 name: verify-stratcap
-description: Drive a real, isolated StratCap (fund administration web app and its REST API) in a headless browser, as an admin, manager, analyst, viewer or investor, and capture proof. Use when you must show that a change to sign-in, the dashboard, funds, fund families, investors, capital activities, their API or who may do what works in the running app, not only that it builds.
+description: Drive a real, isolated StratCap (fund administration web app and its REST API) in a headless browser, as an admin, manager, analyst, viewer or investor, and capture proof. Use when you must show that a change to sign-in, the dashboard, funds, fund families, investors, capital activities, their API or who may do what works in the running app, not only that it builds, or that a distribution reaches a payment file with the right amount per investor.
 ---
 
 # Verify StratCap
@@ -20,6 +20,7 @@ RUN=<that path>
 $S/seed "$RUN"                # baseline data through the API
 ```
 
+- A private instance pays a bank account as soon as it is verified: `launch` sets the app's cooling-off period to 0 hours. `--cooling-off-hours 48` restores the app's default.
 - Needs Node 18 or later, `npm ci` done in `stratcap/`, and Docker (or `--pg-url postgresql://user:password@host:5432/postgres`).
 - The database, API and frontend all listen on 127.0.0.1, on ports the OS picks. Every launch starts with empty tables.
 - Ready means `launch` ran `doctor` and every line was `ok`.
@@ -96,6 +97,24 @@ $S/ui "$RUN" --as investor open /funds                                # sent bac
 
 Each role keeps its own browser profile, so `--as viewer login` does not sign the admin out. A change to who may do something is proven by the same call made as a role that may (2xx) and a role that may not (`403`).
 
+## Journey: distribution to payment
+
+```sh
+$S/distribution-to-payment "$RUN"                 # 100.00 over three equal investors
+$S/distribution-to-payment "$RUN" --amount 90.00
+```
+
+One command on a launched run. It seeds, gives three investors of AGF2 equal commitments and verified bank accounts, turns on maker-checker for distributions, then: the manager creates the distribution (the app calculates the waterfall per investor) and asks for approval, approves it themself and is refused (`403`), and the admin approves it; the manager builds and submits a NACHA payment batch, releases it themself and is refused, and the admin releases it; the manager downloads the file.
+
+It prints one line per step with its status code, and exits 1 naming the step whose answer was not the expected one, or the check that did not add up: the allocations against the distribution total, and each investor's amount in the file against their allocation. Evidence goes to `$RUN/journey-<n>/`:
+
+- `steps.txt`: every step with its status code, the parts-and-total line, and the result.
+- `allocation.json`: the waterfall share and the stored amount per investor, and the parts-and-total line.
+- `self-approval-refused.txt`: both refused self-approvals, with their status and answer.
+- the payment file (`PB….ach`), as downloaded.
+
+Each call is also in `transcript.txt`. Running it again on the same run reuses the setup and creates a new distribution.
+
 ## Evidence
 
 Everything stays in `$RUN` (under `/tmp/stratcap-verify/`, or `$STRATCAP_VERIFY_ROOT`):
@@ -126,13 +145,14 @@ Stops the two processes this run started, removes its database container and del
 
 | Helper | Invocation | Does |
 |---|---|---|
-| `launch` | `$S/launch [--name <label>] [--pg-url <url>] [--pg-image <image>]` | starts an instance |
+| `launch` | `$S/launch [--name <label>] [--pg-url <url>] [--pg-image <image>] [--cooling-off-hours <n>]` | starts an instance |
 | `doctor` | `$S/doctor "$RUN"` | read-only health check |
 | `seed` | `$S/seed "$RUN"` | baseline data through the API, safe to repeat |
 | `ui` | `$S/ui "$RUN" [--as <role>] <steps…> [--chrome <path>]` | drives the browser |
 | `api` | `$S/api "$RUN" [--as <role>] <method> </api/…> [json \| --body @file]` | one signed-in API call |
 | `wait-for` | `$S/wait-for "$RUN" [--as <role>] <method> </api/…> <text> [seconds]` | polls until the answer contains the text |
 | `snapshot` | `$S/snapshot "$RUN" <label>` | saves API and database state |
+| `distribution-to-payment` | `$S/distribution-to-payment "$RUN" [--amount 100.00]` | the journey above |
 | `cleanup` | `$S/cleanup "$RUN"` | stops the instance, keeps the evidence |
 
 `ui` needs a Chrome. It looks at `--chrome`, `$STRATCAP_VERIFY_CHROME`, system Chrome, then `~/.t3/tools`. If the host blocks Chrome's sandbox it runs without it and says so in the transcript. `lib.js`, `serve-frontend.cjs` and `bind-loopback.cjs` are internal.
