@@ -4,7 +4,25 @@ Generated from `stratcap/backend/src/models/lifecycles.ts` by `npm run statechar
 
 The database refuses a status change that is not drawn here. A status that ends at the black dot is final.
 
-## Rules declared (7)
+## Rules declared (18)
+
+### ApprovalRequest
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> executed
+  pending --> failed
+  pending --> rejected
+  pending --> cancelled
+  pending --> expired
+  approved --> [*]
+  rejected --> [*]
+  cancelled --> [*]
+  expired --> [*]
+  executed --> [*]
+  failed --> [*]
+```
 
 ### BankLineApplication
 
@@ -13,6 +31,75 @@ stateDiagram-v2
   direction LR
   active --> reversed
   reversed --> [*]
+```
+
+### BorrowingBase
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  draft --> submitted
+  submitted --> approved
+  submitted --> rejected
+  approved --> expired
+  rejected --> [*]
+  expired --> [*]
+```
+
+### Closing
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  draft --> completed
+  pending --> completed
+  completed --> [*]
+  cancelled --> completed
+```
+
+### CreditDrawdown
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> approved
+  pending --> rejected
+  pending --> cancelled
+  approved --> funded
+  approved --> cancelled
+  rejected --> [*]
+  funded --> [*]
+  cancelled --> [*]
+```
+
+### CreditPaydown
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> approved
+  pending --> completed
+  pending --> cancelled
+  approved --> completed
+  approved --> cancelled
+  processing --> [*]
+  completed --> cancelled
+  failed --> [*]
+  cancelled --> [*]
+```
+
+### DistributionAllocation
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> approved
+  pending --> cancelled
+  approved --> paid
+  approved --> cancelled
+  paid --> approved
+  paid --> cancelled
+  cancelled --> [*]
 ```
 
 ### FXRevaluationRun
@@ -36,6 +123,18 @@ stateDiagram-v2
   reversed --> [*]
 ```
 
+### InvestorBankAccount
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending_verification --> active
+  pending_verification --> rejected
+  active --> superseded
+  superseded --> [*]
+  rejected --> [*]
+```
+
 ### JournalEntry
 
 ```mermaid
@@ -44,6 +143,70 @@ stateDiagram-v2
   draft --> posted
   posted --> reversed
   reversed --> [*]
+```
+
+### NotificationQueue
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> processing
+  pending --> sent
+  pending --> failed
+  pending --> cancelled
+  processing --> sent
+  processing --> failed
+  processing --> dead_letter
+  sent --> [*]
+  failed --> processing
+  failed --> pending
+  failed --> cancelled
+  cancelled --> [*]
+  dead_letter --> pending
+```
+
+### PaymentBatch
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  draft --> pending_approval
+  draft --> cancelled
+  pending_approval --> draft
+  pending_approval --> released
+  pending_approval --> cancelled
+  released --> sent
+  released --> partially_settled
+  released --> settled
+  released --> closed_with_returns
+  released --> cancelled
+  sent --> partially_settled
+  sent --> settled
+  sent --> closed_with_returns
+  partially_settled --> settled
+  partially_settled --> closed_with_returns
+  settled --> closed_with_returns
+  closed_with_returns --> [*]
+  cancelled --> [*]
+```
+
+### PaymentInstruction
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending --> included
+  pending --> cancelled
+  included --> sent
+  included --> settled
+  included --> returned
+  included --> cancelled
+  sent --> settled
+  sent --> returned
+  settled --> returned
+  returned --> [*]
+  failed --> [*]
+  cancelled --> [*]
 ```
 
 ### SubscriptionApplication
@@ -95,21 +258,32 @@ stateDiagram-v2
   distributed --> [*]
 ```
 
-## No rule declared yet (28)
+### WireChangeRequest
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  pending_callback --> pending_approval
+  pending_callback --> rejected
+  pending_approval --> approval_failed
+  pending_approval --> rejected
+  pending_approval --> activated
+  approval_failed --> pending_approval
+  approval_failed --> rejected
+  activated --> [*]
+  rejected --> [*]
+  cancelled --> [*]
+```
+
+## No rule declared yet (17)
 
 Any status of these records may change to any other. Each needs a decision before it gets a table.
 
 | Record | Statuses |
 |---|---|
-| ApprovalRequest | pending, approved, rejected, cancelled, expired, executed, failed |
-| BorrowingBase | draft, submitted, approved, rejected, expired |
 | CapitalActivity | draft, pending, approved, completed, cancelled |
 | CapitalAllocation | pending, notified, paid, defaulted, waived |
-| Closing | draft, pending, completed, cancelled |
 | Commitment | pending, active, suspended, terminated |
-| CreditDrawdown | pending, approved, rejected, funded, cancelled |
-| CreditPaydown | pending, approved, processing, completed, failed, cancelled |
-| DistributionAllocation | pending, approved, paid, cancelled |
 | Document | pending, processing, approved, rejected, archived |
 | FXFeedRun | running, success, failed |
 | FeeCharge | pending, invoiced, paid, overdue, written_off |
@@ -118,14 +292,9 @@ Any status of these records may change to any other. Each needs a decision befor
 | HedgeShareClass | active, closed, soft_closed |
 | InfrastructureAsset | development, construction, operational, exited |
 | Investment | active, partially_exited, fully_exited, written_off |
-| InvestorBankAccount | pending_verification, active, superseded, rejected |
 | InvestorTransfer | draft, submitted, under_review, approved, completed, rejected, cancelled |
 | NavValuation | draft, struck, finalized |
-| NotificationQueue | pending, processing, sent, failed, cancelled, dead_letter |
-| PaymentBatch | draft, pending_approval, released, sent, partially_settled, settled, closed_with_returns, cancelled |
-| PaymentInstruction | pending, included, sent, settled, returned, failed, cancelled |
 | PrivateCreditLoan | active, watch, default, repaid, written_off |
 | PropertyDebt | active, drawn, paid_off, defaulted |
 | RealEstateProperty | pipeline, stabilized, value_add, development, under_contract, exited |
 | SubscriptionRedemption | pending, approved, gated, settled, rejected, cancelled |
-| WireChangeRequest | pending_callback, pending_approval, approval_failed, activated, rejected, cancelled |
