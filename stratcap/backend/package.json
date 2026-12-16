@@ -16,6 +16,7 @@
     "seed": "sequelize-cli db:seed:all",
     "seed:demo": "node dist/scripts/seedDemo.js",
     "seed:demo:ts": "ts-node src/scripts/seedDemo.ts",
+    "statecharts": "ts-node src/scripts/statecharts.ts",
     "migrate:secrets": "ts-node scripts/migrate-to-secure-secrets.ts",
     "secrets:check": "ts-node scripts/migrate-to-secure-secrets.ts --check",
     "secrets:generate": "ts-node scripts/migrate-to-secure-secrets.ts --generate"

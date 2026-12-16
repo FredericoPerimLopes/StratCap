@@ -1,6 +1,8 @@
 import { Sequelize } from 'sequelize';
 import { config } from '../config/config';
 import { databaseEncryptionConfig } from '../utils/encryption';
+import { LIFECYCLES } from '../models/lifecycles';
+import { enforceLifecycles } from '../utils/stateMachine';
 
 // Models will be imported after sequelize instance is created
 
@@ -36,6 +38,9 @@ const databaseConfig = {
 };
 
 const sequelize = new Sequelize(databaseConfig);
+
+// Every status change, however it is written, is checked against the model's table in models/lifecycles.ts.
+enforceLifecycles(sequelize, LIFECYCLES);
 
 export const connectDatabase = async (): Promise<void> => {
   try {

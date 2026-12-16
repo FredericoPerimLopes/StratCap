@@ -1,52 +1,23 @@
 import { StatusHistoryEntry, SubscriptionStatus, SUBSCRIPTION_STATUSES } from '../../models/SubscriptionApplication';
+import { LIFECYCLES } from '../../models/lifecycles';
+import { IllegalTransitionError } from '../../utils/stateMachine';
 
-export { SUBSCRIPTION_STATUSES };
+export { SUBSCRIPTION_STATUSES, IllegalTransitionError };
 export type { SubscriptionStatus };
 
-/**
- * Legal transitions. Everything not listed is refused.
- *
- * invited → draft (LP opens it) | withdrawn | expired
- * draft → submitted | withdrawn | expired
- * submitted → under_review | withdrawn
- * under_review → changes_requested | approved | rejected
- * changes_requested → submitted | withdrawn | expired
- * approved → countersigned | changes_requested (GP reopens) | rejected | withdrawn
- * countersigned, rejected, withdrawn, expired: terminal.
- */
-export const TRANSITIONS: Record<SubscriptionStatus, readonly SubscriptionStatus[]> = {
-  invited: ['draft', 'withdrawn', 'expired'],
-  draft: ['submitted', 'withdrawn', 'expired'],
-  submitted: ['under_review', 'withdrawn'],
-  under_review: ['changes_requested', 'approved', 'rejected'],
-  changes_requested: ['submitted', 'withdrawn', 'expired'],
-  approved: ['countersigned', 'changes_requested', 'rejected', 'withdrawn'],
-  countersigned: [],
-  rejected: [],
-  withdrawn: [],
-  expired: [],
-};
+const machine = LIFECYCLES.SubscriptionApplication;
 
-export const TERMINAL_STATUSES: readonly SubscriptionStatus[] = ['countersigned', 'rejected', 'withdrawn', 'expired'];
+/** Legal transitions, declared in models/lifecycles.ts. Everything not listed is refused. */
+export const TRANSITIONS = machine.transitions;
+
+export const TERMINAL_STATUSES = machine.terminal;
 
 /** States in which the investor may edit the application data. */
 export const LP_EDITABLE_STATUSES: readonly SubscriptionStatus[] = ['invited', 'draft', 'changes_requested'];
 
-export class IllegalTransitionError extends Error {
-  readonly statusCode = 409;
-  constructor(readonly from: SubscriptionStatus, readonly to: SubscriptionStatus) {
-    super(`Cannot move a subscription from ${from} to ${to}`);
-    this.name = 'IllegalTransitionError';
-  }
-}
+export const canTransition = machine.can;
 
-export function canTransition(from: SubscriptionStatus, to: SubscriptionStatus): boolean {
-  return (TRANSITIONS[from] || []).includes(to);
-}
-
-export function assertTransition(from: SubscriptionStatus, to: SubscriptionStatus): void {
-  if (!canTransition(from, to)) throw new IllegalTransitionError(from, to);
-}
+export const assertTransition = machine.assert;
 
 /** The new status history (input is not mutated). */
 export function recordTransition(
