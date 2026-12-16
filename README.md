@@ -63,37 +63,32 @@ StratCap streamlines complex fund operations by:
 
 5. **Access the application**
    - API Gateway: http://localhost:8000
-   - API Documentation: http://localhost:8000/api/docs
    - Frontend: http://localhost:3000
-   - pgAdmin: http://localhost:5050 (admin@stratcap.com / admin123)
-   - Redis Commander: http://localhost:8081
 
 ### Development Workflow
 
 1. **Backend Development**
    ```bash
-   # Start specific service for development
-   cd backend/api-gateway
-   pip install -r requirements.txt
-   uvicorn src.main:app --reload --port 8000
+   cd stratcap
+   npm ci
+   npm run dev:backend
    ```
 
 2. **Frontend Development**
    ```bash
-   cd frontend/web-app
-   npm install
-   npm start
+   cd stratcap
+   npm ci
+   npm run dev:frontend
    ```
 
 3. **Running Tests**
    ```bash
-   # Backend tests
-   cd backend/api-gateway
-   pytest tests/ -v
+   cd stratcap
+   # Lint, types, build and the tests that need no database
+   npm run check
 
-   # Frontend tests
-   cd frontend/web-app
-   npm test
+   # The tests that need Postgres
+   npm run check:db
    ```
 
 ## 📊 Database Schema
@@ -142,7 +137,7 @@ StratCap streamlines complex fund operations by:
 #### Authentication
 ```http
 POST /api/auth/login          # User login
-POST /api/auth/refresh        # Token refresh
+POST /api/auth/refresh-token  # Token refresh
 POST /api/auth/logout         # User logout
 ```
 
@@ -151,7 +146,7 @@ POST /api/auth/logout         # User logout
 GET  /api/funds               # List funds
 POST /api/funds               # Create fund
 GET  /api/funds/{id}          # Get fund details
-PUT  /api/funds/{id}          # Update fund
+PATCH /api/funds/{id}         # Update fund
 ```
 
 #### Investor Management
@@ -159,22 +154,22 @@ PUT  /api/funds/{id}          # Update fund
 GET  /api/investors           # List investors
 POST /api/investors           # Create investor
 GET  /api/investors/{id}      # Get investor details
-PUT  /api/investors/{id}      # Update investor
+PATCH /api/investors/{id}     # Update investor
 ```
 
 #### Financial Operations
 ```http
-POST /api/calculations/waterfall    # Waterfall calculations
-POST /api/calculations/fees         # Fee calculations
-POST /api/workflows/capital-calls   # Capital call workflow
-POST /api/workflows/distributions   # Distribution workflow
+POST /api/waterfall/calculate                                # Waterfall calculations
+POST /api/fees/funds/{fundId}/management-fees/calculate      # Fee calculations
+POST /api/capital-activities/capital-calls                   # Capital call workflow
+POST /api/capital-activities/distributions                   # Distribution workflow
 ```
 
 #### Reporting
 ```http
-GET  /api/reports/investor-statements/{id}  # Investor statements
-POST /api/reports/custom                    # Custom reports
-GET  /api/reports/performance/{fund-id}     # Performance reports
+GET  /api/analytics/investors/{investorId}/funds/{fundId}/statements  # Investor statements
+GET  /api/reports/export/{reportType}                                  # Custom reports
+GET  /api/reports/fund/{fundId}/performance                            # Performance reports
 ```
 
 ### API Features
@@ -224,18 +219,6 @@ AWS_REGION=us-east-1
 docker-compose up -d
 ```
 
-### Staging/Production
-```bash
-# Using Kubernetes
-kubectl apply -k infrastructure/kubernetes/overlays/production/
-
-# Using Terraform
-cd infrastructure/terraform/environments/prod
-terraform init
-terraform plan
-terraform apply
-```
-
 ### CI/CD Pipeline
 - **GitHub Actions**: Automated testing and deployment
 - **Multi-stage**: Test → Security Scan → Build → Deploy
@@ -272,43 +255,36 @@ terraform apply
 
 ### Test Commands
 ```bash
-# Run all tests
-make test
+cd stratcap
+
+# Run all tests that need no database (backend and frontend)
+npm test
 
 # Backend tests
-cd backend/api-gateway && pytest tests/ -v --cov=src
+npm test -w backend
 
 # Frontend tests
-cd frontend/web-app && npm test
+npm test -w frontend
 
-# Integration tests
-cd tests/integration && pytest -v
+# Integration tests (start and remove their own Postgres)
+npm run check:db
 
-# Performance tests
-cd tests/performance && locust -f load_test.py
+# End-to-end tests (against a running app)
+npm run test:e2e
 ```
 
 ## 📁 Project Structure
 
 ```
 StratCap/
-├── backend/
-│   ├── api-gateway/           # API Gateway service
-│   ├── services/              # Microservices
-│   ├── shared/                # Shared libraries
-│   └── database/              # Database schemas
-├── frontend/
-│   ├── web-app/               # React web application
-│   ├── mobile-app/            # React Native mobile app
-│   └── shared-components/     # Shared UI components
-├── infrastructure/
-│   ├── kubernetes/            # Kubernetes manifests
-│   ├── terraform/             # Infrastructure as Code
-│   ├── docker/                # Docker configurations
-│   └── monitoring/            # Monitoring configs
-├── tests/                     # Test suites
+├── stratcap/
+│   ├── backend/               # API (Express, TypeScript, Sequelize) and its tests
+│   ├── frontend/              # React web application and its tests
+│   ├── database/              # Database init script
+│   └── scripts/               # Repository checks
 ├── docs/                      # Documentation
-└── scripts/                   # Utility scripts
+├── scripts/                   # Utility scripts
+└── docker-compose.yml         # The whole stack
 ```
 
 ## 🤝 Contributing

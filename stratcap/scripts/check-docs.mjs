@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// Fails when a doc written for coding agents names something that does not exist.
-// Checked docs: CLAUDE.md at the repo root and every .md file under .claude/skills.
+// Fails when a doc names something that does not exist.
+// Checked docs: every .md file at the repo root and every .md file under .claude/skills.
 // Checked inside code spans and code blocks:
 //   npm run <script> [-w <workspace>]   the script is in that package.json
 //   a path from the repo root           the file or folder exists
+//   cd <folder>                         the folder exists, from the repo root or from stratcap/
+//                                       (not checked after a git clone in the same code block)
+//   make                                there is a Makefile
 //   a bare source file name             some file in the repo has that name
 //   $S/<helper>                         the skill has that helper under scripts/
-//   GET /api/…  (any method)            the route is in the access table
+//   GET /api/…  (any method)            the route is in the access table; {id} stands for any segment
 // Checked everywhere: the target of a relative markdown link exists.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +21,7 @@ const at = (...parts) => path.join(repo, ...parts);
 const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard'], { cwd: repo, encoding: 'utf8', maxBuffer: 64 << 20 })
   .split('\n')
   .filter((f) => f && fs.existsSync(at(f)));
-const docs = files.filter((f) => f === 'CLAUDE.md' || /^\.claude\/skills\/.+\.md$/.test(f));
+const docs = files.filter((f) => /^[^/]+\.md$/.test(f) || /^\.claude\/skills\/.+\.md$/.test(f));
 const baseNames = new Set(files.map((f) => path.basename(f)));
 const topLevel = new Set(files.map((f) => f.split('/')[0]));
 
@@ -35,7 +38,7 @@ const routes = [...fs.readFileSync(at('stratcap/backend/tests/__snapshots__/rout
 const problems = [];
 const isTemplate = (token) => /[<>$*…{}]/.test(token);
 
-function checkCode(doc, line, code) {
+function checkCode(doc, line, code, cloned = false) {
   const say = (message) => problems.push(`${doc}:${line}: ${message}`);
 
   for (const [, test, script, workspace] of code.matchAll(/\bnpm (?:(test)|run ([\w:.-]+))(?:\s+(?:--\s+)?-w\s+([\w-]+))?/g)) {
@@ -47,10 +50,17 @@ function checkCode(doc, line, code) {
   }
 
   for (const [, method, route] of code.matchAll(/\b(GET|POST|PUT|PATCH|DELETE)\s+(\/(?:api\/|health|ready|metrics)[^\s'"`|,;)]*)/g)) {
-    if (isTemplate(route)) continue;
-    const plain = route.split('?')[0];
+    const plain = route.split('?')[0].replace(/\{[\w-]+\}/g, 'x');
+    if (isTemplate(plain)) continue;
     if (!routes.some((r) => r.method === method && r.match.test(plain))) say(`\`${method} ${plain}\`: no such route in the access table`);
   }
+
+  for (const [, dir] of code.matchAll(/(?:^|[;&|])\s*cd\s+([^\s;&|]+)/g)) {
+    if (cloned || isTemplate(dir) || dir === '..' || dir === '-' || dir === '~') continue;
+    if (![at(dir), at('stratcap', dir)].some((d) => fs.existsSync(d) && fs.statSync(d).isDirectory())) say(`\`cd ${dir}\`: no such folder`);
+  }
+
+  if (/(?:^|[;&|])\s*make\b/.test(code) && !baseNames.has('Makefile')) say('`make`: there is no Makefile');
 
   for (const [, helper] of code.matchAll(/\$S\/([\w.-]+)/g)) {
     const skill = doc.split('/').slice(0, 3).join('/');
@@ -62,7 +72,7 @@ function checkCode(doc, line, code) {
     if (!token || isTemplate(token) || /^[a-z]+:\/\//.test(token)) continue;
     if (token.includes('/')) {
       if (topLevel.has(token.split('/')[0]) && !fs.existsSync(at(token))) say(`\`${token}\`: no such file or folder`);
-    } else if (/^[\w.@-]+\.(ts|tsx|js|cjs|mjs|sh|ya?ml)$/.test(token) && !baseNames.has(token)) {
+    } else if (/^[\w.@-]+\.(ts|tsx|js|cjs|mjs|sh|py|ya?ml)$/.test(token) && !baseNames.has(token)) {
       say(`\`${token}\`: no file with that name in the repo`);
     }
   }
@@ -70,10 +80,11 @@ function checkCode(doc, line, code) {
 
 for (const doc of docs) {
   let fenced = false;
+  let cloned = false;
   fs.readFileSync(at(doc), 'utf8').split('\n').forEach((text, index) => {
     const line = index + 1;
-    if (/^\s*```/.test(text)) { fenced = !fenced; return; }
-    if (fenced) checkCode(doc, line, text);
+    if (/^\s*```/.test(text)) { fenced = !fenced; cloned = false; return; }
+    if (fenced) { cloned ||= /\bgit clone\b/.test(text); checkCode(doc, line, text, cloned); }
     else for (const [, span] of text.matchAll(/`([^`]+)`/g)) checkCode(doc, line, span);
     for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
       if (/^([a-z]+:|#)/.test(target)) continue;
@@ -84,7 +95,7 @@ for (const doc of docs) {
 }
 
 if (problems.length) {
-  console.error(`${problems.length} reference(s) in agent docs point at nothing:\n${problems.map((p) => `  ${p}`).join('\n')}`);
+  console.error(`${problems.length} reference(s) in docs point at nothing:\n${problems.map((p) => `  ${p}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`ok: ${docs.length} agent docs name only scripts, files, helpers and routes that exist`);
+console.log(`ok: ${docs.length} docs name only scripts, files, helpers and routes that exist`);
