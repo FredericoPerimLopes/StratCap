@@ -59,6 +59,18 @@ export const defineMachine = <S extends string>(entity: string, table: Record<S,
   };
 };
 
+/**
+ * For a raw SQL UPDATE, which the hooks below do not see: checks the change from each status in
+ * `from` to `to` against the machine, then returns them as replacements. Write the statement with
+ * `status IN (:fromStatuses)` and `SET status = :toStatus`, so it can set only what was checked.
+ */
+export const checkedStatusChange = <S extends string>(machine: Machine<S>, from: readonly S[], to: S): { fromStatuses: S[]; toStatus: S } => {
+  for (const status of from) {
+    if (status !== to) machine.assert(status, to);
+  }
+  return { fromStatuses: [...from], toStatus: to };
+};
+
 interface StatusRecord {
   constructor: { name: string; findOne(options: object): Promise<unknown> };
   isNewRecord: boolean;
@@ -79,7 +91,7 @@ interface BulkUpdateOptions {
 /**
  * Makes the database layer refuse a status change that the model's machine does not allow, however
  * the change is written: `record.update(...)`, `record.save()` or `Model.update(..., { where })`.
- * A raw SQL UPDATE is not seen here.
+ * A raw SQL UPDATE is not seen here: it checks its change with `checkedStatusChange`.
  */
 export const enforceLifecycles = (sequelize: Sequelize, lifecycles: Readonly<Record<string, Machine>>): void => {
   sequelize.addHook('beforeUpdate', 'lifecycle', async (instance: unknown, options: unknown) => {

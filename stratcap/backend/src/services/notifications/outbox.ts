@@ -6,6 +6,8 @@ import NotificationQueue, {
   NotificationQueueStatus,
   NOTIFICATION_QUEUE_STATUSES,
 } from '../../models/NotificationQueue';
+import { LIFECYCLES } from '../../models/lifecycles';
+import { checkedStatusChange } from '../../utils/stateMachine';
 import { backoffDelayMs, workerConfig } from './config';
 
 /**
@@ -43,6 +45,10 @@ export interface EnqueueResult {
 }
 
 const TABLE = '"NotificationQueue"';
+
+/** The raw UPDATEs below bypass the model hooks, so each checks its change against the table. */
+const statusChange = (from: NotificationQueueStatus[], to: NotificationQueueStatus) =>
+  checkedStatusChange(LIFECYCLES.NotificationQueue, from, to);
 
 export function deliveryState(row: Pick<NotificationQueue, 'status' | 'retryCount' | 'maxRetries' | 'nextAttemptAt'>): DeliveryState {
   switch (row.status) {
@@ -132,12 +138,12 @@ export async function enqueueEmail(params: EnqueueEmailParams): Promise<EnqueueR
 export async function deadLetterExpiredFinalAttempts(visibilityTimeoutMs: number): Promise<number> {
   const rows = await sequelize.query(
     `UPDATE ${TABLE}
-        SET status = 'dead_letter', failed_at = now(), locked_at = NULL, locked_by = NULL, updated_at = now(),
+        SET status = :toStatus, failed_at = now(), locked_at = NULL, locked_by = NULL, updated_at = now(),
             failure_reason = 'Worker lease expired during the final attempt; delivery outcome unknown'
-      WHERE type = 'email' AND status = 'processing' AND retry_count >= max_retries
+      WHERE type = 'email' AND status IN (:fromStatuses) AND retry_count >= max_retries
         AND locked_at < now() - (:ms * interval '1 millisecond')
       RETURNING id`,
-    { replacements: { ms: visibilityTimeoutMs }, type: QueryTypes.SELECT },
+    { replacements: { ms: visibilityTimeoutMs, ...statusChange(['processing'], 'dead_letter') }, type: QueryTypes.SELECT },
   );
   return rows.length;
 }
@@ -147,7 +153,7 @@ export async function claimBatch(workerId: string, batchSize: number, visibility
   return sequelize.query(
     `WITH picked AS (
        SELECT id FROM ${TABLE}
-        WHERE type = 'email' AND (
+        WHERE type = 'email' AND status IN (:fromStatuses) AND (
               (status = 'pending'
                  AND (scheduled_at IS NULL OR scheduled_at <= now())
                  AND (next_attempt_at IS NULL OR next_attempt_at <= now()))
@@ -159,13 +165,13 @@ export async function claimBatch(workerId: string, batchSize: number, visibility
         FOR UPDATE SKIP LOCKED
      )
      UPDATE ${TABLE} q
-        SET status = 'processing', locked_at = now(), locked_by = :workerId,
+        SET status = :toStatus, locked_at = now(), locked_by = :workerId,
             retry_count = q.retry_count + 1, updated_at = now()
        FROM picked
       WHERE q.id = picked.id
      RETURNING q.*`,
     {
-      replacements: { ms: visibilityTimeoutMs, batchSize, workerId },
+      replacements: { ms: visibilityTimeoutMs, batchSize, workerId, ...statusChange(['pending', 'failed', 'processing'], 'processing') },
       model: NotificationQueue,
       mapToModel: true,
       type: QueryTypes.SELECT,
@@ -177,11 +183,11 @@ export async function claimBatch(workerId: string, batchSize: number, visibility
 export async function markSent(id: number, workerId: string, meta: Record<string, any>): Promise<boolean> {
   const rows = await sequelize.query(
     `UPDATE ${TABLE}
-        SET status = 'sent', sent_at = now(), locked_at = NULL, locked_by = NULL, next_attempt_at = NULL,
+        SET status = :toStatus, sent_at = now(), locked_at = NULL, locked_by = NULL, next_attempt_at = NULL,
             metadata = COALESCE(metadata, '{}'::jsonb) || CAST(:meta AS jsonb), updated_at = now()
-      WHERE id = :id AND status = 'processing' AND locked_by = :workerId
+      WHERE id = :id AND status IN (:fromStatuses) AND locked_by = :workerId
       RETURNING id`,
-    { replacements: { id, workerId, meta: JSON.stringify(meta) }, type: QueryTypes.SELECT },
+    { replacements: { id, workerId, meta: JSON.stringify(meta), ...statusChange(['processing'], 'sent') }, type: QueryTypes.SELECT },
   );
   return rows.length > 0;
 }
@@ -196,16 +202,16 @@ export async function markFailed(
   const delayMs = exhausted ? undefined : backoffDelayMs(Number(row.retryCount));
   const rows = await sequelize.query(
     `UPDATE ${TABLE}
-        SET status = :status, failed_at = now(), failure_reason = :reason, locked_at = NULL, locked_by = NULL,
+        SET status = :toStatus, failed_at = now(), failure_reason = :reason, locked_at = NULL, locked_by = NULL,
             next_attempt_at = ${exhausted ? 'NULL' : "now() + (:delayMs * interval '1 millisecond')"},
             updated_at = now()
-      WHERE id = :id AND status = 'processing' AND locked_by = :workerId
+      WHERE id = :id AND status IN (:fromStatuses) AND locked_by = :workerId
       RETURNING id`,
     {
       replacements: {
         id: row.id,
         workerId,
-        status: exhausted ? 'dead_letter' : 'failed',
+        ...statusChange(['processing'], exhausted ? 'dead_letter' : 'failed'),
         reason: reason.slice(0, 2000),
         delayMs: delayMs ?? 0,
       },
