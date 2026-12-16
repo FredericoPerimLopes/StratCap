@@ -3,7 +3,7 @@ import { Op } from 'sequelize';
 import { Decimal } from 'decimal.js';
 import sequelize from '../db/database';
 import { AuthRequest } from '../middleware/auth';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, statusOf } from '../middleware/errorHandler';
 import Investment from '../models/Investment';
 import InvestmentValuation, { VALUATION_METHODS, ValuationMethod } from '../models/InvestmentValuation';
 import Fund from '../models/Fund';
@@ -46,10 +46,6 @@ const parseDate = (value: unknown, field: string): Date => {
 };
 
 const sendCaught = (res: Response, error: unknown, fallback: string): void => {
-  if (error instanceof AppError) {
-    sendError(res, error.statusCode, error.message);
-    return;
-  }
   const name = (error as any)?.name;
   if (name === 'SequelizeUniqueConstraintError') {
     sendError(res, 409, 'An investment with this code already exists in the fund');
@@ -59,7 +55,8 @@ const sendCaught = (res: Response, error: unknown, fallback: string): void => {
     sendError(res, 400, (error as Error).message);
     return;
   }
-  sendError(res, 500, fallback);
+  const status = statusOf(error, 500);
+  sendError(res, status, error instanceof AppError || status !== 500 ? (error as Error).message : fallback);
 };
 
 /**

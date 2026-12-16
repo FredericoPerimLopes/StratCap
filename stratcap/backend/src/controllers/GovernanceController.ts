@@ -16,6 +16,7 @@ import {
 } from '../services/governance';
 import { toRequestRecord } from '../services/governance/sequelizeStore';
 import { sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 const actorOf = (req: AuthRequest) => ({ id: req.user!.id, role: req.user!.role });
 
@@ -24,7 +25,7 @@ const sendCaught = (res: Response, error: unknown): void => {
     sendError(res, error.statusCode, error.message, error.details);
     return;
   }
-  sendError(res, 500, error instanceof Error ? error.message : 'Internal server error');
+  sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Internal server error');
 };
 
 const expireStale = () =>

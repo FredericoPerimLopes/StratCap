@@ -14,17 +14,16 @@ import { writableFields } from '../middleware/writableFields';
  * What PUT /credit-facilities/:id may change. The fund and type are fixed; the outstanding and
  * available amounts follow from drawdowns, paydowns and the total commitment.
  */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const EDITABLE_FACILITY_FIELDS = [
   'facilityName', 'lender', 'totalCommitment', 'interestRate', 'rateType', 'benchmarkRate', 'margin', 'commitmentFeeRate',
   'utilizationFeeRate', 'maturityDate', 'terminationDate', 'facilityStatus', 'borrowingBaseRequired', 'borrowingBaseLimit',
   'covenants', 'securityInterest', 'guarantors', 'keyTerms',
 ];
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { sendError, sendOk } from '../utils/respond';
 
-/** HTTP status for a caught error: an AppError keeps its own, anything else gets the fallback. */
-const statusFor = (error: unknown, fallback: number): number =>
-  error instanceof AppError ? error.statusCode : fallback;
 
 /**
  * Parse a fund id (CreditFacility.fundId is an INTEGER). Returns null when absent/invalid.
@@ -75,7 +74,7 @@ export class CreditFacilityController {
 
       sendOk(res, facilities);
     } catch (error) {
-      sendError(res, 500, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -123,7 +122,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -145,7 +144,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -155,11 +154,16 @@ export class CreditFacilityController {
   getFacility = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
       const facilityId = req.params.id;
+      // An id that is no UUID names no facility; asking the database would fail as bad input.
+      if (!UUID.test(facilityId)) {
+        sendError(res, 404, 'Credit facility not found');
+        return;
+      }
       const facility = await this.creditFacilityService.getFacilityById(facilityId);
-      
+
       sendOk(res, facility);
     } catch (error) {
-      sendError(res, 404, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 404), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -177,7 +181,7 @@ export class CreditFacilityController {
       
       sendOk(res, facilities);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -191,7 +195,7 @@ export class CreditFacilityController {
       
       sendOk(res, utilization);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -209,7 +213,7 @@ export class CreditFacilityController {
       
       sendOk(res, metrics);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -236,7 +240,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -270,7 +274,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -298,7 +302,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -326,7 +330,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -343,7 +347,7 @@ export class CreditFacilityController {
       
       sendOk(res, drawdowns);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -378,7 +382,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, statusFor(error, 400), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -406,7 +410,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, statusFor(error, 400), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -426,7 +430,7 @@ export class CreditFacilityController {
       sendOk(res, paydown, { message: 'Paydown approved successfully' });
     } catch (error) {
       await transaction.rollback();
-      sendError(res, statusFor(error, 400), error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -443,7 +447,7 @@ export class CreditFacilityController {
       
       sendOk(res, paydowns);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -477,7 +481,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -501,7 +505,7 @@ export class CreditFacilityController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 400, message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -515,7 +519,7 @@ export class CreditFacilityController {
       
       sendOk(res, summary);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -534,7 +538,7 @@ export class CreditFacilityController {
       
       sendOk(res, feeCalculation);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -550,7 +554,7 @@ export class CreditFacilityController {
       
       sendOk(res, accruals);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -567,7 +571,7 @@ export class CreditFacilityController {
       
       sendOk(res, schedule);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -584,7 +588,7 @@ export class CreditFacilityController {
       
       sendOk(res, rates);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -605,7 +609,7 @@ export class CreditFacilityController {
       
       sendOk(res, attention);
     } catch (error) {
-      sendError(res, 400, error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 }

@@ -1,6 +1,6 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, statusOf } from '../middleware/errorHandler';
 import hedgeFundService from '../services/HedgeFundService';
 import { sendError, sendOk } from '../utils/respond';
 
@@ -14,10 +14,6 @@ const optionalPositiveInt = (value: unknown, field: string): number | undefined 
   value === undefined || value === '' ? undefined : parsePositiveInt(value, field);
 
 const sendCaught = (res: Response, error: unknown, fallback: string): void => {
-  if (error instanceof AppError) {
-    sendError(res, error.statusCode, error.message);
-    return;
-  }
   const name = (error as any)?.name;
   if (name === 'SequelizeUniqueConstraintError') {
     sendError(res, 409, 'A record with these keys already exists');
@@ -27,7 +23,8 @@ const sendCaught = (res: Response, error: unknown, fallback: string): void => {
     sendError(res, 400, (error as Error).message);
     return;
   }
-  sendError(res, 500, fallback);
+  const status = statusOf(error, 500);
+  sendError(res, status, error instanceof AppError || status !== 500 ? (error as Error).message : fallback);
 };
 
 export class HedgeFundController {

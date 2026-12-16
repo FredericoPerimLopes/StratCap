@@ -34,7 +34,38 @@
     ]
   },
   "overrides": [
-    { "files": ["src/utils/respond.ts"], "rules": { "no-restricted-syntax": "off" } }
+    { "files": ["src/utils/respond.ts"], "rules": { "no-restricted-syntax": "off" } },
+    {
+      "files": [
+        "src/controllers/**/*.ts",
+        "src/routes/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "CallExpression[callee.property.name='json'][arguments.length>0]:not([callee.object.name='express'])",
+            "message": "Answer with sendOk or sendError from utils/respond, so that every response has the same shape."
+          },
+          {
+            "selector": "CallExpression[callee.property.name='send'][arguments.0.type='ObjectExpression']:matches([callee.object.name='res'], [callee.object.callee.property.name='status'])",
+            "message": "Answer with sendOk or sendError from utils/respond, so that every response has the same shape."
+          },
+          {
+            "selector": "CallExpression[callee.property.name=/^(create|update|bulkCreate|upsert|set)$/][arguments.0.type='MemberExpression'][arguments.0.object.name='req'][arguments.0.property.name='body']",
+            "message": "A request body reaches a model only through writableFields from middleware/writableFields, which keeps the fields the route offers."
+          },
+          {
+            "selector": "CallExpression[callee.property.name=/^(create|update|bulkCreate|upsert|set)$/] > ObjectExpression.arguments > SpreadElement[argument.type='MemberExpression'][argument.object.name='req'][argument.property.name='body']",
+            "message": "A request body reaches a model only through writableFields from middleware/writableFields, which keeps the fields the route offers."
+          },
+          {
+            "selector": "CatchClause[param] CallExpression[callee.name='sendError'][arguments.1.type='Literal']",
+            "message": "Take the status of a caught error from statusOf(error, fallback) in middleware/errorHandler, so that it is answered as the error handler answers it."
+          }
+        ]
+      }
+    }
   ],
   "env": {
     "node": true,

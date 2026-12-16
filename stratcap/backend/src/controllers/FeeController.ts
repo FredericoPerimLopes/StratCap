@@ -9,14 +9,13 @@ import FeeCharge from '../models/FeeCharge';
 import FeeOffset from '../models/FeeOffset';
 import FeeWaiver from '../models/FeeWaiver';
 import FeeBasis from '../models/FeeBasis';
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { sendError, sendOk } from '../utils/respond';
 
 const BASIS_TYPES = ['nav', 'commitments', 'invested_capital'] as const;
 type BasisType = typeof BASIS_TYPES[number];
 
 /** HTTP status for a caught error: an AppError keeps its own (400/404), anything else is a 500. */
-const statusFor = (error: unknown): number => (error instanceof AppError ? error.statusCode : 500);
 
 class FeeController {
   private managementFeeService: ManagementFeeService;
@@ -90,7 +89,7 @@ class FeeController {
         calculation: result.calculation,
       });
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -135,7 +134,7 @@ class FeeController {
         calculation: result.calculation,
       });
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -160,7 +159,7 @@ class FeeController {
 
       sendOk(res, trueUpCalculation);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -198,7 +197,7 @@ class FeeController {
 
       sendOk(res, calculations);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -215,7 +214,7 @@ class FeeController {
 
       sendOk(res, calculation);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -239,7 +238,7 @@ class FeeController {
 
       sendOk(res, calculation);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -258,7 +257,7 @@ class FeeController {
 
       sendOk(res, offset, { status: 201 });
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -277,7 +276,7 @@ class FeeController {
 
       sendOk(res, offset);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -294,7 +293,7 @@ class FeeController {
 
       sendOk(res, offsets);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -325,7 +324,7 @@ class FeeController {
 
       sendOk(res, serializedSummary);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -351,7 +350,7 @@ class FeeController {
 
       sendOk(res, snapshots, { status: 201 });
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -384,7 +383,7 @@ class FeeController {
 
       sendOk(res, basisHistory);
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 
@@ -487,7 +486,7 @@ class FeeController {
         monthlyData: serializedMonthlyData,
       });
     } catch (error) {
-      sendError(res, statusFor(error), error instanceof Error ? error.message : 'Unknown error occurred');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Unknown error occurred');
     }
   };
 }

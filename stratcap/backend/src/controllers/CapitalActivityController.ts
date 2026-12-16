@@ -12,7 +12,7 @@ import CapitalCallService from '../services/CapitalCallService';
 import DistributionService from '../services/DistributionService';
 import AllocationService from '../services/AllocationService';
 import NotificationService from '../services/NotificationService';
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { capitalActivityActionType, capitalActivityApprovalInput } from '../services/governance/builtInActions';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
@@ -21,15 +21,11 @@ import { pageInfo, sendError, sendOk } from '../utils/respond';
  * Map service errors to HTTP status codes: AppError keeps its status, "not found" becomes 404.
  */
 const sendActivityError = (res: Response, error: unknown, fallbackMessage: string) => {
-  if (error instanceof AppError) {
-    return sendError(res, error.statusCode, error.message);
-  }
   if ((error as any)?.name === 'SequelizeUniqueConstraintError') {
     return sendError(res, 409, 'A capital activity with this event number already exists for this fund');
   }
   const message = error instanceof Error ? error.message : fallbackMessage;
-  const status = /not found/i.test(message) ? 404 : 500;
-  return sendError(res, status, message || fallbackMessage);
+  return sendError(res, statusOf(error, /not found/i.test(message) ? 404 : 500), message || fallbackMessage);
 };
 
 /** Parse a positive integer route id, or null if it isn't one */
@@ -114,7 +110,7 @@ class CapitalActivityController {
       return sendOk(res, activities, { pagination: pageInfo(parseInt(page as string), parseInt(limit as string), count) });
     } catch (error) {
       console.error('Error fetching capital activities:', error);
-      return sendError(res, 500, 'Failed to fetch capital activities');
+      return sendError(res, statusOf(error, 500), 'Failed to fetch capital activities');
     }
   }
 
@@ -181,7 +177,7 @@ class CapitalActivityController {
       return sendOk(res, { activity, allocations: allocations || [] });
     } catch (error) {
       console.error('Error fetching capital activity:', error);
-      return sendError(res, 500, 'Failed to fetch capital activity');
+      return sendError(res, statusOf(error, 500), 'Failed to fetch capital activity');
     }
   }
 
@@ -601,7 +597,7 @@ class CapitalActivityController {
       return sendOk(res, template);
     } catch (error) {
       console.error('Error generating capital call template:', error);
-      return sendError(res, 500, 'Failed to generate capital call template', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to generate capital call template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -678,7 +674,7 @@ class CapitalActivityController {
       return sendOk(res, template);
     } catch (error) {
       console.error('Error generating distribution template:', error);
-      return sendError(res, 500, 'Failed to generate distribution template', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to generate distribution template', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 
@@ -738,7 +734,7 @@ class CapitalActivityController {
       });
     } catch (error) {
       console.error('Error sending notifications:', error);
-      return sendError(res, 500, 'Failed to send notifications', error instanceof Error ? error.message : 'Unknown error');
+      return sendError(res, statusOf(error, 500), 'Failed to send notifications', error instanceof Error ? error.message : 'Unknown error');
     }
   }
 

@@ -3,15 +3,13 @@ import { AuthRequest } from '../middleware/auth';
 import { Op, Transaction } from 'sequelize';
 import { GeneralLedgerService, JournalEntryRequest, AutoJournalEntryRequest, GLAccountRequest, TrialBalanceOptions, JournalEntryFilters } from '../services/GeneralLedgerService';
 import sequelize from '../db/database';
-import { AppError } from '../middleware/errorHandler';
+import { statusOf } from '../middleware/errorHandler';
 import { holdForApproval } from '../services/governance/gate';
 import { approvalService } from '../services/governance';
 import { journalEntryInput } from '../services/governance/builtInActions';
 import { sendError, sendOk } from '../utils/respond';
 
 /** Map an error to its HTTP status: AppError carries one, anything else is a 400. */
-const errorStatus = (error: unknown): number =>
-  error instanceof AppError ? error.statusCode : 400;
 
 const parseOptionalFundId = (raw: unknown): number | undefined | null => {
   if (raw === undefined || raw === null || raw === '') return undefined;
@@ -51,7 +49,7 @@ export class GeneralLedgerController {
       GeneralLedgerService.validateGLAccountRequest(request);
       if (request.fundId !== null && request.fundId !== undefined) request.fundId = Number(request.fundId);
     } catch (error) {
-      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'Invalid GL account');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'Invalid GL account');
       return;
     }
 
@@ -70,7 +68,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -104,7 +102,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -154,7 +152,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -168,7 +166,7 @@ export class GeneralLedgerController {
       ));
       draftId = draft.id;
     } catch (error) {
-      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
       return;
     }
     if (await holdForApproval(req, res, 'journal_entry_post', () => journalEntryInput(draftId, 'post'))) return;
@@ -177,7 +175,7 @@ export class GeneralLedgerController {
       const journalEntry = await this.generalLedgerService.postJournalEntry(draftId, GeneralLedgerService.SYSTEM_USER_ID);
       sendOk(res, journalEntry, { status: 201, message: 'Automated journal entry created successfully' });
     } catch (error) {
-      sendError(res, errorStatus(error), error instanceof Error ? error.message : 'An error occurred');
+      sendError(res, statusOf(error, 400), error instanceof Error ? error.message : 'An error occurred');
     }
   };
 
@@ -216,7 +214,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -244,7 +242,7 @@ export class GeneralLedgerController {
     } catch (error) {
       await transaction.rollback();
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -286,7 +284,7 @@ export class GeneralLedgerController {
       sendOk(res, result.entries, { pagination: result.pagination });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 500, message);
+      sendError(res, statusOf(error, 500), message);
     }
   };
 
@@ -295,13 +293,18 @@ export class GeneralLedgerController {
    */
   getJournalEntry = async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const journalEntryId = req.params.id;
-      const journalEntry = await this.generalLedgerService.getJournalEntryById(parseInt(journalEntryId));
-      
+      const journalEntryId = Number(req.params.id);
+      // An id that is no positive integer names no entry; asking the database would fail as bad input.
+      if (!Number.isInteger(journalEntryId) || journalEntryId <= 0) {
+        sendError(res, 404, 'Journal entry not found');
+        return;
+      }
+      const journalEntry = await this.generalLedgerService.getJournalEntryById(journalEntryId);
+
       sendOk(res, journalEntry);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, 404, message);
+      sendError(res, statusOf(error, 404), message);
     }
   };
 
@@ -341,7 +344,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -363,7 +366,7 @@ export class GeneralLedgerController {
       sendOk(res, balance);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -389,7 +392,7 @@ export class GeneralLedgerController {
       sendOk(res, accounts);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -452,7 +455,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -524,7 +527,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 
@@ -597,7 +600,7 @@ export class GeneralLedgerController {
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'An error occurred';
-      sendError(res, errorStatus(error), message);
+      sendError(res, statusOf(error, 400), message);
     }
   };
 }

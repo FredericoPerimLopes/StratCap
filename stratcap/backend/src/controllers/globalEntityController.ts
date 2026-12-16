@@ -3,6 +3,7 @@ import { Op } from 'sequelize';
 import GlobalEntity from '../models/GlobalEntity';
 import { Fund, FundFamily, InvestorEntity, Commitment } from '../models';
 import { pageInfo, sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 /**
  * Parse a list of integer ids from a query value: "1,2,3", ["1","2"], or a single number.
@@ -228,7 +229,7 @@ export class GlobalEntityController {
       sendOk(res, filtered);
     } catch (error) {
       console.error('Error getting entity directory:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get entity directory');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get entity directory');
     }
   };
 
@@ -390,7 +391,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting global metrics:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get global metrics');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get global metrics');
     }
   };
 
@@ -546,7 +547,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting cross-fund analytics:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get cross-fund analytics');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get cross-fund analytics');
     }
   };
 
@@ -577,7 +578,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting relationship map:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get relationship map');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get relationship map');
     }
   };
 
@@ -634,7 +635,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error searching entities:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to search entities');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to search entities');
     }
   };
 
@@ -736,7 +737,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting performance comparison:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get performance comparison');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get performance comparison');
     }
   };
 
@@ -836,7 +837,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting investor summary:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investor summary');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get investor summary');
     }
   };
 
@@ -936,7 +937,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting investor portfolio:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investor portfolio');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get investor portfolio');
     }
   };
 
@@ -964,7 +965,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting fund summary:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get fund summary');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get fund summary');
     }
   };
 
@@ -1044,7 +1045,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting fund investor base:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get fund investor base');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get fund investor base');
     }
   };
 
@@ -1091,7 +1092,7 @@ export class GlobalEntityController {
 
     } catch (error) {
       console.error('Error getting investment summary:', error);
-      sendError(res, 500, error instanceof Error ? error.message : 'Failed to get investment summary');
+      sendError(res, statusOf(error, 500), error instanceof Error ? error.message : 'Failed to get investment summary');
     }
   };
 

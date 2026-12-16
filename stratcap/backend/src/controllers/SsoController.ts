@@ -17,6 +17,7 @@ import {
   unsealState,
 } from '../services/sso/ssoState';
 import { sendError, sendOk } from '../utils/respond';
+import { statusOf } from '../middleware/errorHandler';
 
 const MAX_SAML_RESPONSE_LENGTH = 512 * 1024;
 export const LOGIN_CODE_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -175,7 +176,7 @@ export class SsoController {
       sendOk(res, { user: toPublicUser(result.user), token: result.token, refreshToken: result.refreshToken });
     } catch (error) {
       logger.error('SSO code exchange error', { error: error instanceof Error ? error.stack : String(error) });
-      sendError(res, 500, 'Single sign-on could not be completed');
+      sendError(res, statusOf(error, 500), 'Single sign-on could not be completed');
     }
   }
 }
